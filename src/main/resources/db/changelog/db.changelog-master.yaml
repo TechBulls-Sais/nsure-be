@@ -494,3 +494,18 @@ databaseChangeLog:
   - include:
       file: changes/232-remaining-audit-gaps.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/300-underwriting-lines-conditions-overrides.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/301-riders-and-policy-corrections.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/302-insured-life-parties-and-eligibility.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/303-lender-interface.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/304-individual-life-demo-config.yaml
+      relativeToChangelogFile: true

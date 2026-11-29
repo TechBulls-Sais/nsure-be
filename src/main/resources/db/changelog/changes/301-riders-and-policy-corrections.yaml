@@ -1,0 +1,88 @@
+databaseChangeLog:
+  - changeSet:
+      id: 301-riders-and-policy-corrections
+      author: nsure
+      comment: >
+        NS-IL03-002: riders a product defines, with how their premium is rated (flat, or per 1,000 of rider cover by the
+        main life's age band); a rider on a policy can be removed as well as added. NS-IL03-006: a corrective reversal
+        of an erroneous endorsement, approved by a second person and reconciled against what was billed.
+      changes:
+        - createTable:
+            tableName: prd_rider
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: product, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: rider_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: name, type: varchar(120), constraints: {nullable: false}}
+              - column: {name: description, type: varchar(500)}
+              # FLAT: flat_premium a month. PER_MILLE: cover / 1000 x the age band's monthly rate.
+              - column: {name: rate_basis, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: flat_premium, type: 'decimal(12,2)'}
+              - column: {name: min_cover, type: 'decimal(19,2)'}
+              - column: {name: max_cover, type: 'decimal(19,2)'}
+              # The cover offered when none is asked for (also the cover of a FLAT rider).
+              - column: {name: default_cover, type: 'decimal(19,2)'}
+              - column: {name: max_entry_age, type: int}
+              # The wording the policy schedule prints for the rider.
+              - column: {name: wording, type: varchar(1000)}
+              - column: {name: active, type: boolean, defaultValueBoolean: true, constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100)}
+              - column: {name: updated_at, type: timestamp(6)}
+        - addUniqueConstraint:
+            tableName: prd_rider
+            columnNames: product, rider_code
+            constraintName: uk_prd_rider
+        - createTable:
+            tableName: prd_rider_rate
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: rider_id, type: bigint, constraints: {nullable: false}}
+              - column: {name: age_from, type: int, constraints: {nullable: false}}
+              - column: {name: age_to, type: int, constraints: {nullable: false}}
+              # Monthly premium per 1,000 of rider cover.
+              - column: {name: rate_per_mille, type: 'decimal(10,4)', constraints: {nullable: false}}
+        - addForeignKeyConstraint:
+            baseTableName: prd_rider_rate
+            baseColumnNames: rider_id
+            referencedTableName: prd_rider
+            referencedColumnNames: id
+            constraintName: fk_prd_rider_rate_rider
+            onDelete: CASCADE
+        - addColumn:
+            tableName: pol_rider
+            columns:
+              # ACTIVE or REMOVED; a removed rider stays on the record with its dates.
+              - column: {name: status, type: varchar(20), defaultValue: ACTIVE, constraints: {nullable: false}}
+              - column: {name: removed_from, type: date}
+              - column: {name: removal_endorsement_ref, type: varchar(20)}
+              # How the premium was rated, e.g. "50,000 / 1,000 x 0.45 (age 36)".
+              - column: {name: rating_basis, type: varchar(300)}
+        - createTable:
+            tableName: pol_correction
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_pol_correction_ref}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false}}
+              # The erroneous transaction: an applied endorsement.
+              - column: {name: endorsement_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: endorsement_type, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: reason, type: varchar(500), constraints: {nullable: false}}
+              # PENDING_APPROVAL, APPLIED or REJECTED.
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: before_summary, type: varchar(1000)}
+              - column: {name: after_summary, type: varchar(1000)}
+              - column: {name: requested_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: requested_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(500)}
+              # Reconciliation: what the endorsement billed, what the reversal billed, and where.
+              - column: {name: original_adjustment, type: 'decimal(19,2)'}
+              - column: {name: reversal_adjustment, type: 'decimal(19,2)'}
+              - column: {name: instalment_ref, type: varchar(20)}
+              - column: {name: reconciliation_note, type: varchar(500)}
+        - createIndex:
+            tableName: pol_correction
+            indexName: ix_pol_correction_policy
+            columns:
+              - column: {name: policy_ref}

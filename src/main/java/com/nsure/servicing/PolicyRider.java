@@ -40,6 +40,20 @@ public class PolicyRider {
     @Column(name = "recorded_at", nullable = false)
     private LocalDateTime recordedAt;
 
+    /** ACTIVE or REMOVED (NS-IL03-002): a removed rider stays on the record with its dates. */
+    @Column(nullable = false, length = 20)
+    private String status = "ACTIVE";
+
+    @Column(name = "removed_from")
+    private LocalDate removedFrom;
+
+    @Column(name = "removal_endorsement_ref", length = 20)
+    private String removalEndorsementRef;
+
+    /** How the premium was rated from the product's rider definition. */
+    @Column(name = "rating_basis", length = 300)
+    private String ratingBasis;
+
     protected PolicyRider() {
     }
 
@@ -52,5 +66,73 @@ public class PolicyRider {
         this.effectiveFrom = effectiveFrom;
         this.endorsementRef = endorsementRef;
         this.recordedAt = LocalDateTime.now().withNano(0);
+    }
+
+    PolicyRider(String policyRef, String riderCode, BigDecimal monthlyPremium, BigDecimal coverAmount,
+            LocalDate effectiveFrom, String endorsementRef, String ratingBasis) {
+        this(policyRef, riderCode, monthlyPremium, coverAmount, effectiveFrom, endorsementRef);
+        this.ratingBasis = ratingBasis;
+    }
+
+    /** Ends the rider from {@code on}; the row stays with the endorsement (or correction) that ended it. */
+    void remove(LocalDate on, String byRef) {
+        this.status = "REMOVED";
+        this.removedFrom = on;
+        this.removalEndorsementRef = byRef;
+    }
+
+    /** A removal reversed by a correction: the rider is in force again as it was. */
+    void restore() {
+        this.status = "ACTIVE";
+        this.removedFrom = null;
+        this.removalEndorsementRef = null;
+    }
+
+    boolean isActive() {
+        return "ACTIVE".equals(status);
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public String getPolicyRef() {
+        return policyRef;
+    }
+
+    public String getRiderCode() {
+        return riderCode;
+    }
+
+    public BigDecimal getMonthlyPremium() {
+        return monthlyPremium;
+    }
+
+    public BigDecimal getCoverAmount() {
+        return coverAmount;
+    }
+
+    public LocalDate getEffectiveFrom() {
+        return effectiveFrom;
+    }
+
+    public String getEndorsementRef() {
+        return endorsementRef;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public LocalDate getRemovedFrom() {
+        return removedFrom;
+    }
+
+    public String getRemovalEndorsementRef() {
+        return removalEndorsementRef;
+    }
+
+    public String getRatingBasis() {
+        return ratingBasis;
     }
 }

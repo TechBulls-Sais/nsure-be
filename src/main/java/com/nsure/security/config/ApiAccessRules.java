@@ -63,6 +63,11 @@ public final class ApiAccessRules {
             rule(POST, "/integration/messaging/inbound", publicAccess()),
             // Signed payment settlement callbacks (spec §10, AT-SH12-01): HMAC signature and replay window, no login.
             rule(POST, "/integration/callbacks/payments", publicAccess()),
+            // NS-IL05-004: the lender API, called by a lender's own system; authenticated by the lender's API key
+            // (X-Lender-Key-Id / X-Lender-Key) in LenderInterface, not by a login.
+            rule(POST, "/lender-api/v1/files", publicAccess()),
+            rule(GET, "/lender-api/v1/files", publicAccess()),
+            rule(GET, "/lender-api/v1/files/*", publicAccess()),
             rule(GET, "/payment/simulator/*", publicAccess()),
             rule(POST, "/payment/simulator/*", publicAccess()),
 
@@ -466,7 +471,10 @@ public final class ApiAccessRules {
             rule(GET, "/underwriting/**", anyOf("READ_UNDERWRITING")),
             rule(POST, "/underwriting/cases/*/offer", anyOf("UNDERWRITE_APPLICATION", "UPDATE_APPLICATION")),
             rule(POST, "/underwriting/cases/*/screening", anyOf("CLEAR_SCREENING")),
+            // NS-IL02-003: new business staff may record a condition of an offer as met (only underwriters waive).
+            rule(POST, "/underwriting/cases/*/conditions/*/resolve", anyOf("UNDERWRITE_APPLICATION", "UPDATE_APPLICATION")),
             rule(POST, "/underwriting/cases/**", anyOf("UNDERWRITE_APPLICATION")),
+            rule(POST, "/underwriting/overrides/*/decision", anyOf("UNDERWRITE_APPLICATION")),
             rule(POST, "/underwriting/review-due", anyOf("UNDERWRITE_APPLICATION")),
             rule(POST, "/underwriting/rule-changes/*/decision", anyOf("MANAGE_UNDERWRITING")),
             rule(PUT, "/underwriting/rules/*", anyOf("MANAGE_UNDERWRITING")),
@@ -475,6 +483,15 @@ public final class ApiAccessRules {
             // ── policy servicing IL03/IL04 ─────────────────────────────────────────────────────────────
             rule(GET, "/servicing/**", anyOf("READ_SERVICING")),
             rule(POST, "/servicing/policies/*/endorsements/preview", anyOf("MANAGE_SERVICING")),
+            // NS-IL03-006: a correction is asked for by servicing and approved by someone with approval authority.
+            rule(POST, "/servicing/policies/*/corrections", anyOf("MANAGE_SERVICING")),
+            rule(POST, "/servicing/corrections/*/decision", anyOf("APPROVE_ENDORSEMENT")),
+            // NS-IL04-001 backfill of insured lives to parties.
+            rule(POST, "/servicing/lives/link-parties", anyOf("MANAGE_SERVICING")),
+            // NS-IL03-002 rider definitions; NS-IL04-005 dependant eligibility rules (maker-checker).
+            rule(PUT, "/servicing/riders", anyOf("MANAGE_BENEFIT_RULE")),
+            rule(POST, "/servicing/eligibility-rules", anyOf("MANAGE_BENEFIT_RULE")),
+            rule(POST, "/servicing/eligibility-rules/*/decision", anyOf("MANAGE_BENEFIT_RULE")),
             rule(POST, "/servicing/policies/*/endorsements", anyOf("MANAGE_SERVICING")),
             rule(POST, "/servicing/endorsements/*/decision", anyOf("APPROVE_ENDORSEMENT", "UNDERWRITE_APPLICATION")),
             rule(POST, "/servicing/policies/*/reinstatement-request", anyOf("MANAGE_SERVICING")),
@@ -497,6 +514,9 @@ public final class ApiAccessRules {
             rule(PUT, "/credit/rule", anyOf("MANAGE_CREDIT_RULE")),
             rule(POST, "/credit/rule/decision", anyOf("MANAGE_CREDIT_RULE")),
             rule(POST, "/credit/refunds/*/payment", anyOf("PAY_CREDIT_REFUND")),
+            // NS-IL05-004: issuing and revoking a lender's API key.
+            rule(POST, "/credit/lenders/*/api-keys", anyOf("MANAGE_CREDIT_RULE")),
+            rule(POST, "/credit/api-keys/*/revoke", anyOf("MANAGE_CREDIT_RULE")),
             rule(POST, "/credit/**", anyOf("MANAGE_CREDIT")),
 
             // ── Care Cash benefit engine (specification section 07) ────────────────────────────────────
@@ -571,6 +591,9 @@ public final class ApiAccessRules {
             // Spec 04 partner workspaces (work package e): structured submissions, the agent's quote, staff processing
             // (the owning module's permission is checked in the service).
             rule(POST, "/ops/portal/submissions", anyOf("USE_PARTNER_PORTAL")),
+            // NS-IL05-004: a lender portal login sends balance and settlement files, processed by the system.
+            rule(GET, "/ops/portal/lender-files", anyOf("USE_PARTNER_PORTAL")),
+            rule(POST, "/ops/portal/lender-files", anyOf("USE_PARTNER_PORTAL")),
             rule(POST, "/ops/portal/quote", anyOf("USE_PARTNER_PORTAL")),
             rule(POST, "/ops/portal/applications/*/evidence", anyOf("USE_PARTNER_PORTAL")),
             rule(GET, "/ops/portal/census-batches/*/results.csv", anyOf("USE_PARTNER_PORTAL")),

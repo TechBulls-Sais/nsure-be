@@ -247,7 +247,7 @@ class PolicyDocumentApiTest {
         String sha = JsonPath.read(issued, "$[0].sha256");
         String note = JsonPath.read(issued, "$[0].note");
         String uploadedAt = JsonPath.read(issued, "$[0].uploadedAt");
-        assertThat(note).contains("Layout v3", "WRD-0001 v1", "WRD-0002 v1", "policy data version", "data snapshot SHA-256");
+        assertThat(note).contains("Layout v" + PolicySchedulePdf.LAYOUT_VERSION, "WRD-0001 v1", "WRD-0002 v1", "policy data version", "data snapshot SHA-256");
         java.util.Map<String, Object> row = jdbc.queryForMap("select wording_versions, data_version, snapshot_path,"
                 + " snapshot_sha256 from ins_policy_document where id = ?", id);
         assertThat((String) row.get("WORDING_VERSIONS")).contains("WRD-0001 v1, WRD-0002 v1")

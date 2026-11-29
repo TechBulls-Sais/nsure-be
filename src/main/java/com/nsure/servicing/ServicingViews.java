@@ -37,7 +37,9 @@ public final class ServicingViews {
             BigDecimal premiumsPaidAmount,
             // Section 06: the selected term and the date cover ends (term or cessation age, whichever is earlier).
             Integer termYears,
-            LocalDate coverEndDate) {
+            LocalDate coverEndDate,
+            // NS-IL03-006: the service case position, separate from the contract, cover and payment statuses.
+            String serviceStatus) {
     }
 
     public record LifeView(
@@ -57,7 +59,15 @@ public final class ServicingViews {
             String ceaseReason,
             // A re-added person's first cover row (limits continue from it) and the date-of-birth evidence.
             Long continuityOf,
-            String dobEvidence) {
+            String dobEvidence,
+            // NS-IL04-001: the insured person's party record and their dated relationship to the principal life.
+            String partyRef,
+            LocalDate relationshipFrom,
+            LocalDate relationshipTo,
+            // NS-IL04-005: the approved basis the life continues on (STUDENT, DISABILITY, STILLBIRTH) and until when.
+            String eligibilityBasis,
+            LocalDate eligibleUntil,
+            String eligibilityEvidence) {
     }
 
     /** What an endorsement would do, before anything is changed (NS-IL03-003). */
@@ -201,7 +211,30 @@ public final class ServicingViews {
             // NS-IL03-001: the issue terms frozen when cover started (null before then), and its fingerprint.
             com.fasterxml.jackson.databind.JsonNode inceptionSnapshot,
             String inceptionSha256,
-            LocalDateTime inceptionTakenAt) {
+            LocalDateTime inceptionTakenAt,
+            // NS-IL03-006: cover episodes (closed on lapse, reopened on reinstatement) and the service case position.
+            List<java.util.Map<String, Object>> coverEpisodes,
+            ServiceCases serviceCases,
+            // NS-IL03-002: riders on the policy and the riders its product offers.
+            List<RiderOnPolicy> riders,
+            List<RiderCatalogue.RiderView> riderOptions,
+            // NS-IL03-006: corrective reversals of endorsements, with their reconciliation.
+            List<PolicyCorrections.CorrectionView> corrections,
+            // NS-IL04-005: the product's approved dependant eligibility rules.
+            List<DependantEligibility.RuleView> eligibilityRules) {
+    }
+
+    public record RiderOnPolicy(Long id, String riderCode, String name, BigDecimal coverAmount,
+            BigDecimal monthlyPremium, LocalDate effectiveFrom, String status, LocalDate removedFrom,
+            String endorsementRef, String removalEndorsementRef, String ratingBasis) {
+    }
+
+    /** NS-IL03-006: CLEAR or OPEN, in words, with its parts and the linked service desk cases. */
+    public record ServiceCases(String state, String status, long openCases, long endorsementsHeld,
+            long correctionsPending, List<ServiceCaseLine> cases) {
+    }
+
+    public record ServiceCaseLine(String ref, String type, String status, String subject, String dueAt) {
     }
 
     /** One insured life's consent decision (NS-IL04-006); the newest per life applies. */

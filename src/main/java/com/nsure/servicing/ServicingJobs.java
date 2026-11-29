@@ -25,6 +25,11 @@ public class ServicingJobs {
         ServicingViews.RunResult reviews = servicing.runLifeReviews("system");
         ServicingViews.RunResult benefits = servicing.runBenefits("system");
         ServicingViews.RunResult ended = servicing.endCoverAtTerm("system");
+        // NS-IL04-001: any life not yet linked to its party (migrated data) is linked.
+        ServicingViews.RunResult linked = servicing.linkLifeParties("system");
+        if (linked.created() > 0) {
+            LOG.info("servicing: {} insured life/lives linked to parties", linked.created());
+        }
         if (ended.created() > 0) {
             LOG.info("servicing: cover ended at term on {}", ended.refs());
         }

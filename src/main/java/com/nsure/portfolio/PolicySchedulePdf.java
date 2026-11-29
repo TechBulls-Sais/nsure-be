@@ -21,9 +21,10 @@ final class PolicySchedulePdf {
 
     /**
      * Stored with each schedule; bump it when the layout changes (older schedules are replaced only on an operator's
-     * deliberate layout-upgrade run). 3 adds the policy wording clauses bound at issue.
+     * deliberate layout-upgrade run). 3 adds the policy wording clauses bound at issue; 4 adds the special terms agreed
+     * at underwriting and the riders in force (NS-IL02-005, NS-IL03-002).
      */
-    static final int LAYOUT_VERSION = 3;
+    static final int LAYOUT_VERSION = 4;
 
     /** One approved wording clause bound to the schedule at issue (NS-SH09A-001/003). */
     record Clause(String ref, int version, String clauseType, String title, String body) {
@@ -46,6 +47,13 @@ final class PolicySchedulePdf {
      */
     static byte[] render(PortfolioViews.CoverView p, CustomerAccount customer, InsuranceProduct product,
             ProductVersion terms, int premiumMonths, String issuedBy, List<Clause> wording, String statement) {
+        return render(p, customer, product, terms, premiumMonths, issuedBy, wording, statement, ScheduleTerms.Extras.NONE);
+    }
+
+    /** As above, with the underwriting terms and riders the schedule and its wording must carry (NS-IL02-005). */
+    static byte[] render(PortfolioViews.CoverView p, CustomerAccount customer, InsuranceProduct product,
+            ProductVersion terms, int premiumMonths, String issuedBy, List<Clause> wording, String statement,
+            ScheduleTerms.Extras extras) {
         int months = premiumMonths <= 0 ? 12 : premiumMonths;
         String per = months == 1 ? "a month" : months == 12 ? "a year" : "every " + months + " months";
         LocalDate coverStart = parse(p.coverStartDate());
@@ -130,6 +138,30 @@ final class PolicySchedulePdf {
                     new float[] {0.32f, 0.2f, 0.14f, 0.17f, 0.17f}, rows, true);
         }
 
+        // 4a ── NS-IL02-005: what underwriting decided, per life and benefit, as the policyholder accepted it
+        if (extras != null && !extras.terms().isEmpty()) {
+            pdf.section("4a. Special terms agreed at underwriting");
+            List<String[]> rows = new ArrayList<>();
+            for (ScheduleTerms.Term t : extras.terms()) {
+                rows.add(new String[] {t.who(), t.benefit(), t.term()});
+            }
+            pdf.table(new String[] {"Who", "Benefit", "Term"}, new float[] {0.28f, 0.17f, 0.55f}, rows, false);
+            pdf.note("These terms were offered after underwriting" + (extras.caseRef() == null ? "" : " (" + extras.caseRef()
+                    + ")") + " and accepted before issue. They change the cover in section 4 and form part of the policy"
+                    + " wording below.");
+        }
+        // 4b ── NS-IL03-002: riders in force, with their rated premium
+        if (extras != null && !extras.riders().isEmpty()) {
+            pdf.section("4b. Riders");
+            List<String[]> rows = new ArrayList<>();
+            for (ScheduleTerms.Rider r : extras.riders()) {
+                rows.add(new String[] {r.name() + " (" + r.code() + ")", r.cover() == null ? "—" : money(r.cover()),
+                        r.monthlyPremium() == null ? "—" : money(r.monthlyPremium()), r.from()});
+            }
+            pdf.table(new String[] {"Rider", "Cover", "Premium a month", "From"},
+                    new float[] {0.4f, 0.2f, 0.2f, 0.2f}, rows, false);
+        }
+
         // 5 ── who is paid
         pdf.section("5. Beneficiaries");
         if (p.beneficiaries().isEmpty()) {
@@ -181,12 +213,29 @@ final class PolicySchedulePdf {
 
         // The wording clauses in force when this schedule was issued. A later revision of a clause does not change this
         // schedule; it applies only to schedules issued after it is approved.
-        if (wording != null && !wording.isEmpty()) {
+        boolean endorsed = extras != null && (extras.terms().stream().anyMatch(t -> t.term().startsWith("Exclusion"))
+                || extras.riders().stream().anyMatch(r -> !blank(r.wording())));
+        if ((wording != null && !wording.isEmpty()) || endorsed) {
             boolean covered = product != null && (!blank(product.getSummary()) || !blank(product.getBenefits()));
             pdf.section((covered ? "8" : "7") + ". Policy wording");
-            for (Clause clause : wording) {
+            for (Clause clause : wording == null ? List.<Clause>of() : wording) {
                 pdf.bullet(clause.title() + ": " + clause.body() + " (" + clause.ref() + " version " + clause.version()
                         + ")");
+            }
+            // NS-IL02-005: the underwriting exclusions and the riders' own wording are endorsed onto the wording.
+            if (extras != null) {
+                for (ScheduleTerms.Term t : extras.terms()) {
+                    if (t.term().startsWith("Exclusion")) {
+                        pdf.bullet("Underwriting endorsement" + (extras.caseRef() == null ? "" : " " + extras.caseRef())
+                                + " for " + t.who() + ": " + t.term().substring("Exclusion: ".length()).trim()
+                                + " No claim arising from it is paid under " + t.benefit().toLowerCase(Locale.ROOT) + ".");
+                    }
+                }
+                for (ScheduleTerms.Rider r : extras.riders()) {
+                    if (!blank(r.wording())) {
+                        pdf.bullet("Rider " + r.code() + ": " + r.wording());
+                    }
+                }
             }
         }
         return pdf.bytes();

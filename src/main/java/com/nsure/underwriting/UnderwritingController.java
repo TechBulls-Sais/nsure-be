@@ -61,6 +61,30 @@ public class UnderwritingController {
         return underwriting.decide(ref, body);
     }
 
+    /** {status MET|WAIVED, note}: NS-IL02-003, a condition of the offer is met or waived. */
+    @PostMapping("/cases/{ref}/conditions/{id}/resolve")
+    public UnderwritingViews.CaseDetail resolveCondition(@PathVariable String ref, @PathVariable Long id,
+            @RequestBody JsonNode body) {
+        return underwriting.resolveCondition(ref, id, body);
+    }
+
+    /** {...decision, overrideReason}: NS-IL02-004, a decision above the requester's authority for a senior to approve. */
+    @PostMapping("/cases/{ref}/override-request")
+    public UnderwritingViews.CaseDetail requestOverride(@PathVariable String ref, @RequestBody JsonNode body) {
+        return underwriting.requestOverride(ref, body);
+    }
+
+    @GetMapping("/overrides")
+    public List<UnderwritingViews.OverrideView> overrides(@RequestParam(required = false) String status) {
+        return underwriting.overrides(status);
+    }
+
+    /** {approve, note} */
+    @PostMapping("/overrides/{id}/decision")
+    public UnderwritingViews.CaseDetail decideOverride(@PathVariable Long id, @RequestBody JsonNode body) {
+        return underwriting.decideOverride(id, body);
+    }
+
     /** {accept, note} */
     @PostMapping("/cases/{ref}/offer")
     public UnderwritingViews.CaseDetail answerOffer(@PathVariable String ref, @RequestBody JsonNode body) {

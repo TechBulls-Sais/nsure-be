@@ -502,6 +502,17 @@ public class CreditService {
             throw new IllegalArgumentException("rows must list at least one balance.");
         }
         requireFileControls(body, rows);
+        return applyBalanceRows(lender.ref, batch, rows, user.getUsername());
+    }
+
+    /**
+     * NS-IL05-004: applies a lender's balance rows ({lenderLoanId, effectiveDate, balance}) one by one, each once per
+     * file reference; used by the staff upload and by the lender interface (API and portal), which has already checked
+     * the file's controls.
+     */
+    @Transactional
+    public CreditViews.BatchResult applyBalanceRows(String lenderRef, String batch, JsonNode rows, String actor) {
+        Lender lender = lender(lenderRef);
         List<CreditViews.BatchRow> results = new ArrayList<>();
         int applied = 0;
         int duplicates = 0;
@@ -520,7 +531,7 @@ public class CreditService {
             }
             try {
                 String outcome = applyBalance(l, batch + ":" + id, LocalDate.parse(row.path("effectiveDate").asText()),
-                        Money.of(new BigDecimal(row.path("balance").asText())), user.getUsername());
+                        Money.of(new BigDecimal(row.path("balance").asText())), actor);
                 switch (outcome) {
                     case APPLIED -> applied++;
                     case "DUPLICATE" -> duplicates++;
@@ -532,7 +543,7 @@ public class CreditService {
                 results.add(new CreditViews.BatchRow(id, "REJECTED", ex.getMessage()));
             }
         }
-        audit.record(user.getUsername(), "Balance file processed", "Lender", lender.ref, batch + ": " + applied
+        audit.record(actor, "Balance file processed", "Lender", lender.ref, batch + ": " + applied
                 + " applied, " + duplicates + " duplicate, " + conflicts + " held, " + unknown + " unknown");
         return new CreditViews.BatchResult(batch, rows.size(), applied, duplicates, conflicts, unknown, results);
     }
@@ -634,6 +645,19 @@ public class CreditService {
         if (rows == null || !rows.isArray() || rows.isEmpty()) {
             throw new IllegalArgumentException("A settlement file needs at least one row.");
         }
+        return applySettlementRows(lender.ref, file, rows, user.getUsername());
+    }
+
+    /**
+     * NS-IL05-004, AT-IL05-02: applies a lender's settlement rows ({lenderLoanId, settlementReference,
+     * settlementDate}); each loan closes once with at most one refund. A settlement that needs a current balance is
+     * routed to manual resolution (MANUAL) instead of failing the file. Used by the staff upload and the lender
+     * interface.
+     */
+    @Transactional(noRollbackFor = {CreditManualResolutionException.class, ConflictException.class,
+            IllegalArgumentException.class})
+    public CreditViews.BatchResult applySettlementRows(String lenderRef, String file, JsonNode rows, String actor) {
+        Lender lender = lender(lenderRef);
         List<CreditViews.BatchRow> results = new ArrayList<>();
         int settled = 0;
         int duplicates = 0;
@@ -657,9 +681,13 @@ public class CreditService {
                 continue;
             }
             try {
-                closeBySettlement(l, reference, LocalDate.parse(required(row, "settlementDate", 10)), user);
+                closeBySettlement(l, reference, LocalDate.parse(required(row, "settlementDate", 10)), actor);
                 settled++;
                 results.add(new CreditViews.BatchRow(id, "SETTLED", "Closed " + l.ref + " (" + file + ")"));
+            } catch (CreditManualResolutionException ex) {
+                conflicts++;
+                notice(lender.ref, id, l.ref, reference, file, "MANUAL", ex.getMessage());
+                results.add(new CreditViews.BatchRow(id, "MANUAL", ex.getMessage()));
             } catch (ConflictException ex) {
                 conflicts++;
                 notice(lender.ref, id, l.ref, reference, file, "CONFLICT", ex.getMessage());
@@ -670,7 +698,7 @@ public class CreditService {
                 results.add(new CreditViews.BatchRow(id, "BLOCKED", ex.getMessage()));
             }
         }
-        audit.record(user.getUsername(), "Lender settlement file", "Lender", lender.ref, file + ": " + settled
+        audit.record(actor, "Lender settlement file", "Lender", lender.ref, file + ": " + settled
                 + " settled, " + duplicates + " duplicate, " + conflicts + " blocked or conflicting, " + unknown + " unknown");
         return new CreditViews.BatchResult(file, rows.size(), settled, duplicates, conflicts, unknown, results);
     }
@@ -1003,7 +1031,7 @@ public class CreditService {
         String reference = required(body, "settlementReference", 80);
         LocalDate date = LocalDate.parse(required(body, "settlementDate", 10));
         try {
-            closeBySettlement(l, reference, date, user);
+            closeBySettlement(l, reference, date, user.getUsername());
         } catch (ConflictException ex) {
             notice(l.lenderRef, l.lenderLoanId, l.ref, reference, null, "CONFLICT", ex.getMessage());
             throw ex;
@@ -1043,7 +1071,7 @@ public class CreditService {
                 lenderRef, lenderLoanId, loanRef, reference, fileReference, outcome, why));
     }
 
-    private void closeBySettlement(Loan l, String reference, LocalDate date, AppUser user) {
+    private void closeBySettlement(Loan l, String reference, LocalDate date, String actor) {
         if (SETTLED.equals(l.status)) {
             if (reference.equals(l.settlementReference)) {
                 return;
@@ -1058,7 +1086,7 @@ public class CreditService {
             // NS-IL05-004: a stale balance is an exception for someone to resolve, not a silent refusal.
             l.balanceException = clip("Settlement " + reference + " on " + date + " needs a current balance: "
                     + p.blockedBecause(), 500);
-            audit.record(user.getUsername(), "Settlement routed to manual resolution", "Loan", l.ref, p.blockedBecause());
+            audit.record(actor, "Settlement routed to manual resolution", "Loan", l.ref, p.blockedBecause());
             throw new CreditManualResolutionException(l.ref + " cannot be settled automatically: " + p.blockedBecause()
                     + " A balance exception has been raised.");
         }
@@ -1068,12 +1096,12 @@ public class CreditService {
         l.status = SETTLED;
         l.settledOn = date;
         l.settlementReference = reference;
-        balanceRow(l, reference, date, Money.of(BigDecimal.ZERO), APPLIED, "Settled early", user.getUsername());
+        balanceRow(l, reference, date, Money.of(BigDecimal.ZERO), APPLIED, "Settled early", actor);
         l.balance = Money.of(BigDecimal.ZERO);
         l.balanceAsOf = date;
         if (policy != null && PolicyWorkflow.IN_FORCE.contains(policy.getStatus())) {
             workflow.terminate(policy.getRef(), "LOAN_SETTLED", "Loan " + l.lenderLoanId + " settled early ("
-                    + reference + ")", date, user.getUsername());
+                    + reference + ")", date, actor);
         }
         if (p.refund().signum() > 0) {
             Refund r = new Refund();
@@ -1084,7 +1112,7 @@ public class CreditService {
             r.amount = p.refund();
             r.formula = p.formula();
             r.status = "DUE";
-            r.requestedBy = user.getUsername();
+            r.requestedBy = actor;
             r.createdAt = LocalDateTime.now();
             em.persist(r);
         }
@@ -1092,12 +1120,12 @@ public class CreditService {
         data.put("settledOn", date.toString());
         data.put("settlementReference", reference);
         data.put("refund", p.refund());
-        outbox.publish(Events.LOAN_SETTLED, l.ref, data, user.getUsername());
+        outbox.publish(Events.LOAN_SETTLED, l.ref, data, actor);
         Map<String, Object> ended = base(l);
         ended.put("reason", "EARLY_SETTLEMENT");
         ended.put("endedOn", date.toString());
-        outbox.publish(Events.CREDIT_COVER_TERMINATED, l.ref, ended, user.getUsername());
-        audit.record(user.getUsername(), "Loan settled early", "Loan", l.ref, reference + " · refund "
+        outbox.publish(Events.CREDIT_COVER_TERMINATED, l.ref, ended, actor);
+        audit.record(actor, "Loan settled early", "Loan", l.ref, reference + " · refund "
                 + Money.text(p.refund()));
     }
 
@@ -1112,7 +1140,7 @@ public class CreditService {
         // NS-IL05-006: the old loan settles on the date the lender gives (today when none is given).
         LocalDate settledOn = optional(body, "settlementDate") == null ? com.nsure.common.BusinessTime.today()
                 : LocalDate.parse(optional(body, "settlementDate"));
-        closeBySettlement(old, required(body, "settlementReference", 80), settledOn, user);
+        closeBySettlement(old, required(body, "settlementReference", 80), settledOn, user.getUsername());
         ObjectNode next = mapper.createObjectNode();
         next.put("lenderRef", old.lenderRef);
         next.put("lenderLoanId", required(body, "newLenderLoanId", 60));

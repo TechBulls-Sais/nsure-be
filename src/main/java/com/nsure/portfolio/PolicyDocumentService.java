@@ -126,7 +126,7 @@ public class PolicyDocumentService {
         byte[] pdf = PolicySchedulePdf.render(view, customer, productOf(policy),
                 policies.terms(policy), policies.months(policy),
                 staff.getUsername() + " · PREVIEW, NOT ISSUED", wording(policy.getProduct()),
-                scheduleStatement(policy, view).text());
+                scheduleStatement(policy, view).text(), ScheduleTerms.of(em, policy));
         return new ClaimDocumentService.StoredFile(policy.getRef() + "-schedule-PREVIEW.pdf", "application/pdf",
                 pdf.length, new org.springframework.core.io.ByteArrayResource(pdf));
     }
@@ -322,9 +322,11 @@ public class PolicyDocumentService {
         if (!fromTemplate.isEmpty() && (bound + " · " + fromTemplate).length() <= 500) {
             bound = bound.isBlank() ? fromTemplate : bound + " · " + fromTemplate;
         }
-        byte[] snapshot = snapshot(policy, view, customer, product, terms, months, wording, generatedBy, statement.source());
+        ScheduleTerms.Extras extras = ScheduleTerms.of(em, policy);
+        byte[] snapshot = snapshot(policy, view, customer, product, terms, months, wording, generatedBy, statement.source(),
+                extras);
         byte[] pdf = PolicySchedulePdf.render(view, customer, product, terms, months, generatedBy, wording,
-                statement.text());
+                statement.text(), extras);
 
         String fileName = policy.getRef() + "-schedule-" + LocalDateTime.now().format(FILE_STAMP) + ".pdf";
         String storagePath = files.write(policy.getRef(), "pdf", pdf);
@@ -402,12 +404,14 @@ public class PolicyDocumentService {
         values.put("status", policy.getStatus() == null ? "" : policy.getStatus());
         values.put("sumAssured", view.amount() == null ? "" : PdfReport.money(view.amount()));
         values.put("premium", view.premium() == null ? "" : PdfReport.money(view.premium()));
+        // NS-IL02-005: a schedule template may also quote the underwriting terms ({{underwritingTerms}}).
+        values.put("underwritingTerms", ScheduleTerms.of(em, policy).summary());
         return templates.statement("SCHEDULE", values);
     }
 
     private byte[] snapshot(InsurancePolicy policy, PortfolioViews.CoverView view, CustomerAccount customer,
             InsuranceProduct product, ProductVersion terms, int months, List<PolicySchedulePdf.Clause> wording,
-            String generatedBy, String statementTemplate) {
+            String generatedBy, String statementTemplate, ScheduleTerms.Extras extras) {
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("policyRef", policy.getRef());
         data.put("dataVersion", policy.getRowVersion());
@@ -436,6 +440,9 @@ public class PolicyDocumentService {
         }
         data.put("premiumMonths", months);
         data.put("wording", wording);
+        // NS-IL02-005: the underwriting terms and riders the schedule printed, frozen with it.
+        data.put("specialTerms", extras.terms());
+        data.put("riders", extras.riders());
         try {
             return mapper.writeValueAsBytes(data);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {

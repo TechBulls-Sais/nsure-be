@@ -17,9 +17,68 @@ import org.springframework.web.bind.annotation.RestController;
 public class ServicingController {
 
     private final ServicingService servicing;
+    private final RiderCatalogue riders;
+    private final DependantEligibility eligibility;
+    private final PolicyCorrections corrections;
 
-    public ServicingController(ServicingService servicing) {
+    public ServicingController(ServicingService servicing, RiderCatalogue riders, DependantEligibility eligibility,
+            PolicyCorrections corrections) {
         this.servicing = servicing;
+        this.riders = riders;
+        this.eligibility = eligibility;
+        this.corrections = corrections;
+    }
+
+    // NS-IL03-002: the riders each product defines and how they are rated.
+    @GetMapping("/riders")
+    public List<RiderCatalogue.RiderView> riders(@RequestParam(required = false) String product) {
+        return riders.riders(product);
+    }
+
+    @PutMapping("/riders")
+    public RiderCatalogue.RiderView saveRider(@RequestBody JsonNode body) {
+        return riders.save(body);
+    }
+
+    // NS-IL04-005: student / disability / stillbirth / extended-family rules, maker-checker approved.
+    @GetMapping("/eligibility-rules")
+    public List<DependantEligibility.RuleView> eligibilityRules(@RequestParam(required = false) String product) {
+        return eligibility.rules(product);
+    }
+
+    @PostMapping("/eligibility-rules")
+    public DependantEligibility.RuleView proposeEligibilityRule(@RequestBody JsonNode body) {
+        return eligibility.propose(body);
+    }
+
+    /** {approve, note} */
+    @PostMapping("/eligibility-rules/{id}/decision")
+    public DependantEligibility.RuleView decideEligibilityRule(@PathVariable Long id, @RequestBody JsonNode body) {
+        return eligibility.decide(id, body);
+    }
+
+    // NS-IL03-006: corrective reversal of an erroneous endorsement, approved and reconciled.
+    /** {endorsementRef, reason} */
+    @PostMapping("/policies/{ref}/corrections")
+    public PolicyCorrections.CorrectionView requestCorrection(@PathVariable String ref, @RequestBody JsonNode body) {
+        return corrections.request(ref, body);
+    }
+
+    @GetMapping("/corrections")
+    public List<PolicyCorrections.CorrectionView> corrections(@RequestParam(required = false) String status) {
+        return corrections.corrections(status);
+    }
+
+    /** {approve, note} */
+    @PostMapping("/corrections/{ref}/decision")
+    public PolicyCorrections.CorrectionView decideCorrection(@PathVariable String ref, @RequestBody JsonNode body) {
+        return corrections.decide(ref, body);
+    }
+
+    /** NS-IL04-001 backfill: links every existing insured life to a party with its dated relationship. */
+    @PostMapping("/lives/link-parties")
+    public ServicingViews.RunResult linkLifeParties() {
+        return servicing.linkLifeParties();
     }
 
     @GetMapping("/summary")

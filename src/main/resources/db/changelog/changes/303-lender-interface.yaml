@@ -1,0 +1,60 @@
+databaseChangeLog:
+  - changeSet:
+      id: 303-lender-interface
+      author: nsure
+      comment: >
+        NS-IL05-004: the lender interface. A lender's own system sends balance and settlement files to the lender API
+        with an API key issued to that lender (only its SHA-256 hash is stored); the lender portal submits the same
+        files. Every file is checked (rows, control totals, effective dates) and processed by the system without
+        re-keying, once per lender, file type and file reference.
+      changes:
+        - createTable:
+            tableName: crd_lender_api_key
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: key_id, type: varchar(40), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_crd_lender_api_key}}
+              - column: {name: lender_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: secret_sha256, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: label, type: varchar(100)}
+              # ACTIVE or REVOKED.
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: revoked_by, type: varchar(100)}
+              - column: {name: revoked_at, type: timestamp(6)}
+              - column: {name: last_used_at, type: timestamp(6)}
+        - createTable:
+            tableName: crd_lender_file
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_crd_lender_file_ref}}
+              - column: {name: lender_ref, type: varchar(20), constraints: {nullable: false}}
+              # BALANCE or SETTLEMENT.
+              - column: {name: file_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: file_reference, type: varchar(60), constraints: {nullable: false}}
+              # API (the lender's system) or PORTAL (the lender portal).
+              - column: {name: channel, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: submitted_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: received_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: effective_date, type: date}
+              - column: {name: record_count, type: int, constraints: {nullable: false}}
+              - column: {name: control_total, type: 'decimal(19,2)'}
+              - column: {name: payload_sha256, type: varchar(64), constraints: {nullable: false}}
+              # PROCESSED or REJECTED (refused whole: nothing applied).
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: applied_rows, type: int, defaultValueNumeric: 0, constraints: {nullable: false}}
+              - column: {name: duplicate_rows, type: int, defaultValueNumeric: 0, constraints: {nullable: false}}
+              - column: {name: held_rows, type: int, defaultValueNumeric: 0, constraints: {nullable: false}}
+              - column: {name: unknown_rows, type: int, defaultValueNumeric: 0, constraints: {nullable: false}}
+              - column: {name: rejection_reason, type: varchar(1000)}
+              # The per-row outcome as JSON (truncated for very large files).
+              - column: {name: result_json, type: varchar(4000)}
+        # One PROCESSED file per lender, type and reference (checked by the service); a REJECTED file may be corrected
+        # and sent again under the same reference.
+        - createIndex:
+            tableName: crd_lender_file
+            indexName: ix_crd_lender_file_source
+            columns:
+              - column: {name: lender_ref}
+              - column: {name: file_type}
+              - column: {name: file_reference}

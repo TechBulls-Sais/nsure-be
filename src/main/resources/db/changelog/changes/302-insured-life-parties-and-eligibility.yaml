@@ -1,0 +1,77 @@
+databaseChangeLog:
+  - changeSet:
+      id: 302-insured-life-parties-and-eligibility
+      author: nsure
+      comment: >
+        NS-IL04-001: each insured life is linked to a party record with a dated relationship to the principal life (the
+        relationship is also kept in the party register, pty_relationship). NS-IL04-005: student, disability, stillbirth
+        and extended-family eligibility rules per product, applied only once approved by a second person; a dependant
+        continued on such a basis keeps the basis, its evidence and the date it runs to.
+      changes:
+        - addColumn:
+            tableName: ins_policy_life_cover
+            columns:
+              - column: {name: party_ref, type: varchar(20)}
+              - column: {name: relationship_from, type: date}
+              - column: {name: relationship_to, type: date}
+              # The party register row (pty_relationship.record_ref) that records the relationship.
+              - column: {name: relationship_ref, type: varchar(20)}
+              # STUDENT or DISABILITY when a dependant is continued past the plan's age on that basis.
+              - column: {name: eligibility_basis, type: varchar(30)}
+              - column: {name: eligible_until, type: date}
+              - column: {name: eligibility_evidence, type: varchar(300)}
+        - createIndex:
+            tableName: ins_policy_life_cover
+            indexName: ix_ins_policy_life_cover_party
+            columns:
+              - column: {name: party_ref}
+        - createTable:
+            tableName: prod_dependant_eligibility
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: product, type: varchar(60), constraints: {nullable: false}}
+              # STUDENT, DISABILITY, STILLBIRTH or EXTENDED_FAMILY.
+              - column: {name: rule_type, type: varchar(30), constraints: {nullable: false}}
+              # The relationships the rule applies to, comma-separated (e.g. "Child" or "Parent,Sibling").
+              - column: {name: relationships, type: varchar(300)}
+              # STUDENT/DISABILITY: cover may continue to this age; EXTENDED_FAMILY: the oldest entry age.
+              - column: {name: max_age, type: int}
+              # EXTENDED_FAMILY: how many extended-family lives one policy may cover.
+              - column: {name: max_count, type: int}
+              # STILLBIRTH: the pregnancy must have reached this many weeks; the benefit is this percent of the
+              # child's cover.
+              - column: {name: min_gestation_weeks, type: int}
+              - column: {name: benefit_percent, type: 'decimal(7,2)'}
+              - column: {name: evidence_required, type: varchar(300)}
+              # How long the evidence holds before the basis must be confirmed again (STUDENT).
+              - column: {name: evidence_validity_months, type: int}
+              - column: {name: description, type: varchar(500)}
+              # PROPOSED, APPROVED, REJECTED or RETIRED.
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: proposed_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: proposed_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(500)}
+        - createIndex:
+            tableName: prod_dependant_eligibility
+            indexName: ix_prod_dependant_eligibility_product
+            columns:
+              - column: {name: product}
+  - changeSet:
+      id: 302-insured-life-parties-backfill-main
+      author: nsure
+      comment: >
+        NS-IL04-001 backfill: the main insured life on an existing policy is the policyholder's own party record, from
+        when the life was covered. Dependants are matched to (or given) a party record by the life-party job, which
+        also records each relationship in the party register.
+      changes:
+        - sql:
+            sql: |
+              UPDATE ins_policy_life_cover
+                 SET party_ref = (SELECT p.customer_ref FROM ins_policy p WHERE p.id = ins_policy_life_cover.policy_id),
+                     relationship_from = COALESCE(effective_from,
+                         (SELECT p.cover_start_date FROM ins_policy p WHERE p.id = ins_policy_life_cover.policy_id))
+               WHERE party_ref IS NULL
+                 AND policy_id IS NOT NULL
+                 AND relationship_type_id IN (SELECT r.id FROM relationship_type r WHERE r.is_self_relationship = TRUE);

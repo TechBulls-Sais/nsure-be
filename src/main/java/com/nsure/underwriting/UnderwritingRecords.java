@@ -113,6 +113,9 @@ public final class UnderwritingRecords {
         Long id;
         @Column(name = "role_id", nullable = false)
         Long roleId;
+        /** NS-IL02-004: the product this row limits; null applies to every product without its own row. */
+        @Column(length = 60)
+        String product;
         @Column(name = "max_sum_assured", nullable = false, precision = 19, scale = 2)
         BigDecimal maxSumAssured;
         /** The largest loading the role may offer; null is not limited. */
@@ -283,5 +286,103 @@ public final class UnderwritingRecords {
         BigDecimal sumAssured;
         @Column(name = "evidence_basis", length = 1000)
         String evidenceBasis;
+        /** NS-IL02-004: a decision above the decider's authority, approved by a senior underwriter. */
+        @Column(name = "override_reason", length = 1000)
+        String overrideReason;
+        @Column(name = "override_approved_by", length = 100)
+        String overrideApprovedBy;
+    }
+
+    /** NS-IL02-003: one insured life and benefit within a decision. */
+    @Entity(name = "UwDecisionLine")
+    @Table(name = "uw_decision_line")
+    public static class DecisionLine {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        Long id;
+        @Column(name = "case_ref", nullable = false, length = 20)
+        String caseRef;
+        @Column(name = "sequence_no", nullable = false)
+        int sequenceNo;
+        @Column(name = "life_id")
+        Long lifeId;
+        @Column(name = "life_name", nullable = false, length = 200)
+        String lifeName;
+        @Column(name = "benefit_code", nullable = false, length = 40)
+        String benefitCode;
+        @Column(nullable = false, length = 30)
+        String decision;
+        @Column(name = "loading_percent", precision = 7, scale = 2)
+        BigDecimal loadingPercent;
+        @Column(length = 1000)
+        String exclusion;
+        @Column(name = "postpone_until")
+        LocalDate postponeUntil;
+        @Column(length = 1000)
+        String reason;
+        @Column(name = "decided_by", nullable = false, length = 100)
+        String decidedBy;
+        @Column(name = "decided_at", nullable = false)
+        LocalDateTime decidedAt;
+    }
+
+    /** NS-IL02-003: a condition of an offer that must be met (or waived) before the policy can be issued. */
+    @Entity(name = "UwOfferCondition")
+    @Table(name = "uw_offer_condition")
+    public static class OfferCondition {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        Long id;
+        @Column(name = "case_ref", nullable = false, length = 20)
+        String caseRef;
+        @Column(name = "offer_version", nullable = false)
+        int offerVersion;
+        @Column(name = "condition_text", nullable = false, length = 500)
+        String text;
+        @Column(name = "due_date")
+        LocalDate dueDate;
+        @Column(nullable = false, length = 20)
+        String status;
+        @Column(name = "created_by", nullable = false, length = 100)
+        String createdBy;
+        @Column(name = "created_at", nullable = false)
+        LocalDateTime createdAt;
+        @Column(name = "resolved_by", length = 100)
+        String resolvedBy;
+        @Column(name = "resolved_at")
+        LocalDateTime resolvedAt;
+        @Column(name = "resolution_note", length = 500)
+        String resolutionNote;
+    }
+
+    /** NS-IL02-004: a decision asked for above the requester's authority, for a senior underwriter to approve. */
+    @Entity(name = "UwOverride")
+    @Table(name = "uw_override")
+    public static class OverrideRequest {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        Long id;
+        @Column(name = "case_ref", nullable = false, length = 20)
+        String caseRef;
+        @Column(nullable = false, length = 4000)
+        String proposal;
+        @Column(nullable = false, length = 30)
+        String decision;
+        @Column(name = "override_reason", nullable = false, length = 1000)
+        String overrideReason;
+        @Column(name = "authority_gap", nullable = false, length = 1000)
+        String authorityGap;
+        @Column(nullable = false, length = 20)
+        String status;
+        @Column(name = "requested_by", nullable = false, length = 100)
+        String requestedBy;
+        @Column(name = "requested_at", nullable = false)
+        LocalDateTime requestedAt;
+        @Column(name = "decided_by", length = 100)
+        String decidedBy;
+        @Column(name = "decided_at")
+        LocalDateTime decidedAt;
+        @Column(name = "decision_note", length = 500)
+        String decisionNote;
     }
 }
