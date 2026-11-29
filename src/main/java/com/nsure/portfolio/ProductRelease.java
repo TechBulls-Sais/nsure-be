@@ -626,7 +626,8 @@ public class ProductRelease {
         List<String> problems = new ArrayList<>();
         for (RateTableService.LifeToPrice life : lives) {
             if (life.dateOfBirth() == null) {
-                problems.add("Date of birth is required for " + (life.fullName() == null ? "each life" : life.fullName()) + ".");
+                // The age is checked where it is known; a rated plan's calculation requires it and says so with every
+                // other reason, and a flat plan priced without one is checked by underwriting.
                 continue;
             }
             int age = ProductRules.age(basis, life.dateOfBirth(), day);
@@ -634,7 +635,7 @@ public class ProductRelease {
                 problems.add((life.fullName() == null ? "The life" : life.fullName()) + " is " + age + " ("
                         + (basis == null ? "age last birthday" : basis.toLowerCase(Locale.ROOT).replace('_', ' '))
                         + "); " + targetProduct(row) + " " + planName(row) + " accepts lives aged " + row.getMinAge()
-                        + "–" + row.getMaxAge() + " (" + row.getRef() + " v" + row.getVersionNo() + ").");
+                        + "–" + row.getMaxAge() + " (its entry ages, " + row.getRef() + " v" + row.getVersionNo() + ").");
             }
         }
         if (!problems.isEmpty()) {

@@ -87,6 +87,9 @@ public class PortfolioService {
     /** §09-APPLICATION: expiry of idle applications runs with the policy sweeps. */
     @org.springframework.beans.factory.annotation.Autowired
     private ApplicationWorkflow applicationWorkflow;
+    /** PACK-TERM/PACK-FUN/CC-CASH/RFP-ENDOW: term factors and per-policy options priced with the plan. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private ProductOptions productOptions;
 
     public PortfolioService(
             EntityManager em,
@@ -509,6 +512,7 @@ public class PortfolioService {
         }
         boolean draft = draftRequested(body);
         capture.capture(row, body, actor.getUsername());
+        alignTerm(row, quote);
         capture.answer(row, body, actor.getUsername());
         if (draft) {
             row.setStatus(ApplicationCapture.DRAFT);
@@ -552,8 +556,29 @@ public class PortfolioService {
     }
 
     /** An application not yet issued takes the accepted version's price and lives. */
+    /**
+     * RFP-ENDOW: an application keeps the term its quote was priced for. A different term on a product whose price
+     * depends on the term needs a new quote; without a term of its own the application takes the quote's.
+     */
+    private void alignTerm(InsuranceApplication application, Quote quote) {
+        Integer quoted = quote == null ? null : quotes.termYears(quote);
+        if (quoted == null) {
+            return;
+        }
+        if (application.getTermYears() == null) {
+            application.setTermYears(quoted);
+        } else if (!quoted.equals(application.getTermYears()) && productOptions.termAffectsPrice(application.getProduct())) {
+            throw new IllegalArgumentException(quote.getRef() + " was priced for a " + quoted + "-year term, not "
+                    + application.getTermYears() + " years. Quote the term the applicant wants.");
+        }
+    }
+
     private void takeQuote(InsuranceApplication application, Quote quote) {
         applyQuote(application, quote);
+        Integer quoted = quotes.termYears(quote);
+        if (quoted != null) {
+            application.setTermYears(quoted);
+        }
         em.createQuery("delete from PolicyLifeCover l where l.application = :app")
                 .setParameter("app", application).executeUpdate();
         saveLives(application, quotes.pricedLives(quote));
@@ -797,6 +822,13 @@ public class PortfolioService {
         for (int i = 1; i < inputs.path("lives").size(); i++) {
             others.add(inputs.path("lives").get(i));
         }
+        // The term and the options elected stay as quoted; only the facts and rates are priced again.
+        if (inputs.hasNonNull("termYears")) {
+            facts.set("termYears", inputs.get("termYears"));
+        }
+        if (inputs.has("options")) {
+            facts.set("options", inputs.get("options"));
+        }
         QuoteService.PricedOffer offer = offerFor(customer, previous.getProduct(), previous.getTier(), facts);
         return quotes.view(quotes.revise(previous, customer, offer, actor.getUsername()));
     }
@@ -816,7 +848,13 @@ public class PortfolioService {
         List<RateTableService.LifeToPrice> all = new ArrayList<>();
         all.add(new RateTableService.LifeToPrice(selfRelationship(), customer.getName(), customer.getDateOfBirth()));
         all.addAll(others);
-        return new QuoteService.PricedOffer(tier, all, price);
+        return new QuoteService.PricedOffer(tier, all, price, productOptions.price(tier, ratedPremium(tier, price),
+                customer.getDateOfBirth(), null, body));
+    }
+
+    private static BigDecimal ratedPremium(CoverTier tier, Optional<RateTableService.PolicyPrice> price) {
+        return price.map(RateTableService.PolicyPrice::monthlyTotal)
+                .orElse(BigDecimal.valueOf(tier.getPremium()).setScale(2, RoundingMode.HALF_UP));
     }
 
     private AppUser staffQuoter() {
@@ -975,11 +1013,13 @@ public class PortfolioService {
                 ? quotes.requireIssuable(application.getQuoteRef(), application.getQuoteVersion()) : null;
         requireAcceptedOffer(body, application, quote);
         List<RateTableService.PricedLife> lives;
+        QuoteService.PricedOffer direct = null;
         if (quote != null) {
             applyQuote(row, quote);
             lives = quotes.pricedLives(quote);
         } else {
-            lives = applyTier(row, body);
+            direct = applyTierOffer(row, body);
+            lives = direct == null ? List.of() : direct.lines();
         }
         if (underwritten != null && underwritten.description() != null) {
             // NS-IL02-005: the accepted offer's loading and exclusions travel onto the contract.
@@ -991,6 +1031,8 @@ public class PortfolioService {
         if (application != null) {
             // Section 06 Term Life: the policy carries the term selected on the application.
             row.setTermYears(capture.termFor(application));
+        } else if (direct != null && direct.pricing() != null && direct.pricing().termChosen()) {
+            row.setTermYears(direct.pricing().termYears());
         }
         // §10-ISSUE: an optional requested inception date, from today up to the inception rule's limit ahead; cover
         // starts on it, or on the first premium if that is later.
@@ -1031,6 +1073,10 @@ public class PortfolioService {
         if (quote != null) {
             row.setQuote(quote.getRef(), quote.getVersionNo());
             quotes.linkPolicy(quote, row.getRef());
+            // PACK-TERM/PACK-FUN/CC-CASH: the options the accepted quote priced are the policy's elections.
+            productOptions.recordFromQuote(row.getRef(), quote, staff.getUsername());
+        } else if (direct != null) {
+            productOptions.recordElections(row.getRef(), direct.options(), null, null, staff.getUsername());
         }
         policyWorkflow.logOpened(row, staff.getUsername());
         if (application != null) {
@@ -1255,6 +1301,7 @@ public class PortfolioService {
         if (quote != null) {
             quotes.linkPolicy(quote, row.getRef());
             row.setQuote(quote.getRef(), quote.getVersionNo());
+            productOptions.recordFromQuote(row.getRef(), quote, actor);
         }
         policyWorkflow.logOpened(row, actor);
         for (PolicyWorkflow.BeneficiaryInput input : beneficiaries) {
@@ -1854,13 +1901,19 @@ public class PortfolioService {
                     + "main insured only, so lives cannot be added to it.");
         }
         requireFlatTierAge(tier, mainDateOfBirth, price);
+        // PACK-TERM/PACK-FUN/CC-CASH/RFP-ENDOW: the term factor and the options elected, priced with the plan.
+        ProductOptions.Pricing pricing = productOptions.price(tier, ratedPremium(tier, price), mainDateOfBirth,
+                inputs.effectiveDate(), body);
+        BigDecimal premium = price.isEmpty() && pricing.total().compareTo(BigDecimal.valueOf(tier.getPremium())) == 0
+                ? BigDecimal.valueOf(tier.getPremium()) : pricing.total();
         return new PortfolioViews.QuoteView(
                 product, tier.getName(), tier.getCoverAmount(), price.isPresent(),
                 price.map(RateTableService.PolicyPrice::rateTableVersion).orElse(""),
                 price.map(p -> p.lines().stream().map(PortfolioService::lifeView).toList()).orElse(List.of()),
-                price.map(RateTableService.PolicyPrice::monthlyTotal).orElse(BigDecimal.valueOf(tier.getPremium())),
+                premium,
                 inputs.effectiveDate(), inputs.currency(), productVersion,
-                price.isPresent() ? rates.ageBasisLabel(tier) : "NOT_RATED (flat premium)");
+                price.isPresent() ? rates.ageBasisLabel(tier) : "NOT_RATED (flat premium)",
+                pricing.planPremium(), pricing.termYears(), pricing.termFactor(), pricing.options());
     }
 
     /** KYC review: VERIFIED (the default) or FAILED with a reason the customer sees. */
@@ -2218,13 +2271,17 @@ public class PortfolioService {
         // current version and stamps that version on the record; any client-supplied premium is ignored.
         Optional<RateTableService.PolicyPrice> price = price(tier, customerOf(row), others);
         requireFlatTierAge(tier, customerOf(row), price);
-        row.setPremium(price.map(RateTableService.PolicyPrice::monthlyTotal).orElse(BigDecimal.valueOf(tier.getPremium())));
-        row.setRateTableVersion(price.map(RateTableService.PolicyPrice::rateTableVersion).orElse(null));
         CustomerAccount customer = customerOf(row);
+        // PACK-TERM/RFP-ENDOW: the plan premium after the term factor, plus the options elected with it.
+        ProductOptions.Pricing pricing = productOptions.price(tier, ratedPremium(tier, price),
+                customer.getDateOfBirth(), null, body);
+        row.setPremium(price.isEmpty() && pricing.total().compareTo(BigDecimal.valueOf(tier.getPremium())) == 0
+                ? BigDecimal.valueOf(tier.getPremium()) : pricing.total());
+        row.setRateTableVersion(price.map(RateTableService.PolicyPrice::rateTableVersion).orElse(null));
         List<RateTableService.LifeToPrice> all = new ArrayList<>();
         all.add(new RateTableService.LifeToPrice(selfRelationship(), customer.getName(), customer.getDateOfBirth()));
         all.addAll(others);
-        return new QuoteService.PricedOffer(tier, all, price);
+        return new QuoteService.PricedOffer(tier, all, price, pricing);
     }
 
     /** NS-IL01-001: a flat-priced plan still has entry ages; a rated plan checked each life's age when it priced it. */

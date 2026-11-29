@@ -195,7 +195,8 @@ class CareCashApiTest {
      */
     @Test
     void theCashbackStillFallsDueAfterAnApprovedClaim() throws Exception {
-        String policy = policy("Neo Cashback", 37);
+        // CC-CASH: the cashback is an option the policy elects (Care Cash rule cashbackElection OPTIONAL, demo default).
+        String policy = policy("Neo Cashback", 37, ",\"options\":[\"CASHBACK\"]");
         jdbc.update("update ins_policy set next_premium_due = ?, grace_period_end = ? where record_ref = ?",
                 LocalDate.now().plusDays(1), LocalDate.now().plusDays(31), policy);
         String recorded = mockMvc.perform(json(post("/care-cash/policies/" + policy + "/events"), "admin",
@@ -220,13 +221,17 @@ class CareCashApiTest {
 
     /** An active Care Cash policy whose cover started the given number of months ago. */
     private String policy(String name, int monthsAgo) throws Exception {
+        return policy(name, monthsAgo, "");
+    }
+
+    private String policy(String name, int monthsAgo, String extra) throws Exception {
         String customer = JsonPath.read(mockMvc.perform(json(post("/portfolio/customers"), "admin", "{\"name\":\"" + name
                                 + "\",\"email\":\"cc" + Math.abs(name.hashCode()) + "@example.com\",\"phone\":\"+267 71 960 001\","
                                 + "\"dateOfBirth\":\"" + LocalDate.now().minusYears(34) + "\"}"))
                         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.id");
         mockMvc.perform(post("/portfolio/customers/" + customer + "/kyc").with(signedIn("admin", "password"))).andExpect(status().isOk());
         String policy = JsonPath.read(mockMvc.perform(json(post("/portfolio/policies"), "admin", "{\"customerRef\":\"" + customer
-                                + "\",\"product\":\"Care Cash\",\"tier\":\"Bronze\"}"))
+                                + "\",\"product\":\"Care Cash\",\"tier\":\"Bronze\"" + extra + "}"))
                         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.id");
         mockMvc.perform(json(post("/portfolio/policies/" + policy + "/payments"), "admin", "{\"method\":\"Bank EFT\"}"))
                 .andExpect(status().isOk());

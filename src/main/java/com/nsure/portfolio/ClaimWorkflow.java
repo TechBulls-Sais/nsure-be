@@ -260,6 +260,13 @@ public class ClaimWorkflow {
         claim.setAmount(financials.sumAssuredOn(policy, event));
         claim.setNotificationSource(channel);
         coveredLife(claim, policy, input.coveredLife());
+        claim.setClaimType(input.claimType() == null || input.claimType().isBlank() ? "Death benefit" : input.claimType().trim());
+        // PACK-FUN / RFP-ENDOW: the accident uplift, additional life cover elected on the policy and a savings value
+        // above the sum assured are part of what the claim pays.
+        ProductOptions.ClaimParts parts = financials.claimParts(claim, policy);
+        if (parts.extra().signum() > 0) {
+            claim.setAmount(parts.total());
+        }
         claim.setPremium(BigDecimal.ZERO);
         move(claim, initialState);
         claim.setRecordDate(com.nsure.common.BusinessTime.today().format(DISPLAY));
@@ -1200,8 +1207,11 @@ public class ClaimWorkflow {
             waitingFrom = life.getWaitingPeriodStart();
         }
         // 2. Waiting Period: the event is at least the product's waiting period after cover (or the life's) started.
+        // PACK-FUN: an accident claim on a product with accident cover from day one has its own (immediate) waiting.
+        Integer accidentWaiting = financials.accidentWaitingDays(policy, claim.getClaimType());
         boolean waited = waitingFrom != null
-                && ChronoUnit.DAYS.between(waitingFrom, event) >= policies.terms(policy).getWaitingPeriodDays();
+                && ChronoUnit.DAYS.between(waitingFrom, event) >= (accidentWaiting != null ? accidentWaiting
+                        : policies.terms(policy).getWaitingPeriodDays());
         // 3. Premiums Paid: the event is on or after the cover start (premiums paid before then bought no cover
         //    for it), and the policy was paid up to it or the event fell within the grace period.
         boolean paid = start != null && !event.isBefore(start)

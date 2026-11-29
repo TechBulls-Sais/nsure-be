@@ -75,7 +75,30 @@ public class CareCashRules {
             new Def("accidentalDeathLimit", "Accidental death against day limits", null, null,
                     Set.of("SEPARATE", "AGGREGATE")),
             new Def("sharedLimitPriority", "Concurrent family admissions near a shared cap", null, null,
-                    Set.of("FIRST_RECORDED")));
+                    Set.of("FIRST_RECORDED")),
+            // CC-CASH (section 07 "Cashback"): three premiums every 36 months, payable despite a claim; the election,
+            // eligible premium components and lapse/reinstatement treatment are rule values (decision D04 open).
+            new Def("cashbackPremiumMultiple", "Cashback, × eligible monthly premium", 0, 24, null),
+            new Def("cashbackIntervalMonths", "Cashback every months in cover", 1, 120, null),
+            new Def("cashbackElection", "Cashback is", null, null, Set.of("OPTIONAL", "GUARANTEED")),
+            new Def("cashbackPremiumBasis", "Cashback premium counts", null, null, Set.of("PLAN_PREMIUM", "TOTAL_PREMIUM")),
+            new Def("cashbackLapseTreatment", "Months without cover (lapse to reinstatement)", null, null,
+                    Set.of("PAUSE", "RESTART")),
+            new Def("cashbackAfterClaims", "Cashback when a claim was paid in the period", null, null,
+                    Set.of("PAYABLE", "NOT_PAYABLE")));
+
+    /**
+     * Values a rule set version recorded before the key existed takes (CC-CASH cashback, previously a generic product
+     * benefit rule of 3 premiums every 36 months). DEMO DEFAULTS pending decision D04; a proposed version carries them
+     * over and may change them like any other value.
+     */
+    static final Map<String, Object> DEFAULTS = Map.of(
+            "cashbackPremiumMultiple", 3,
+            "cashbackIntervalMonths", 36,
+            "cashbackElection", "OPTIONAL",
+            "cashbackPremiumBasis", "PLAN_PREMIUM",
+            "cashbackLapseTreatment", "PAUSE",
+            "cashbackAfterClaims", "PAYABLE");
 
     /** A rule set version: effective from, the values, approval. */
     @Entity(name = "CareCashRuleSet")
@@ -278,12 +301,23 @@ public class CareCashRules {
     }
 
     private ObjectNode read(String json) {
+        ObjectNode out;
         try {
             JsonNode node = mapper.readTree(json);
-            return node instanceof ObjectNode o ? o : mapper.createObjectNode();
+            out = node instanceof ObjectNode o ? o : mapper.createObjectNode();
         } catch (JsonProcessingException ex) {
-            return mapper.createObjectNode();
+            out = mapper.createObjectNode();
         }
+        for (Map.Entry<String, Object> d : DEFAULTS.entrySet()) {
+            if (!out.has(d.getKey())) {
+                if (d.getValue() instanceof Integer n) {
+                    out.put(d.getKey(), n);
+                } else {
+                    out.put(d.getKey(), String.valueOf(d.getValue()));
+                }
+            }
+        }
+        return out;
     }
 
     private String write(JsonNode node) {

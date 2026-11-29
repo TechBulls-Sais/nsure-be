@@ -1,0 +1,114 @@
+databaseChangeLog:
+  # RFP-INVEST (minimal, tied to the Endowment): policy savings accounts. sav_product_rule: how much of each premium is
+  # allocated and the withdrawal limits; sav_account / sav_transaction: the account and every movement (contribution,
+  # reversal, interest, bonus, withdrawal, surrender, maturity) with who asked, who decided and the balance after;
+  # sav_declared_rate: interest and bonus rates declared by one person and approved by another. DEMO values.
+  - changeSet:
+      id: 318-savings-accounts-schema
+      author: nsure
+      changes:
+        - createTable:
+            tableName: sav_product_rule
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_sav_product_rule}}
+              - column: {name: product, type: varchar(100), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_sav_product_rule}}
+              - column: {name: allocation_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: withdrawal_after_months, type: int, constraints: {nullable: false}}
+              - column: {name: max_withdrawal_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: min_balance, type: 'decimal(15,2)', constraints: {nullable: false}}
+              - column: {name: surrender_after_months, type: int, constraints: {nullable: false}}
+              - column: {name: note, type: varchar(500)}
+        - createTable:
+            tableName: sav_account
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_sav_account}}
+              - column: {name: account_ref, type: varchar(20), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_sav_account_ref}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_sav_account_policy}}
+              - column: {name: product, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: customer_ref, type: varchar(20)}
+              - column: {name: customer_name, type: varchar(150)}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: opened_on, type: date, constraints: {nullable: false}}
+              - column: {name: closed_on, type: date}
+              - column: {name: allocation_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: balance, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: contributions, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: interest, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: bonuses, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: withdrawals, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: interest_to, type: date}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+        - createTable:
+            tableName: sav_transaction
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_sav_transaction}}
+              - column: {name: txn_ref, type: varchar(20), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_sav_transaction_ref}}
+              - column: {name: account_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false}}
+              # CONTRIBUTION, CONTRIBUTION_REVERSED, INTEREST, BONUS, WITHDRAWAL, SURRENDER_CHARGE, SURRENDER_PAYOUT, MATURITY_PAYOUT
+              - column: {name: txn_type, type: varchar(30), constraints: {nullable: false}}
+              # Signed: money in is positive, money out negative.
+              - column: {name: amount, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: balance_after, type: 'decimal(19,2)'}
+              - column: {name: effective_date, type: date, constraints: {nullable: false}}
+              - column: {name: source_ref, type: varchar(60)}
+              - column: {name: rate_percent, type: 'decimal(9,4)'}
+              - column: {name: reason, type: varchar(500)}
+              # POSTED, or PENDING / REJECTED for a withdrawal awaiting or refused approval.
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: requested_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: requested_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(500)}
+              - column: {name: payment_reference, type: varchar(60)}
+        - createIndex:
+            tableName: sav_transaction
+            indexName: ix_sav_transaction_account
+            columns:
+              - column: {name: account_ref}
+              - column: {name: effective_date}
+        - createTable:
+            tableName: sav_declared_rate
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_sav_declared_rate}}
+              - column: {name: product, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: rate_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: period_from, type: date, constraints: {nullable: false}}
+              - column: {name: period_to, type: date, constraints: {nullable: false}}
+              - column: {name: annual_rate_percent, type: 'decimal(9,4)', constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: reason, type: varchar(500)}
+              - column: {name: proposed_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: proposed_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(500)}
+  - changeSet:
+      id: 318-savings-product-rule
+      author: nsure
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO sav_product_rule (product, allocation_percent, withdrawal_after_months, max_withdrawal_percent,
+                min_balance, surrender_after_months, note)
+              VALUES ('Endowment', 92.00, 24, 50.00, 1000.00, 24,
+                'Demo defaults (D01): 92% of each premium to the savings account, 8% for life cover and charges; partial withdrawals after 24 months, at most 50% of the account at once, keeping 1,000.');
+  - changeSet:
+      id: 318-savings-declared-rates
+      author: nsure
+      context: demo
+      comment: >-
+        Demo declared interest (2023-2026) and annual bonuses (2023-2025), approved by a second person.
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO sav_declared_rate (product, rate_type, period_from, period_to, annual_rate_percent, status, reason, proposed_by, proposed_at, decided_by, decided_at, decision_note) VALUES
+              ('Endowment', 'INTEREST', DATE '2023-01-01', DATE '2023-12-31', 5.2500, 'APPROVED', 'Demo declared interest 2023 (not an approved declaration)', 'configurator', CURRENT_TIMESTAMP, 'actuary', CURRENT_TIMESTAMP, 'Demo declaration'),
+              ('Endowment', 'INTEREST', DATE '2024-01-01', DATE '2024-12-31', 5.5000, 'APPROVED', 'Demo declared interest 2024 (not an approved declaration)', 'configurator', CURRENT_TIMESTAMP, 'actuary', CURRENT_TIMESTAMP, 'Demo declaration'),
+              ('Endowment', 'INTEREST', DATE '2025-01-01', DATE '2025-12-31', 5.7500, 'APPROVED', 'Demo declared interest 2025 (not an approved declaration)', 'configurator', CURRENT_TIMESTAMP, 'actuary', CURRENT_TIMESTAMP, 'Demo declaration'),
+              ('Endowment', 'INTEREST', DATE '2026-01-01', DATE '2026-12-31', 6.0000, 'APPROVED', 'Demo declared interest 2026 (not an approved declaration)', 'configurator', CURRENT_TIMESTAMP, 'actuary', CURRENT_TIMESTAMP, 'Demo declaration'),
+              ('Endowment', 'BONUS', DATE '2023-01-01', DATE '2023-12-31', 2.0000, 'APPROVED', 'Demo declared annual bonus 2023 (not an approved declaration)', 'configurator', CURRENT_TIMESTAMP, 'actuary', CURRENT_TIMESTAMP, 'Demo declaration'),
+              ('Endowment', 'BONUS', DATE '2024-01-01', DATE '2024-12-31', 2.2500, 'APPROVED', 'Demo declared annual bonus 2024 (not an approved declaration)', 'configurator', CURRENT_TIMESTAMP, 'actuary', CURRENT_TIMESTAMP, 'Demo declaration'),
+              ('Endowment', 'BONUS', DATE '2025-01-01', DATE '2025-12-31', 2.5000, 'APPROVED', 'Demo declared annual bonus 2025 (not an approved declaration)', 'configurator', CURRENT_TIMESTAMP, 'actuary', CURRENT_TIMESTAMP, 'Demo declaration');

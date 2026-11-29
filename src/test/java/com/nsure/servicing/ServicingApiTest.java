@@ -458,7 +458,8 @@ class ServicingApiTest {
 
     @Test
     void contractualBenefitsExistOnlyWhereTheProductDefinesThem() throws Exception {
-        String policy = activePolicy("Kelebogile Benefit", "Term Life", "Bronze", "");
+        // PACK-TERM: the Term Life cashback is an option the policy elects (and pays 12% of the plan premium for).
+        String policy = activePolicy("Kelebogile Benefit", "Term Life", "Bronze", ",\"options\":[\"CASHBACK\"]");
         String base = "/servicing/policies/" + policy;
 
         // AT-IL03-03: no surrender rule, so no surrender value and no surrender action.
@@ -504,7 +505,8 @@ class ServicingApiTest {
                 .andExpect(status().isOk());
         mockMvc.perform(get(base + "/surrender-quote").with(signedIn("admin", "password")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.value").value(92.0));
+                // 40% of the premium paid, 230 plus the 27.60 cashback option premium.
+                .andExpect(jsonPath("$.value").value(103.04));
         String surrender = JsonPath.read(mockMvc.perform(json(post(base + "/surrender"), "admin", "{\"reason\":\"Customer emigrating\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.benefitType").value("SURRENDER"))

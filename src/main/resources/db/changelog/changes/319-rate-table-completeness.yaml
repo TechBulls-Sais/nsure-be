@@ -1,0 +1,41 @@
+databaseChangeLog:
+  # Demo data completeness: Individual Credit Silver and Gold were flat-priced while Bronze was priced by age (RT-00004).
+  # They get their own published rate tables on the same borrower curve, scaled to their cover.
+  - changeSet:
+      id: 319-credit-silver-gold-rates
+      author: nsure
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO ins_rate_table (record_ref, product_id, tier_id, active) VALUES
+              ('RT-00005', (SELECT id FROM ins_product WHERE name = 'Individual Credit'), (SELECT t.id FROM ins_cover_tier t JOIN ins_product p ON p.id = t.product_id WHERE p.name = 'Individual Credit' AND t.name = 'Silver'), TRUE),
+              ('RT-00006', (SELECT id FROM ins_product WHERE name = 'Individual Credit'), (SELECT t.id FROM ins_cover_tier t JOIN ins_product p ON p.id = t.product_id WHERE p.name = 'Individual Credit' AND t.name = 'Gold'), TRUE);
+
+              INSERT INTO ins_rate_table_version (rate_table_id, version_no, valid_from, source, created_by, change_summary, status,
+                submitted_by, submitted_at, approved_by, approved_at, effective_from, updated_at)
+              SELECT r.id, 1, DATE '2026-01-01', 'SEED', 'configurator',
+                'Demo rates: the Individual Credit Bronze (RT-00004) borrower curve scaled to this plan''s cover, so every Individual Credit plan is priced by age (no flat-premium gap).',
+                'PUBLISHED', 'configurator', CURRENT_TIMESTAMP, 'actuary', CURRENT_TIMESTAMP, DATE '2026-01-01', CURRENT_TIMESTAMP
+              FROM ins_rate_table r WHERE r.record_ref IN ('RT-00005', 'RT-00006');
+
+              INSERT INTO ins_rate_table_item (version_id, relationship_type_id, age_from, age_to, cover_amount, monthly_premium, display_order) VALUES
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00005' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 18, 19, 180000.00, 108.00, 1),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00005' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 20, 24, 180000.00, 108.00, 2),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00005' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 25, 29, 180000.00, 108.00, 3),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00005' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 30, 34, 180000.00, 126.00, 4),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00005' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 35, 39, 180000.00, 173.70, 5),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00005' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 40, 44, 180000.00, 233.10, 6),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00005' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 45, 49, 180000.00, 325.80, 7),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00005' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 50, 54, 180000.00, 469.80, 8),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00005' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 55, 59, 180000.00, 584.10, 9),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00005' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 60, 65, 180000.00, 708.30, 10),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00006' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 18, 19, 360000.00, 216.00, 1),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00006' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 20, 24, 360000.00, 216.00, 2),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00006' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 25, 29, 360000.00, 216.00, 3),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00006' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 30, 34, 360000.00, 252.00, 4),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00006' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 35, 39, 360000.00, 347.40, 5),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00006' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 40, 44, 360000.00, 466.20, 6),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00006' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 45, 49, 360000.00, 651.60, 7),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00006' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 50, 54, 360000.00, 939.60, 8),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00006' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 55, 59, 360000.00, 1168.20, 9),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00006' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 60, 65, 360000.00, 1416.60, 10);

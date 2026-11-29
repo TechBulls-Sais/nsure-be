@@ -518,6 +518,13 @@ public final class ApiAccessRules {
             rule(POST, "/servicing/life-reviews/*/close", anyOf("MANAGE_SERVICING")),
             rule(PUT, "/servicing/benefit-rules", anyOf("MANAGE_BENEFIT_RULE")),
             rule(PUT, "/servicing/rules/*", anyOf("MANAGE_BENEFIT_RULE")),
+            // PACK-TERM/PACK-FUN/CC-CASH options; RFP-ENDOW/RFP-INVEST savings accounts and declared rates.
+            rule(PUT, "/servicing/product-options", anyOf("MANAGE_BENEFIT_RULE")),
+            rule(POST, "/servicing/savings/run", anyOf("MANAGE_SERVICING")),
+            rule(POST, "/servicing/savings/accounts/*/withdrawals", anyOf("MANAGE_SERVICING")),
+            rule(POST, "/servicing/savings/withdrawals/*/decision", anyOf("APPROVE_BENEFIT")),
+            rule(POST, "/servicing/savings/declarations", anyOf("UPDATE_RATE_TABLE")),
+            rule(POST, "/servicing/savings/declarations/*/decision", anyOf("PUBLISH_RATE_TABLE")),
 
             // ── individual credit life IL05 (Credit Life Administrator) ────────────────────────────────
             rule(GET, "/credit/**", anyOf("READ_CREDIT")),

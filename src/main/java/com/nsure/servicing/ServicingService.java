@@ -125,6 +125,15 @@ public class ServicingService {
     /** NS-IL03-006: cover episodes beside the contract status. */
     @org.springframework.beans.factory.annotation.Autowired
     private com.nsure.portfolio.CoverEpisodes coverEpisodes;
+    /** PACK-TERM: an optional benefit is paid only on policies that elected it; options are not part of the plan premium. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.nsure.portfolio.ProductOptions productOptions;
+    /** CC-CASH: the Care Cash cashback is worked out under the Care Cash rule set. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.nsure.carecash.CareCashCashback careCashCashback;
+    /** RFP-ENDOW/RFP-INVEST: savings policies value maturity and surrender from their savings account. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.nsure.savings.SavingsAccounts> savings;
 
     public ServicingService(EntityManager em, PlatformSecurityContext security, Outbox outbox,
             ReferenceNumbers numbers, EvidenceChain audit, WorkflowHistory history, PolicyWorkflow workflow,
@@ -1461,6 +1470,11 @@ public class ServicingService {
         data.put("amount", b.amount.toPlainString());
         data.put("paymentReference", b.paymentReference);
         outbox.publish(Events.BENEFIT_PAID, b.ref, data, user.getUsername());
+        com.nsure.savings.SavingsAccounts accounts = savings.getIfAvailable();
+        if (accounts != null) {
+            // RFP-INVEST: a maturity or surrender paid from a savings account closes it with the payment on record.
+            accounts.benefitPaid(b.policyRef, b.benefitType, b.amount, b.ref, user.getUsername());
+        }
         InsurancePolicy policy = workflow.policy(b.policyRef);
         history.record(WorkflowHistory.POLICY, b.policyRef, policy.getCustomerName(), "Benefit Paid",
                 policy.getStatus(), policy.getStatus(), label(b.benefitType) + " of " + Money.text(b.amount) + " paid ("
@@ -1514,7 +1528,9 @@ public class ServicingService {
                     + " months in force; this policy has " + months + ".");
         }
         String reason = required(body, "reason", 300);
-        int termMonths = (rule.termYears == null ? 15 : rule.termYears) * 12;
+        // The policy's own term where it has one (RFP-ENDOW), else the rule's.
+        int termMonths = (policy.getTermYears() != null ? policy.getTermYears()
+                : rule.termYears == null ? 15 : rule.termYears) * 12;
         BigDecimal reduced = policy.getAmount().multiply(BigDecimal.valueOf(Math.min(months, termMonths)))
                 .divide(BigDecimal.valueOf(termMonths), 2, RoundingMode.HALF_UP);
         BigDecimal before = policy.getAmount();
@@ -1547,8 +1563,14 @@ public class ServicingService {
             throw new IllegalArgumentException("A surrender value is available after " + rule.minMonths
                     + " months in force; this policy has " + months + ".");
         }
-        BigDecimal paid = premiumsPaid(policy.getRef())[1];
         BigDecimal percent = rule.percent == null ? BigDecimal.ZERO : rule.percent;
+        com.nsure.savings.SavingsAccounts accounts = savings.getIfAvailable();
+        if (accounts != null && accounts.hasAccount(policy.getRef())) {
+            // RFP-ENDOW/RFP-INVEST: a savings policy surrenders for its savings account less the surrender charge.
+            com.nsure.savings.SavingsAccounts.Valuation value = accounts.surrenderValue(policy, percent);
+            return new ServicingViews.SurrenderQuote(policy.getRef(), value.amount(), value.basis(), months);
+        }
+        BigDecimal paid = premiumsPaid(policy.getRef())[1];
         BigDecimal value = paid.multiply(percent).divide(HUNDRED, 2, RoundingMode.HALF_UP);
         return new ServicingViews.SurrenderQuote(policy.getRef(), value, percent.stripTrailingZeros().toPlainString()
                 + "% of premiums paid " + Money.text(paid) + " after " + months + " months in force.", months);
@@ -1573,12 +1595,21 @@ public class ServicingService {
         LocalDate start = policy.getCoverStartDate();
         LocalDate today = com.nsure.common.BusinessTime.today();
         List<ServicingViews.ScheduledBenefit> out = new ArrayList<>();
+        // CC-CASH: Care Cash cashback comes from the Care Cash rule set (election, premium basis, lapse treatment).
+        for (com.nsure.carecash.CareCashCashback.Due due : careCashCashback.schedule(policy, asOf, dueOnly)) {
+            out.add(new ServicingViews.ScheduledBenefit(CASHBACK, due.dueDate(), due.amount(), due.basis()));
+        }
+        // PACK-TERM: a benefit the product sells as an option is paid only where the policy elected it.
+        rules = rules.stream().filter(r -> productOptions.honours(policy, r.benefitType)).toList();
+        // The plan premium: the policy premium less the premiums of the options elected with it.
+        BigDecimal planPremium = productOptions.planPremium(policy);
         for (BenefitRule rule : rules) {
             if (CASHBACK.equals(rule.benefitType) && rule.intervalMonths != null && rule.premiumMultiple != null) {
-                BigDecimal amount = Money.of(policy.getPremium().multiply(rule.premiumMultiple));
+                BigDecimal amount = Money.of(planPremium.multiply(rule.premiumMultiple));
                 String basis = rule.premiumMultiple.stripTrailingZeros().toPlainString() + " × monthly premium "
-                        + Money.text(policy.getPremium()) + " after every " + rule.intervalMonths
-                        + " months in force (cover from " + start + ").";
+                        + Money.text(planPremium) + " after every " + rule.intervalMonths
+                        + " months in force (cover from " + start + ")"
+                        + (planPremium.compareTo(policy.getPremium()) == 0 ? "." : "; option premiums excluded.");
                 if (dueOnly) {
                     for (LocalDate due = start.plusMonths(rule.intervalMonths); !due.isAfter(asOf);
                             due = due.plusMonths(rule.intervalMonths)) {
@@ -1597,6 +1628,17 @@ public class ServicingService {
                 int term = policy.getTermYears() != null ? policy.getTermYears() : rule.termYears;
                 LocalDate due = start.plusYears(term);
                 BigDecimal percent = rule.percent == null ? HUNDRED : rule.percent;
+                com.nsure.savings.SavingsAccounts accounts = savings.getIfAvailable();
+                if (MATURITY.equals(rule.benefitType) && accounts != null && accounts.hasAccount(policy.getRef())) {
+                    // RFP-ENDOW: a savings policy matures for the sum assured or its savings account, whichever is more.
+                    if (!dueOnly || !due.isAfter(asOf)) {
+                        com.nsure.savings.SavingsAccounts.Valuation value = accounts.maturityValue(policy);
+                        if (dueOnly || due.isAfter(today)) {
+                            out.add(new ServicingViews.ScheduledBenefit(MATURITY, due, value.amount(), value.basis()));
+                        }
+                    }
+                    continue;
+                }
                 if (dueOnly) {
                     if (!due.isAfter(asOf)) {
                         BigDecimal paid = premiumsPaid(policy.getRef())[1];

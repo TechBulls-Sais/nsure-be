@@ -8,11 +8,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.hamcrest.Matchers;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:nsure-rate-tables;DB_CLOSE_DELAY=-1")
@@ -22,11 +24,26 @@ class RateTableApiTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    /**
+     * These tests re-rate the seeded tables in isolation: the demo product releases priced from them (and their
+     * approved golden cases, which gate a rate change, NS-SH03-006) are withdrawn first. ProductReleaseApiTest covers
+     * the golden-case gate itself.
+     */
+    @BeforeEach
+    void withoutDemoReleases() {
+        jdbc.update("update ins_product_config set status = 'Withdrawn' where status = 'Active' and rate_table_ref is not"
+                + " null and record_ref like 'CFG-%' and record_ref not like 'CFG-0%'");
+    }
+
     @Test
     void seededTablesFollowTheDemoServerFormat() throws Exception {
         mockMvc.perform(get("/admin/rate-tables").with(signedIn("admin", "password")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(8)) // 4 demo tables + the 4 Tap Cover plans (spec 02 §6.4)
+                // 4 demo tables, the 4 Tap Cover plans (spec 02 §6.4), Individual Credit Silver and Gold and the 3 Endowment plans.
+                .andExpect(jsonPath("$.length()").value(13))
                 .andExpect(jsonPath("$[0].ref").value("RT-00001"))
                 .andExpect(jsonPath("$[0].title").value("Family Funeral – Bronze"))
                 .andExpect(jsonPath("$[0].productType").value("Funeral"))
