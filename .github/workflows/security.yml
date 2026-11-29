@@ -1,7 +1,8 @@
 # NS-SH11-007 / NS-NFR-005: security scanning in CI, beside the build and test workflow (ci-cd.yml).
 # - CodeQL static analysis of the Java code (security-and-quality queries), on every pull request and weekly.
-# - Dependency review: a pull request that adds a dependency with a known high-severity vulnerability fails.
 # - SBOM (NS-NFR-008): a CycloneDX software bill of materials of the backend, kept as a build artifact.
+# Dependency review is not run here: this repository's dependency graph is switched off, and that action
+# fails every pull request until an admin enables it under Settings > Advanced Security.
 # Findings appear under the repository's Security tab. Threat modelling and penetration testing are process items
 # outside CI (see docs in the workspace).
 name: Security
@@ -40,16 +41,6 @@ jobs:
       - name: Build
         run: mvn -B -DskipTests package
       - uses: github/codeql-action/analyze@v4
-
-  dependency-review:
-    name: Dependency review
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/dependency-review-action@v4
-        with:
-          fail-on-severity: high
 
   sbom:
     name: SBOM
