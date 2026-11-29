@@ -567,3 +567,13 @@ Values marked as demo defaults are starting points for the insurer's decisions, 
 | External identifier cross-reference and staged legacy customer loads | `/migration/...`; Administration → Migration | NS-DAT-001, NS-MIG-001 |
 | Facultative acceptance before cover starts | `FacultativeGate` (`nsure.reinsurance.facultative-gates-activation`) | NS-SH07-002 |
 | Category amendments approved by a second person | `/group/schemes/{ref}/category-amendments` (`nsure.group.category-amendment-approval`) | NS-GL02-002 |
+
+## Product packs, options and savings (ws2-products)
+
+| What | Where | Requirement |
+|---|---|---|
+| Per-policy options priced with the plan (`options` on quote/application/issue): Term Life cashback **or** return of premium (alternatives), Funeral additional life cover 10,000–250,000 rated per 1,000 by age, Care Cash cashback; stored as `pol_option_election`, honoured by the benefit run | `ProductOptions`, `GET /public/product-options`, `GET /servicing/policies/{ref}/options`, `PUT /servicing/product-options` (MANAGE_BENEFIT_RULE) | PACK-TERM, PACK-FUN, CC-CASH |
+| Funeral: 50,000 maximum per life (Gold restated, RT-00003 v2), double accidental benefit with immediate accident cover (claim type "Accidental death") | `prod_claim_feature`, `ClaimWorkflow`, `ClaimFinancials` | PACK-FUN |
+| Care Cash cashback in the rule set: `cashbackPremiumMultiple`, `cashbackIntervalMonths`, `cashbackElection`, `cashbackPremiumBasis`, `cashbackLapseTreatment`, `cashbackAfterClaims` | `CareCashRules`, `CareCashCashback` | CC-CASH |
+| Endowment (demo rates, terms 10/15/20 as a rating factor `prod_term_factor`), savings account: allocation, declared interest/bonus (second-person approval), withdrawals (second person pays), surrender/maturity from the account, statement | `/servicing/savings/**`, `SavingsAccounts`; Policy servicing → Savings | RFP-ENDOW, RFP-INVEST |
+| Demo releases `CFG-<product>-<plan>` with approved golden cases for every saleable plan (checklist passes) | changesets 315–320 | demo data completeness |

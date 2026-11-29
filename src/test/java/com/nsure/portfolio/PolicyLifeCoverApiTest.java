@@ -155,22 +155,23 @@ class PolicyLifeCoverApiTest {
         verifiedCustomer("Goitse Ramotswa", "goitse", 28);
         String family = lives(life("Spouse", "Wame Ramotswa", 27), life("Child", "Oratile Ramotswa", 6));
 
-        // Gold is BWP 100,000 (x10): main 25-29 60.00, spouse 25-29 31.00, child 5-9 12.00.
+        // PACK-FUN: Gold covers adults for the 50,000 funeral maximum (RT-00003 v2, x5) and children for 20,000 (x10):
+        // main 25-29 30.00, spouse 25-29 15.50, child 5-9 12.00. (It was 100,000 per adult, above the maximum.)
         mockMvc.perform(post("/portfolio/shop/quote")
                         .with(signedIn("goitse", "password1"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"product\":\"Family Funeral\",\"tier\":\"Gold\"," + family + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.lives[0].fullName").value("Goitse Ramotswa"))
-                .andExpect(jsonPath("$.premium").value(103.0));
+                .andExpect(jsonPath("$.premium").value(57.5));
 
         mockMvc.perform(post("/portfolio/shop")
                         .with(signedIn("goitse", "password1"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"product\":\"Family Funeral\",\"tier\":\"Gold\"," + family + "}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.requests[0].premium").value(103.0))
-                .andExpect(jsonPath("$.requests[0].rateTableVersion").value("RT-00003-v1"))
+                .andExpect(jsonPath("$.requests[0].premium").value(57.5))
+                .andExpect(jsonPath("$.requests[0].rateTableVersion").value("RT-00003-v2"))
                 .andExpect(jsonPath("$.requests[0].lives.length()").value(3));
 
         // The tier cards carry the rules that drive the "add a life" screen.

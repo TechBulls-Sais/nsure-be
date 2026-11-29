@@ -218,7 +218,12 @@ public final class PortfolioViews {
             java.time.LocalDate effectiveDate,
             String currency,
             Integer productVersion,
-            String ageBasis
+            String ageBasis,
+            // PACK-TERM/RFP-ENDOW: the plan premium after the term factor, the term priced and the elected options.
+            BigDecimal planPremium,
+            Integer termYears,
+            BigDecimal termFactor,
+            List<ProductOptions.OptionLine> options
     ) {
     }
 

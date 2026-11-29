@@ -42,6 +42,35 @@ public class ClaimFinancials {
     private final EntityManager em;
     private final Outbox outbox;
 
+    /** PACK-FUN / RFP-ENDOW: accident uplift, additional life cover and savings value on a claim. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private ProductOptions productOptions;
+
+    /** The parts of what a claim pays beyond the cover claimed (accident uplift, additional life, savings value). */
+    public ProductOptions.ClaimParts claimParts(InsuranceClaim claim, InsurancePolicy policy) {
+        BigDecimal base = claim.getAmount() == null ? BigDecimal.ZERO : claim.getAmount();
+        if (productOptions == null) {
+            return new ProductOptions.ClaimParts(base, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null);
+        }
+        boolean main = claim.getCoveredLifeId() == null;
+        if (!main) {
+            PolicyLifeCover life = em.find(PolicyLifeCover.class, claim.getCoveredLifeId());
+            main = life != null && life.isMainInsured();
+        }
+        // The base is the cover of the life claimed on the event date (the claim amount before any extras).
+        BigDecimal cover = claim.getCoveredLifeId() == null ? sumAssuredOn(policy, date(claim.getEventDate()))
+                : lives(policy).stream().filter(l -> l.getId().equals(claim.getCoveredLifeId())).findFirst()
+                        .map(PolicyLifeCover::getCoverAmount).filter(a -> a != null && a.signum() > 0)
+                        .orElse(sumAssuredOn(policy, date(claim.getEventDate())));
+        return productOptions.claimParts(policy, claim.getClaimType(), claim.getCoveredLifeId(), main,
+                cover == null ? base : cover);
+    }
+
+    /** The waiting period for an accident claim where the product covers accidents from day one, else null. */
+    public Integer accidentWaitingDays(InsurancePolicy policy, String claimType) {
+        return productOptions == null ? null : productOptions.accidentWaitingDays(policy.getProduct(), claimType);
+    }
+
     public ClaimFinancials(EntityManager em, Outbox outbox) {
         this.em = em;
         this.outbox = outbox;
@@ -81,6 +110,12 @@ public class ClaimFinancials {
             }
         }
         BigDecimal policyLimit = policy.getAmount().max(livesTotal);
+        if (claim.getClaimType() != null) {
+            // PACK-FUN / RFP-ENDOW: the accident uplift and additional life cover raise this claim's limits by as much.
+            BigDecimal extra = claimParts(claim, policy).extra();
+            lifeLimit = lifeLimit.add(extra);
+            policyLimit = policyLimit.add(extra);
+        }
         return new Limits(lifeKey, lifeLimit, used(policy.getRef(), lifeKey), policyLimit, used(policy.getRef(), null));
     }
 
@@ -200,6 +235,10 @@ public class ClaimFinancials {
         BigDecimal sumAssured = claim.getAmount() == null ? BigDecimal.ZERO : claim.getAmount();
         String basis = claim.getCoveredLifeId() != null ? "Cover of " + nameOf(claim) + " on the policy"
                 : "Sum assured in force on " + event;
+        ProductOptions.ClaimParts parts = claimParts(claim, policy);
+        if (parts.basis() != null && parts.extra().signum() > 0) {
+            basis = basis + " (" + parts.basis() + ")";
+        }
         lines.add(new CalcLine("Sum assured on the event date", sumAssured, basis));
         BigDecimal deductions = BigDecimal.ZERO;
         if (event != null && policy.getNextPremiumDue() != null && !policy.getNextPremiumDue().isAfter(event)

@@ -43,17 +43,36 @@ public class QuoteService {
 
     /** A priced offer for one set of inputs: the tier, every life priced (main insured first) and the price. */
     public record PricedOffer(CoverTier tier, List<RateTableService.LifeToPrice> lives,
-            Optional<RateTableService.PolicyPrice> price) {
+            Optional<RateTableService.PolicyPrice> price, ProductOptions.Pricing pricing) {
+
+        public PricedOffer(CoverTier tier, List<RateTableService.LifeToPrice> lives,
+                Optional<RateTableService.PolicyPrice> price) {
+            this(tier, lives, price, null);
+        }
 
         List<RateTableService.PricedLife> lines() {
             return price.map(RateTableService.PolicyPrice::lines).orElse(List.of());
         }
 
-        BigDecimal premium() {
+        /** The rate table (or flat tier) premium, before the term factor and the options. */
+        BigDecimal ratedPremium() {
             return price.map(RateTableService.PolicyPrice::monthlyTotal)
                     .orElse(BigDecimal.valueOf(tier.getPremium()).setScale(2, java.math.RoundingMode.HALF_UP));
         }
+
+        /** What the customer pays a month: the plan premium after the term factor, plus the elected options. */
+        BigDecimal premium() {
+            return pricing == null ? ratedPremium() : pricing.total();
+        }
+
+        List<ProductOptions.OptionLine> options() {
+            return pricing == null ? List.of() : pricing.options();
+        }
     }
+
+    /** Term factors and elected options (PACK-TERM, PACK-FUN, CC-CASH, RFP-ENDOW). */
+    @org.springframework.beans.factory.annotation.Autowired
+    private ProductOptions productOptions;
 
     private final EntityManager em;
     private final ObjectMapper mapper;
@@ -306,11 +325,15 @@ public class QuoteService {
     public PortfolioViews.QuoteReplayView replay(Quote quote) {
         JsonNode inputs = read(quote.getInputsJson());
         JsonNode uw = underwriting(quote);
+        JsonNode storedTrace = read(quote.getTraceJson());
+        boolean adjusted = storedTrace.has("planPremium");
         if (Quote.FLAT_TIER.equals(quote.getPricingMethod())) {
-            BigDecimal recorded = loaded(new BigDecimal(read(quote.getTraceJson()).path("flatTierPremium").asText("0")), uw);
+            BigDecimal flat = new BigDecimal(storedTrace.path("flatTierPremium").asText("0"));
+            BigDecimal recorded = loaded(adjusted ? reprice(inputs, flat, quote).total() : flat, uw);
             return new PortfolioViews.QuoteReplayView(quote.getRef(), quote.getVersionNo(), quote.getRateVersion(),
                     quote.getPremium(), recorded, recorded.compareTo(quote.getPremium()) == 0,
-                    "Flat tier premium recorded on the trace" + (uw == null ? "." : ", with the underwriting loading."));
+                    "Flat tier premium recorded on the trace" + (adjusted ? ", with the term factor and options re-priced"
+                            : "") + (uw == null ? "." : ", with the underwriting loading."));
         }
         CoverTier tier = em.createQuery("select t from CoverTier t where t.product.name = :product and t.name = :tier",
                         CoverTier.class)
@@ -325,11 +348,35 @@ public class QuoteService {
         }
         Optional<RateTableService.PolicyPrice> price = rates.priceAtVersion(tier, lives, quote.getPricedOn(),
                 quote.getRateVersion());
-        BigDecimal replayed = price.map(RateTableService.PolicyPrice::monthlyTotal).map(p -> loaded(p, uw)).orElse(null);
+        BigDecimal replayed = price.map(RateTableService.PolicyPrice::monthlyTotal)
+                .map(p -> adjusted ? reprice(inputs, p, quote).total() : p).map(p -> loaded(p, uw)).orElse(null);
         return new PortfolioViews.QuoteReplayView(quote.getRef(), quote.getVersionNo(), quote.getRateVersion(),
                 quote.getPremium(), replayed, replayed != null && replayed.compareTo(quote.getPremium()) == 0,
                 replayed == null ? "Rate version " + quote.getRateVersion() + " is no longer on file."
                         : "Re-priced from the stored inputs under " + quote.getRateVersion() + " as of " + quote.getPricedOn() + ".");
+    }
+
+    /** The term factor and options re-priced from the stored inputs on the quote's own date (NS-SH03-005). */
+    private ProductOptions.Pricing reprice(JsonNode inputs, BigDecimal rated, Quote quote) {
+        CoverTier tier = em.createQuery("select t from CoverTier t where t.product.name = :product and t.name = :tier",
+                        CoverTier.class)
+                .setParameter("product", quote.getProduct()).setParameter("tier", quote.getTier())
+                .getResultStream().findFirst()
+                .orElseThrow(() -> new IllegalStateException("Tier " + quote.getTier() + " no longer exists"));
+        String dob = inputs.path("lives").path(0).path("dateOfBirth").asText(null);
+        return productOptions.price(tier, rated, dob == null || dob.isBlank() || "null".equals(dob) ? null
+                : LocalDate.parse(dob), quote.getPricedOn(), inputs);
+    }
+
+    /** The options a quote priced, from its trace (none on quotes from before options). */
+    public List<ProductOptions.OptionLine> options(Quote quote) {
+        return productOptions.fromTrace(read(quote.getTraceJson()));
+    }
+
+    /** The term the quote was priced for when one was chosen, else null. */
+    public Integer termYears(Quote quote) {
+        JsonNode inputs = read(quote.getInputsJson());
+        return inputs.hasNonNull("termYears") ? inputs.get("termYears").asInt() : null;
     }
 
     public PortfolioViews.QuoteRecordView view(Quote q) {
@@ -420,8 +467,29 @@ public class QuoteService {
             trace.put("sumOfLines", sum.toPlainString());
             trace.put("rounding", "Sum of the lines, rounded half-up to 2 decimal places");
         } else {
-            trace.put("flatTierPremium", offer.premium().toPlainString());
+            trace.put("flatTierPremium", offer.ratedPremium().toPlainString());
             trace.put("rounding", "Flat tier premium; no rating factors");
+        }
+        ProductOptions.Pricing pricing = offer.pricing();
+        if (pricing != null) {
+            // PACK-TERM / RFP-ENDOW: the selected term as a rating factor, then each elected option, on the trace.
+            if (pricing.termChosen()) {
+                inputs.put("termYears", pricing.termYears());
+            }
+            if (!pricing.options().isEmpty()) {
+                inputs.set("options", productOptions.inputs(pricing));
+            }
+            if (pricing.termYears() != null) {
+                trace.put("termYears", pricing.termYears());
+            }
+            trace.put("termFactor", pricing.termFactor().stripTrailingZeros().toPlainString());
+            trace.put("planPremium", pricing.planPremium().toPlainString());
+            trace.set("options", productOptions.trace(pricing));
+            if (pricing.termFactor().compareTo(BigDecimal.ONE) != 0 || !pricing.options().isEmpty()) {
+                trace.put("rounding", trace.path("rounding").asText() + "; × term factor "
+                        + pricing.termFactor().stripTrailingZeros().toPlainString() + " = plan premium, rounded half-up;"
+                        + " plus each option's premium");
+            }
         }
         trace.put("premium", offer.premium().toPlainString());
         trace.put("serviceVersion", SERVICE_VERSION);

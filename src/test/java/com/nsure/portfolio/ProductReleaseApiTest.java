@@ -17,6 +17,7 @@ import java.util.HexFormat;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.hamcrest.Matchers;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -48,6 +49,16 @@ class ProductReleaseApiTest {
 
     @Autowired
     private ObjectMapper mapper;
+
+    /**
+     * The demo product releases priced from the seeded rate tables have approved golden cases of their own; these tests
+     * build their own configurations and baselines, so the demo ones are withdrawn first.
+     */
+    @BeforeEach
+    void withoutDemoReleases() {
+        jdbc.update("update ins_product_config set status = 'Withdrawn' where status = 'Active' and rate_table_ref is not"
+                + " null and record_ref like 'CFG-%' and record_ref not like 'CFG-0%'");
+    }
 
     @Test
     void aConfigurationIsReleasedOnlyThroughItsChecklistAndIsThenWhatQuotingSells() throws Exception {

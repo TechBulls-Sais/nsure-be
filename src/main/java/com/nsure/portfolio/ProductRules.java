@@ -53,8 +53,11 @@ public final class ProductRules {
             new RuleDef("maxBeneficiaries", "Most beneficiaries", "INT", "people", 1, 20, null, "Legal", null,
                     "How many beneficiaries a policy may name."),
             new RuleDef("riders", "Riders", "LIST", null, null, null,
-                    List.of("ACCIDENTAL_DEATH", "WAIVER_OF_PREMIUM", "CASHBACK", "RETURN_OF_PREMIUM"), "Product", null,
-                    "Optional benefits sold with the plan."),
+                    List.of("ACCIDENTAL_DEATH", "WAIVER_OF_PREMIUM", "CASHBACK", "RETURN_OF_PREMIUM", "ADDITIONAL_LIFE"),
+                    "Product", null, "Optional benefits sold with the plan."),
+            new RuleDef("survivalBenefitElection", "Survival benefit election", "ENUM", null, null, null,
+                    List.of("ONE_OF", "ANY"), "Product", null,
+                    "ONE_OF: a policy elects at most one of cashback and return of premium (PACK-TERM)."),
             new RuleDef("claimEvidence", "Claim evidence", "LIST", null, null, null,
                     List.of("DEATH_CERTIFICATE", "ID_DOCUMENT", "MEDICAL_REPORT", "HOSPITAL_INVOICE", "POLICE_REPORT"),
                     "Claims", null, "Documents a claim on this product needs."));
@@ -188,8 +191,11 @@ public final class ProductRules {
         if (riders.contains("RETURN_OF_PREMIUM") && (term == null || term == 0)) {
             problems.add("Return of premium needs a survival date: set a policy term (whole of life has none, D05).");
         }
-        if (riders.contains("RETURN_OF_PREMIUM") && riders.contains("CASHBACK")) {
-            problems.add("Cashback and return of premium together are not an approved combination (demo rule, D05).");
+        if (riders.contains("RETURN_OF_PREMIUM") && riders.contains("CASHBACK")
+                && !"ONE_OF".equals(text(rules, "survivalBenefitElection"))) {
+            // PACK-TERM: both may be offered, as alternatives a policy elects one of; never both on one policy.
+            problems.add("Cashback and return of premium together on one policy are not an approved combination (demo"
+                    + " rule, D05): offer them as alternatives (survival benefit election ONE_OF).");
         }
         if ("FULL_WITHIN_COOLING_OFF".equals(text(rules, "refundOnCancellation"))
                 && (intRule(rules, "coolingOffDays") == null || intRule(rules, "coolingOffDays") == 0)) {

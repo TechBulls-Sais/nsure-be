@@ -494,3 +494,21 @@ databaseChangeLog:
   - include:
       file: changes/232-remaining-audit-gaps.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/315-product-options.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/316-funeral-pack.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/317-endowment-product.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/318-savings-accounts.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/319-rate-table-completeness.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/320-demo-product-releases.yaml
+      relativeToChangelogFile: true

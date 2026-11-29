@@ -1,0 +1,43 @@
+databaseChangeLog:
+  # PACK-FUN, section 06 Funeral (S3): "Funeral maximum 50,000". The Gold plan covered every adult life for 100,000.
+  # Gold now covers every adult life for the 50,000 maximum and each child for 20,000 (Silver covers children for
+  # 10,000), through version 2 of its rate table; customers wanting more take the optional additional life cover (up to
+  # 250,000). Policies already issued on Gold keep their cover and the rate version they were priced on (v1); the
+  # funeral maximum is checked when a plan is quoted or sold, never against cover already in force.
+  - changeSet:
+      id: 316-funeral-gold-within-maximum
+      author: nsure
+      changes:
+        - sql:
+            sql: |
+              UPDATE ins_cover_tier SET cover_amount = 50000, premium = 30,
+                benefits = 'Funeral cover of 50,000 for every adult life (the funeral maximum) and 20,000 for each child; double benefit on accidental death; priority claims handling'
+              WHERE name = 'Gold' AND product_id = (SELECT id FROM ins_product WHERE name = 'Family Funeral');
+
+              UPDATE ins_rate_table_version SET status = 'SUPERSEDED', valid_to = CURRENT_DATE, updated_at = CURRENT_TIMESTAMP
+              WHERE version_no = 1 AND status = 'PUBLISHED'
+                AND rate_table_id = (SELECT id FROM ins_rate_table WHERE record_ref = 'RT-00003');
+
+              INSERT INTO ins_rate_table_version (rate_table_id, version_no, valid_from, source, created_by, change_summary,
+                status, submitted_by, submitted_at, approved_by, approved_at, effective_from, updated_at)
+              SELECT r.id, 2, CURRENT_DATE, 'SEED', 'configurator',
+                'Version v1 -> v2 (PACK-FUN): adult lives covered for the 50,000 funeral maximum instead of 100,000, premiums halved; children unchanged at 20,000.',
+                'PUBLISHED', 'configurator', CURRENT_TIMESTAMP, 'actuary', CURRENT_TIMESTAMP, CURRENT_DATE, CURRENT_TIMESTAMP
+              FROM ins_rate_table r
+              WHERE r.record_ref = 'RT-00003'
+                AND NOT EXISTS (SELECT 1 FROM ins_rate_table_version x WHERE x.rate_table_id = r.id AND x.version_no = 2);
+
+              INSERT INTO ins_rate_table_item (version_id, relationship_type_id, age_from, age_to, cover_amount, monthly_premium, display_order)
+              SELECT v2.id, i.relationship_type_id, i.age_from, i.age_to,
+                CASE WHEN i.cover_amount > 50000 THEN 50000 ELSE i.cover_amount END,
+                CASE WHEN i.cover_amount > 50000 THEN ROUND(i.monthly_premium / 2, 2) ELSE i.monthly_premium END,
+                i.display_order
+              FROM ins_rate_table_item i
+              JOIN ins_rate_table_version v1 ON v1.id = i.version_id AND v1.version_no = 1
+              JOIN ins_rate_table r ON r.id = v1.rate_table_id AND r.record_ref = 'RT-00003'
+              JOIN ins_rate_table_version v2 ON v2.rate_table_id = r.id AND v2.version_no = 2
+              WHERE NOT EXISTS (SELECT 1 FROM ins_rate_table_item x WHERE x.version_id = v2.id);
+
+              UPDATE ins_product SET
+                benefits = 'Funeral support up to 50,000 per life\nDouble benefit for accidental death, covered from day one\nOptional life cover up to 250,000\nBuilt for family needs'
+              WHERE name = 'Family Funeral';

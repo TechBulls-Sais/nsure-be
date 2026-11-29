@@ -1,0 +1,102 @@
+databaseChangeLog:
+  # RFP-ENDOW: an Endowment (savings) product with DEMO rates and terms, pending the insurer's product pack (D01/D02):
+  # plans by sum assured (Starter 50,000, Standard 100,000, Plus 200,000), entry ages 18-60, terms 10/15/20 years (the
+  # term is a rating factor; a term may not run past age 75), death benefit the sum assured (or the savings account if
+  # more), maturity the sum assured or the savings account whichever is more, surrender (95% of the account after 24
+  # months) and paid-up (after 36 months) only because these rules are configured. Commission rules for Endowment and the
+  # Tap Cover product (which had none) complete the release checklist.
+  - changeSet:
+      id: 317-endowment-product
+      author: nsure
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO ins_product (name, icon, color, description, cover, premium, live_count, display_order, product_type,
+                waiting_period_days, grace_period_days, max_beneficiaries, image_url, image_focus, need_key, need_label, need_icon,
+                highlight, summary, fits, benefits, tagline)
+              VALUES ('Endowment', 'Wallet', 'blue',
+                'Regular savings with life cover: at maturity the sum assured or the savings account, whichever is more.',
+                'BWP 100,000', '143', 0, 7, 'Savings', 90, 30, 5, '/products/whole-of-life.jpg', 'center 30%', 'savings',
+                'Savings', 'Landmark', 'Savings with cover',
+                'Builds savings for a goal over 10, 15 or 20 years, with life cover for the whole term.',
+                'For a goal with a date: school fees, a home deposit or a retirement top-up.',
+                'Guaranteed sum assured at maturity\nSavings account with declared interest and bonuses\nLife cover for the whole term',
+                'Save for the goal.\nCovered on the way.');
+
+              INSERT INTO ins_cover_tier (product_id, name, cover_amount, premium, premium_frequency, popular, benefits, display_order, active) VALUES
+              ((SELECT id FROM ins_product WHERE name = 'Endowment'), 'Starter', 50000, 143, 'Monthly', FALSE, 'Sum assured 50,000 at maturity or on death; savings account with declared interest and bonuses (demo rates)', 1, TRUE),
+              ((SELECT id FROM ins_product WHERE name = 'Endowment'), 'Standard', 100000, 286, 'Monthly', TRUE, 'Sum assured 100,000 at maturity or on death; savings account with declared interest and bonuses (demo rates)', 2, TRUE),
+              ((SELECT id FROM ins_product WHERE name = 'Endowment'), 'Plus', 200000, 572, 'Monthly', FALSE, 'Sum assured 200,000 at maturity or on death; savings account with declared interest and bonuses (demo rates)', 3, TRUE);
+
+              INSERT INTO ins_life_assured_rule (tier_id, relationship_type_id, min_age, max_age, max_count, display_order)
+              SELECT t.id, (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 18, 60, 1, 1
+              FROM ins_cover_tier t WHERE t.product_id = (SELECT id FROM ins_product WHERE name = 'Endowment');
+
+              INSERT INTO ins_rate_table (record_ref, product_id, tier_id, active) VALUES
+              ('RT-00201', (SELECT id FROM ins_product WHERE name = 'Endowment'), (SELECT t.id FROM ins_cover_tier t JOIN ins_product p ON p.id = t.product_id WHERE p.name = 'Endowment' AND t.name = 'Starter'), TRUE),
+              ('RT-00202', (SELECT id FROM ins_product WHERE name = 'Endowment'), (SELECT t.id FROM ins_cover_tier t JOIN ins_product p ON p.id = t.product_id WHERE p.name = 'Endowment' AND t.name = 'Standard'), TRUE),
+              ('RT-00203', (SELECT id FROM ins_product WHERE name = 'Endowment'), (SELECT t.id FROM ins_cover_tier t JOIN ins_product p ON p.id = t.product_id WHERE p.name = 'Endowment' AND t.name = 'Plus'), TRUE);
+
+              INSERT INTO ins_rate_table_version (rate_table_id, version_no, valid_from, source, created_by, change_summary, status,
+                submitted_by, submitted_at, approved_by, approved_at, effective_from, updated_at)
+              SELECT r.id, 1, DATE '2026-01-01', 'SEED', 'configurator',
+                'Demo Endowment tariff (RFP-ENDOW): monthly premium for the sum assured on the 20-year term basis by age band; the 10 and 15-year terms apply the product term factors. Not an approved tariff (D01/D02).',
+                'PUBLISHED', 'configurator', CURRENT_TIMESTAMP, 'actuary', CURRENT_TIMESTAMP, DATE '2026-01-01', CURRENT_TIMESTAMP
+              FROM ins_rate_table r WHERE r.record_ref IN ('RT-00201', 'RT-00202', 'RT-00203');
+
+              INSERT INTO ins_rate_table_item (version_id, relationship_type_id, age_from, age_to, cover_amount, monthly_premium, display_order) VALUES
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00201' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 18, 24, 50000.00, 143.00, 1),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00201' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 25, 29, 50000.00, 144.25, 2),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00201' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 30, 34, 50000.00, 146.00, 3),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00201' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 35, 39, 50000.00, 148.75, 4),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00201' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 40, 44, 50000.00, 153.00, 5),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00201' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 45, 49, 50000.00, 159.75, 6),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00201' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 50, 54, 50000.00, 170.50, 7),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00201' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 55, 60, 50000.00, 186.00, 8),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00202' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 18, 24, 100000.00, 286.00, 1),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00202' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 25, 29, 100000.00, 288.50, 2),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00202' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 30, 34, 100000.00, 292.00, 3),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00202' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 35, 39, 100000.00, 297.50, 4),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00202' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 40, 44, 100000.00, 306.00, 5),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00202' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 45, 49, 100000.00, 319.50, 6),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00202' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 50, 54, 100000.00, 341.00, 7),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00202' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 55, 60, 100000.00, 372.00, 8),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00203' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 18, 24, 200000.00, 572.00, 1),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00203' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 25, 29, 200000.00, 577.00, 2),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00203' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 30, 34, 200000.00, 584.00, 3),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00203' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 35, 39, 200000.00, 595.00, 4),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00203' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 40, 44, 200000.00, 612.00, 5),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00203' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 45, 49, 200000.00, 639.00, 6),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00203' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 50, 54, 200000.00, 682.00, 7),
+              ((SELECT v.id FROM ins_rate_table_version v JOIN ins_rate_table r ON r.id = v.rate_table_id WHERE r.record_ref = 'RT-00203' AND v.version_no = 1), (SELECT id FROM relationship_type WHERE relationship_name = 'Main Insured'), 55, 60, 200000.00, 744.00, 8);
+
+              INSERT INTO ins_product_version (product_name, version_no, effective_from, waiting_period_days, grace_period_days,
+                max_beneficiaries, wording_ref, change_reason, proposed_by, recorded_at, approval_status, approved_by, approved_at)
+              VALUES ('Endowment', 1, DATE '2000-01-01', 90, 30, 5, 'Endowment savings wording v1.0',
+                'Endowment product pack (RFP-ENDOW, demo terms pending D01)', 'configurator', CURRENT_TIMESTAMP, 'APPROVED', 'actuary', CURRENT_TIMESTAMP);
+
+              INSERT INTO prod_servicing_rule (product, reinstatement_needs_approval, max_backdate_days, child_review_age, max_cover_age,
+                updated_by, updated_at, term_options)
+              VALUES ('Endowment', TRUE, 90, 21, 75, 'system', CURRENT_TIMESTAMP, '10,15,20');
+
+              INSERT INTO uw_rule_set (product, version_label, min_entry_age, max_entry_age, auto_max_sum_assured, medical_evidence_above,
+                aggregate_exposure_limit, refer_tobacco, refer_treatment)
+              VALUES ('Endowment', 'UW-2026.1', 18, 60, 200000, 500000, 1000000, TRUE, TRUE);
+
+              INSERT INTO prod_benefit_rule (product, benefit_type, interval_months, premium_multiple, percent, min_months, term_years,
+                description, active, updated_by, updated_at) VALUES
+              ('Endowment', 'MATURITY', NULL, NULL, 100.00, NULL, 20, 'At the end of the selected term: the sum assured or the savings account, whichever is more', TRUE, 'system', CURRENT_TIMESTAMP),
+              ('Endowment', 'SURRENDER', NULL, NULL, 95.00, 24, NULL, 'After 24 months in force: 95% of the savings account (5% surrender charge)', TRUE, 'system', CURRENT_TIMESTAMP),
+              ('Endowment', 'PAID_UP', NULL, NULL, NULL, 36, 20, 'After 36 months in force: premiums stop and the sum assured reduces in proportion to the term paid', TRUE, 'system', CURRENT_TIMESTAMP);
+
+              INSERT INTO prod_term_factor (product, term_years, factor, max_end_age, effective_from, status) VALUES
+              ('Endowment', 10, 2.3600, 75, DATE '2000-01-01', 'APPROVED'),
+              ('Endowment', 15, 1.4200, 75, DATE '2000-01-01', 'APPROVED'),
+              ('Endowment', 20, 1.0000, 75, DATE '2000-01-01', 'APPROVED');
+
+              INSERT INTO dist_commission_rule (product, intermediary_type, initial_rate_percent, renewal_rate_percent, effective_from,
+                created_by, created_at) VALUES
+              ('Endowment', 'AGENT', 12.00, 3.00, DATE '2026-01-01', 'system', CURRENT_TIMESTAMP),
+              ('Endowment', 'BROKER', 10.00, 3.00, DATE '2026-01-01', 'system', CURRENT_TIMESTAMP),
+              ('Tap Cover', 'AGENT', 15.00, 10.00, DATE '2026-01-01', 'system', CURRENT_TIMESTAMP),
+              ('Tap Cover', 'BROKER', 12.50, 10.00, DATE '2026-01-01', 'system', CURRENT_TIMESTAMP);
