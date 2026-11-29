@@ -541,7 +541,7 @@ public class ServiceDeskService {
         } catch (java.time.format.DateTimeParseException e) {
             resume = null;
         }
-        java.time.LocalDate today = java.time.LocalDate.now();
+        java.time.LocalDate today = com.nsure.common.BusinessTime.today();
         if (resume == null || resume.isBefore(today) || resume.isAfter(today.plusDays(maxDays))) {
             throw new IllegalArgumentException("Give the date the case should resume, within " + maxDays
                     + " days for this reason.");

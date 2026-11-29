@@ -1,0 +1,16 @@
+databaseChangeLog:
+  # §09-APPLICATION: when an application's status last changed, so an open application left idle past its validity
+  # expires. Applications that exist already start their validity from this migration.
+  - changeSet:
+      id: 218-application-status-changed-at
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: ins_application
+            columns:
+              - column: {name: status_changed_at, type: datetime}
+        - update:
+            tableName: ins_application
+            columns:
+              - column: {name: status_changed_at, valueComputed: CURRENT_TIMESTAMP}
+            where: "status_changed_at IS NULL"

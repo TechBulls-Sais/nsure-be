@@ -67,6 +67,38 @@ class DocumentLinksAndDisposalApiTest {
                 .andExpect(status().isForbidden());
     }
 
+    /** §10-DOCUMENT-ACCESS: one access endpoint; an id alone gives nothing and does not disclose the document. */
+    @Test
+    void theAccessEndpointChecksTheRecordAndAnswersWithAShortLivedLink() throws Exception {
+        long doc = schedule("Neo Accesslinked", "neoaccesslinked");
+        String access = mockMvc.perform(get("/portfolio/documents/policy/" + doc + "/access")
+                        .with(signedIn("admin", "password")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.singleUse").value(true))
+                .andExpect(jsonPath("$.status").value("CURRENT"))
+                .andExpect(jsonPath("$.classification").isNotEmpty())
+                .andExpect(jsonPath("$.expiresAt").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        String path = JsonPath.read(access, "$.path");
+        mockMvc.perform(get(path).with(signedIn("admin", "password"))).andExpect(status().isOk());
+        mockMvc.perform(get(path).with(signedIn("admin", "password"))).andExpect(status().isNotFound());
+        // Without the record's permission the answer is the same as for a document that does not exist.
+        mockMvc.perform(get("/portfolio/documents/policy/" + doc + "/access").with(signedIn("onboarding", "password")))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/portfolio/documents/policy/999999/access").with(signedIn("admin", "password")))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/portfolio/documents/unknown/" + doc + "/access").with(signedIn("admin", "password")))
+                .andExpect(status().isNotFound());
+        // The customer reaches their own document, never another customer's.
+        mockMvc.perform(get("/portfolio/documents/policy/" + doc + "/access")
+                        .with(signedIn("neoaccesslinked", "password1")))
+                .andExpect(status().isOk());
+        long other = schedule("Kago Accessother", "kagoaccessother");
+        mockMvc.perform(get("/portfolio/documents/policy/" + other + "/access")
+                        .with(signedIn("neoaccesslinked", "password1")))
+                .andExpect(status().isNotFound());
+    }
+
     @Test
     void aDocumentPastRetentionIsDisposedOfOnlyWithASecondPerson() throws Exception {
         long doc = schedule("Neo Disposed", "neodisposed");

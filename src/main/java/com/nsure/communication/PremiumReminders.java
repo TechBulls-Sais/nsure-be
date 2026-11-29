@@ -61,7 +61,7 @@ public class PremiumReminders {
     }
 
     private int remind(String actor) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<InsurancePolicy> due = em.createQuery("select p from InsurancePolicy p where p.status = 'Active' "
                         + "and p.nextPremiumDue between :from and :to order by p.id", InsurancePolicy.class)
                 .setParameter("from", today)
@@ -83,7 +83,7 @@ public class PremiumReminders {
             data.put("customerRef", policy.getCustomerRef());
             data.put("customerName", policy.getCustomerName());
             data.put("product", policy.getProduct());
-            data.put("amount", "BWP " + (policy.getPremium() == null ? "?" : policy.getPremium().toPlainString()));
+            data.put("amount", "" + com.nsure.common.InsurerCurrency.code() + " " + (policy.getPremium() == null ? "?" : policy.getPremium().toPlainString()));
             data.put("dueDate", policy.getNextPremiumDue().toString());
             outbox.publish(Events.PREMIUM_DUE_REMINDER, key, data, actor);
             published++;

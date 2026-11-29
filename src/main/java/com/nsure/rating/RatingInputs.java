@@ -42,7 +42,7 @@ public class RatingInputs {
 
     /** Reads and checks {effectiveDate?, currency?, rateTableVersion?, productVersion?}. */
     public Inputs read(JsonNode body) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         LocalDate effective = today;
         if (body != null && body.hasNonNull("effectiveDate") && !body.get("effectiveDate").asText().isBlank()) {
             try {

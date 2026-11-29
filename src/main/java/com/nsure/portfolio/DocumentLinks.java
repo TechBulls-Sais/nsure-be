@@ -77,6 +77,45 @@ public class DocumentLinks {
         return out;
     }
 
+    /**
+     * §10-DOCUMENT-ACCESS: {@code GET /portfolio/documents/{kind}/{id}/access}. Checks the owning record's permission,
+     * the document's sensitivity (health evidence) and availability (released, not disposed), then answers with a
+     * short-lived single-use link bound to the caller. An id alone confers nothing: a caller who may not open the
+     * document gets the same 404 as for one that does not exist, so its existence is not disclosed.
+     */
+    @Transactional
+    public Map<String, Object> access(String kind, long id) {
+        String k = kind == null ? "" : kind.toUpperCase(Locale.ROOT);
+        if (!TABLE.containsKey(k)) {
+            throw new NotFoundException("Document " + id + " not found");
+        }
+        AppUser user = security.authenticatedUser();
+        Doc doc = document(k, id);
+        try {
+            allowed(user, doc);
+        } catch (NoAuthorizationException denied) {
+            throw new NotFoundException("Document " + id + " not found");
+        }
+        if (!Set.of(DocumentLifecycles.CURRENT, DocumentLifecycles.SUPERSEDED).contains(doc.status())) {
+            throw new NotFoundException("Document " + id + " is not available.");
+        }
+        if (DocumentLifecycles.SUPERSEDED.equals(doc.status()) && user.isPortalCustomer()) {
+            // Staff may open a superseded version (evidence of what was issued); a customer is given the current one.
+            throw new NotFoundException("Document " + id + " was replaced; open the current version.");
+        }
+        com.fasterxml.jackson.databind.node.ObjectNode body = com.fasterxml.jackson.databind.node.JsonNodeFactory
+                .instance.objectNode().put("kind", k).put("documentId", id);
+        Map<String, Object> out = new LinkedHashMap<>(create(body));
+        out.put("kind", k);
+        out.put("documentId", id);
+        out.put("ownerRef", doc.ownerRef());
+        out.put("documentType", doc.documentType());
+        out.put("classification", DocumentIntake.classification(doc.documentType()));
+        out.put("status", doc.status());
+        out.put("singleUse", true);
+        return out;
+    }
+
     /** Serves the linked document once, to the person the link was made for, before it expires. */
     @Transactional
     public ClaimDocumentService.StoredFile open(String token) {
@@ -121,7 +160,7 @@ public class DocumentLinks {
                     + " d.content_type, d.size_bytes, d.storage_path, d.sha256, d.status from ins_claim_document d join"
                     + " ins_claim c on c.id = d.claim_id where d.id = ?";
             case "IDENTITY" -> "select d.id, d.customer_ref as owner_ref, d.customer_ref, d.document_type, d.file_name,"
-                    + " d.content_type, d.size_bytes, d.storage_path, d.sha256, 'CURRENT' as status from"
+                    + " d.content_type, d.size_bytes, d.storage_path, d.sha256, d.status from"
                     + " pty_identity_document d where d.id = ?";
             default -> "select d.id, d.case_ref as owner_ref, s.customer_ref, d.document_type, d.file_name,"
                     + " d.content_type, d.size_bytes, d.storage_path, d.sha256, 'CURRENT' as status from"

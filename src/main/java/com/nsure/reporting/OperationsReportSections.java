@@ -75,7 +75,7 @@ public class OperationsReportSections {
                     .mapToLong(t -> Duration.between(t, LocalDateTime.now()).toDays()).sum() / openCases;
             long evidence = sql.count("select count(*) from uw_evidence e where e.status = 'REQUESTED'");
             long overdue = sql.count("select count(*) from uw_evidence e where e.status = 'REQUESTED' and e.due_date < ?",
-                    LocalDate.now());
+                    com.nsure.common.BusinessTime.today());
             List<Metric> metrics = List.of(
                     Metric.count("Quotes", quotes).tone(null, quotesAccepted + " accepted").defined("quotes", "nb.quotes"),
                     Metric.count("Applications submitted", submitted).defined("applications_submitted", "nb.submitted"),
@@ -96,7 +96,7 @@ public class OperationsReportSections {
     @Bean
     ReportSection collectionsSection(ReportSql sql) {
         return f -> {
-            LocalDate today = LocalDate.now();
+            LocalDate today = com.nsure.common.BusinessTime.today();
             ReportFilter.Sql due = f.viaPolicy("i.policy_ref", f.hasPeriod() ? "i.due_date" : null);
             Object[] billed = sql.jdbc().queryForObject("select count(*), coalesce(sum(i.billed_amount), 0),"
                     + " coalesce(sum(case when i.status in ('PAID', 'WAIVED') then i.billed_amount else 0 end), 0)"
@@ -174,7 +174,7 @@ public class OperationsReportSections {
     @Bean
     ReportSection actuarialSection(ReportSql sql) {
         return f -> {
-            LocalDate cutoff = f.to() == null ? LocalDate.now() : f.to();
+            LocalDate cutoff = f.to() == null ? com.nsure.common.BusinessTime.today() : f.to();
             java.time.YearMonth cohort = java.time.YearMonth.from(cutoff).minusMonths(13);
             ReportFilter.Sql policies = f.policies(null);
             List<Object> args = new ArrayList<>(List.of(cohort.atDay(1), cohort.plusMonths(1).atDay(1)));

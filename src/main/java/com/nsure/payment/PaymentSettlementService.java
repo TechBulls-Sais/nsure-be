@@ -100,14 +100,14 @@ public class PaymentSettlementService {
         }
         String reference = "NSP-" + policy.getRef() + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         PaymentTransaction tx = new PaymentTransaction(policy.getRef(), policy.getCustomerRef(), gateway.provider(),
-                paymentMethod, reference, idempotencyKey(policy.getRef(), period, attempts.size() + 1), amount, "BWP",
+                paymentMethod, reference, idempotencyKey(policy.getRef(), period, attempts.size() + 1), amount, com.nsure.common.InsurerCurrency.code(),
                 period.purpose(), period.start(), period.end(), LocalDateTime.now().plusHours(1), actor);
         transactions.save(tx);
 
         PaymentGateway.PaymentRequest request = new PaymentGateway.PaymentRequest(reference, policy.getRef(), amount,
-                "BWP", paymentMethod, policy.getProduct() + " premium " + period.start() + " to " + period.end());
+                com.nsure.common.InsurerCurrency.code(), paymentMethod, policy.getProduct() + " premium " + period.start() + " to " + period.end());
         log(tx, gateway.provider(), "createToken.request", Map.of("reference", reference, "amount", amount.toPlainString(),
-                "currency", "BWP", "method", paymentMethod));
+                "currency", com.nsure.common.InsurerCurrency.code(), "method", paymentMethod));
         PaymentGateway.TokenResult result = gateway.createToken(request);
         log(tx, gateway.provider(), "createToken.response", result);
         switch (result) {

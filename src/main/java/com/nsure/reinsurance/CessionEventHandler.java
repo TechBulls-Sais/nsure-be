@@ -61,7 +61,7 @@ public class CessionEventHandler implements DomainEventHandler {
     public Set<String> eventTypes() {
         return Set.of(Events.PREMIUM_RECEIVED, Events.CLAIM_PAID, Events.PAYMENT_RETURNED, Events.POLICY_ISSUED,
                 Events.POLICY_CHANGED, Events.POLICY_CANCELLED, Events.POLICY_TERMINATED, Events.CLAIM_APPROVED,
-                Events.REFUND_SETTLED);
+                Events.REFUND_SETTLED, Events.SCHEME_INVOICE_ISSUED);
     }
 
     @Override
@@ -75,6 +75,7 @@ public class CessionEventHandler implements DomainEventHandler {
             case Events.REFUND_SETTLED -> refunded(event);
             case Events.CLAIM_APPROVED -> recover(event, true);
             case Events.CLAIM_PAID -> recover(event, false);
+            case Events.SCHEME_INVOICE_ISSUED -> cedeScheme(event);
             default -> {
             }
         }
@@ -182,6 +183,13 @@ public class CessionEventHandler implements DomainEventHandler {
         em.flush();
         exposure.numbered();
         Facultative kept = current == null ? null : current.getFacultative();
+        if (kept == null && current == null) {
+            // NS-SH07-002: the placement referred before cover started (FacultativeGate) belongs to this exposure.
+            kept = em.createQuery("select f from Facultative f where f.policyRef = :ref and f.status <> :declined"
+                            + " order by f.id desc", Facultative.class)
+                    .setParameter("ref", policyRef).setParameter("declined", Facultative.DECLINED).setMaxResults(1)
+                    .getResultStream().findFirst().orElse(null);
+        }
         if (kept != null && !Facultative.DECLINED.equals(kept.getStatus())) {
             exposure.facultative(kept);
         } else if (excess.signum() > 0) {
@@ -198,6 +206,32 @@ public class CessionEventHandler implements DomainEventHandler {
     }
 
     // ── premium cessions and adjustments ─────────────────────────────────────────────────────────
+
+    /** NS-SH07-003: a scheme invoice is ceded under the treaty that covers its product (Group Life unless named). */
+    private void cedeScheme(DomainEvent event) {
+        if (cessionExists(event.eventId())) {
+            return;
+        }
+        String product = event.text("product");
+        if (product == null || product.isBlank()) {
+            product = "Group Life";
+        }
+        String schemeRef = event.text("schemeRef");
+        if (schemeRef == null || schemeRef.isBlank()) {
+            return;
+        }
+        LocalDate on = event.occurredAt().toLocalDate();
+        Treaty treaty = automaticTreaty(product, on).orElse(null);
+        if (treaty == null || treaty.getCededPercent() == null || treaty.getCededPercent().signum() <= 0) {
+            return;
+        }
+        BigDecimal share = treaty.getCededPercent().divide(HUNDRED, 6, RoundingMode.HALF_UP);
+        BigDecimal premium = event.amount("amount").setScale(2, RoundingMode.HALF_UP);
+        Cession cession = new Cession(treaty, schemeRef, product, event.eventId(), BigDecimal.ZERO, BigDecimal.ZERO,
+                premium, premium.multiply(share).setScale(2, RoundingMode.HALF_UP), share)
+                .trace(event.text("invoiceRef"), null, null, on, "SCHEME_PREMIUM");
+        persistCeded(cession, event, null, null);
+    }
 
     private void cede(DomainEvent event) {
         if (cessionExists(event.eventId())) {

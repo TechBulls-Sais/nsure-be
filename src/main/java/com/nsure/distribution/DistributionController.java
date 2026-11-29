@@ -18,10 +18,13 @@ public class DistributionController {
     private final DistributionService distribution;
 
     private final DistributionControls controls;
+    private final CommissionSplits splits;
 
-    public DistributionController(DistributionService distribution, DistributionControls controls) {
+    public DistributionController(DistributionService distribution, DistributionControls controls,
+            CommissionSplits splits) {
         this.distribution = distribution;
         this.controls = controls;
+        this.splits = splits;
     }
 
     @PostMapping("/assignments/{id}/approve")
@@ -136,6 +139,17 @@ public class DistributionController {
     @PostMapping("/assignments")
     public DistributionViews.AssignmentView assign(@RequestBody JsonNode body) {
         return distribution.assign(body);
+    }
+
+    /** NS-SH06-004: the commission split in force for a policy. */
+    @GetMapping("/policies/{ref}/commission-splits")
+    public java.util.List<java.util.Map<String, Object>> commissionSplits(@PathVariable String ref) {
+        return splits.of(ref);
+    }
+
+    @PostMapping("/commission-splits")
+    public java.util.List<java.util.Map<String, Object>> replaceCommissionSplits(@RequestBody JsonNode body) {
+        return splits.replace(body);
     }
 
     @GetMapping("/commissions")

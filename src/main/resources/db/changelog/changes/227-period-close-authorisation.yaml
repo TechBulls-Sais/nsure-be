@@ -1,0 +1,15 @@
+databaseChangeLog:
+  - changeSet:
+      id: 227-period-close-authorisation
+      author: nsure
+      comment: >
+        AT-SH08-03: closing an accounting period with open items is asked for by one CLOSE_PERIOD holder, with the
+        reason and the items accepted, and authorised by another.
+      changes:
+        - addColumn:
+            tableName: fin_period
+            columns:
+              - column: {name: close_requested_by, type: varchar(100)}
+              - column: {name: close_requested_at, type: timestamp(6)}
+              - column: {name: close_reason, type: varchar(500)}
+              - column: {name: close_items, type: varchar(1000)}

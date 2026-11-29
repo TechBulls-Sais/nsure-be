@@ -49,6 +49,10 @@ public class CustomerAccount {
     @Column(name = "login_username", unique = true, length = 100)
     private String loginUsername;
 
+    /** PERSON or ORGANISATION (NS-SH01-001). */
+    @Column(name = "party_kind", nullable = false, length = 20)
+    private String partyKind = "PERSON";
+
     @Column(name = "poi_type", length = 20)
     private String poiType;
 
@@ -175,6 +179,14 @@ public class CustomerAccount {
 
     public String getPoiType() {
         return poiType;
+    }
+
+    public String getPartyKind() {
+        return partyKind == null ? "PERSON" : partyKind;
+    }
+
+    public void setPartyKind(String partyKind) {
+        this.partyKind = partyKind;
     }
 
     public void setPoiType(String poiType) {

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nsure.common.exception.ConflictException;
 import com.nsure.common.exception.NotFoundException;
+import com.nsure.group.UnderwritingRecords.MemberEvidence;
 import com.nsure.integration.Events;
 import com.nsure.portfolio.GroupScheme;
 import com.nsure.security.domain.AppUser;
@@ -271,6 +272,9 @@ public class SchemeRenewalService {
         data.put("rateChangePercent", version.rateChangePercent);
         data.put("annualPremium", version.annualPremium.toPlainString());
         data.put("incomeBenefitsContinuing", continuing);
+        if (scheme.getBrokerRef() != null) {
+            data.put("intermediaryRef", scheme.getBrokerRef()); // NS-SH09B-001: the scheme broker gets the notice
+        }
         records.publish(Events.SCHEME_RENEWED, scheme.getRef(), data, user.getUsername());
         em.flush();
         return view(renewal);
@@ -280,6 +284,20 @@ public class SchemeRenewalService {
      * The renewal applied by the scheme lifecycle request (GL01 workspace): every category takes the rate change from
      * the scheme's renewal date, on the same dated versions and scheme-year records a renewal approval creates.
      */
+    /**
+     * NS-GL05-006: the renewal checks for a rate-change renewal request, so the lifecycle path shows the same checks
+     * (cessation ages, pending claims, income in payment, underwriting, outstanding evidence, plan changes, unpaid
+     * premium) as a renewal quotation. Read-only: nothing is persisted.
+     */
+    public Map<String, Object> previewChecks(GroupScheme scheme) {
+        LocalDate renewal = scheme.getRenewalDate() == null ? com.nsure.common.BusinessTime.today()
+                : scheme.getRenewalDate();
+        SchemeRenewal preview = new SchemeRenewal(scheme, scheme.getPolicyYear(), renewal.minusDays(1));
+        Map<String, Integer> ages = new HashMap<>();
+        records.categories(scheme).forEach(c -> ages.put(c.getCode(), cessationAgeOf(c)));
+        return checks(scheme, preview, ages);
+    }
+
     public void renewByRateChange(GroupScheme scheme, BigDecimal ratePercent, String sourceRef, String actor) {
         SchemeYear year = cover.currentYear(scheme, actor);
         List<BenefitCategory> categories = records.categories(scheme);
@@ -475,7 +493,21 @@ public class SchemeRenewalService {
         out.put("pendingClaims", pending);
         out.put("incomeBenefitsInPayment", income);
         out.put("pendingUnderwriting", pendingUw);
-        long plans = em.createQuery("select count(b) from SchemeBenefit b where b.schemeRef = :ref"
+        // NS-GL05-006: documents still outstanding — member evidence requested and not yet received or waived.
+        List<Map<String, Object>> outstanding = new ArrayList<>();
+        for (Object[] row : em.createQuery("select m.memberKey, e.requirement, e.reason, e.requestedAt from"
+                        + " GroupMemberEvidence e join e.member m where m.scheme = :s and e.status = :requested"
+                        + " order by e.requestedAt", Object[].class)
+                .setParameter("s", scheme).setParameter("requested", MemberEvidence.REQUESTED).getResultList()) {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("memberKey", row[0]);
+            v.put("requirement", row[1]);
+            v.put("reason", row[2]);
+            v.put("requestedAt", row[3]);
+            outstanding.add(v);
+        }
+        out.put("outstandingDocuments", outstanding);
+        long plans =em.createQuery("select count(b) from SchemeBenefit b where b.schemeRef = :ref"
                 + " and b.approvalStatus = 'PENDING'", Long.class).setParameter("ref", scheme.getRef()).getSingleResult();
         out.put("planChangesAwaitingApproval", plans);
         BigDecimal unpaid = em.createQuery("select coalesce(sum(i.outstanding), 0) from SchemeInvoice i"
@@ -497,6 +529,10 @@ public class SchemeRenewalService {
         }
         if (pendingUw > 0) {
             notes.add(pendingUw + " member(s) have underwriting outstanding; their evidence stays valid.");
+        }
+        if (!outstanding.isEmpty()) {
+            notes.add(outstanding.size() + " document(s) are still outstanding from members (requested evidence not yet"
+                    + " received); their cover decisions stay pending into the new year.");
         }
         if (plans > 0) {
             notes.add(plans + " plan change(s) await approval: documents for the new year follow that approval.");

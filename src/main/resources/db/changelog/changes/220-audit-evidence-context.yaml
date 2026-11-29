@@ -1,0 +1,15 @@
+databaseChangeLog:
+  # NS-DAT-004: audit evidence also records the actor's roles and channel at the time, the state before and after a
+  # key change, and the approval it rests on. Earlier evidence has none of these; its hashes are unchanged.
+  - changeSet:
+      id: 220-audit-evidence-context
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: audit_evidence
+            columns:
+              - column: {name: actor_role, type: varchar(200)}
+              - column: {name: channel, type: varchar(20)}
+              - column: {name: before_state, type: varchar(200)}
+              - column: {name: after_state, type: varchar(200)}
+              - column: {name: approval_ref, type: varchar(80)}

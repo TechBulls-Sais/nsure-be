@@ -1,0 +1,59 @@
+databaseChangeLog:
+  - changeSet:
+      id: 224-lapse-and-renewal-notices
+      author: nsure
+      comment: >
+        NS-SH09B-001: CoverLapsed and SchemeRenewed join the event-to-recipient matrix. A lapse notice goes to the
+        policyholder and to the servicing agent (references only). A renewal notice goes to the scheme's broker. The
+        scheme sponsor is not a customer record, so it has no row here. Starter templates are approved like the other
+        starter templates.
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO com_purpose_rule (purpose, label, contractual, fallback_channels, customer_may_opt_out, marketing, updated_by, updated_at) VALUES
+              ('LAPSE_NOTICE', 'Cover ended (lapse) notice', 'Y', 'EMAIL,SMS', 'N', 'N', 'system', CURRENT_TIMESTAMP),
+              ('RENEWAL_NOTICE', 'Scheme renewal notice', 'N', '', 'N', 'N', 'system', CURRENT_TIMESTAMP);
+              INSERT INTO com_recipient_rule (event_type, recipient_role, purpose, enabled, note, updated_by, updated_at) VALUES
+              ('CoverLapsed', 'CUSTOMER', 'LAPSE_NOTICE', 'Y', 'Policyholder', 'system', CURRENT_TIMESTAMP),
+              ('CoverLapsed', 'INTERMEDIARY', 'LAPSE_NOTICE', 'Y', 'Active agent servicing the policy; references only', 'system', CURRENT_TIMESTAMP),
+              ('SchemeRenewed', 'CUSTOMER', 'RENEWAL_NOTICE', 'N', 'A scheme sponsor is not a customer record', 'system', CURRENT_TIMESTAMP),
+              ('SchemeRenewed', 'INTERMEDIARY', 'RENEWAL_NOTICE', 'Y', 'Broker of the scheme; scheme reference and dates only', 'system', CURRENT_TIMESTAMP);
+              INSERT INTO com_template (code, event_type, channel, audience, version, subject, body, status, created_by, created_at, approved_by, approved_at, provider_status)
+              VALUES ('COVER_LAPSED_EMAIL', 'CoverLapsed', 'EMAIL', 'CUSTOMER', 1,
+                      'Your cover on {{policyRef}} has ended',
+                      'Dear {{customerName}}, the premium on your {{product}} policy {{policyRef}} was not paid by the end of the grace period, so cover ended on {{coverEndedOn}}. Paying the outstanding premium may restore cover; see your options in your secure portal: {{portalLink}}',
+                      'APPROVED', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP, 'NOT_REQUIRED');
+              INSERT INTO com_template (code, event_type, channel, audience, version, subject, body, status, created_by, created_at, approved_by, approved_at, provider_status)
+              VALUES ('COVER_LAPSED_AGENT_EMAIL', 'CoverLapsed', 'EMAIL', 'INTERMEDIARY', 1,
+                      'Cover ended on {{policyRef}}',
+                      'Dear {{intermediaryName}}, cover on {{product}} policy {{policyRef}} for {{customerName}} ended on {{coverEndedOn}}. The arrears task is in your partner portal: {{portalLink}}',
+                      'APPROVED', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP, 'NOT_REQUIRED');
+              INSERT INTO com_template (code, event_type, channel, audience, version, subject, body, status, created_by, created_at, approved_by, approved_at, provider_status)
+              VALUES ('SCHEME_RENEWED_BROKER_EMAIL', 'SchemeRenewed', 'EMAIL', 'INTERMEDIARY', 1,
+                      'Scheme {{schemeRef}} renewed',
+                      'Dear {{intermediaryName}}, scheme {{schemeRef}} has renewed for policy year {{policyYear}} (next renewal {{renewalDate}}). The renewal terms are in your partner portal: {{portalLink}}',
+                      'APPROVED', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP, 'NOT_REQUIRED');
+  - changeSet:
+      id: 224-claim-decision-review-route
+      author: nsure
+      comment: >
+        NS-SH05-004: a claim decision tells the customer how to ask for a review and how to complain. New approved
+        versions of the decline and approval messages; the earlier versions are retired, kept and still readable.
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO com_template (code, event_type, channel, audience, version, subject, body, status, created_by, created_at, approved_by, approved_at, provider_status)
+              SELECT t.code, t.event_type, t.channel, t.audience, 2, t.subject,
+                     'Dear {{customerName}}, your claim {{claimRef}} could not be approved. Reason: {{reason}}. If you disagree, you may ask for a review within 90 days by replying to this message or through your secure portal, giving any further evidence. If you are still unhappy, you may lodge a complaint through the portal or our contact centre; it is acknowledged and handled under our complaints procedure, and you may then refer it to the insurance regulator. Details: {{portalLink}}',
+                     'APPROVED', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP, 'NOT_REQUIRED'
+              FROM com_template t WHERE t.code = 'CLAIM_REJECTED_EMAIL' AND t.version = 1
+                AND NOT EXISTS (SELECT 1 FROM com_template x WHERE x.code = 'CLAIM_REJECTED_EMAIL' AND x.version = 2);
+              INSERT INTO com_template (code, event_type, channel, audience, version, subject, body, status, created_by, created_at, approved_by, approved_at, provider_status)
+              SELECT t.code, t.event_type, t.channel, t.audience, 2, t.subject,
+                     'Dear {{customerName}}, your claim {{claimRef}} has been approved. Payout of {{amount}} will be processed shortly. If the amount is not what you expected, you may ask for a review within 90 days through your secure portal; you may also lodge a complaint through the portal or our contact centre, which is handled under our complaints procedure. Details: {{portalLink}}',
+                     'APPROVED', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP, 'NOT_REQUIRED'
+              FROM com_template t WHERE t.code = 'CLAIM_APPROVED_EMAIL' AND t.version = 1
+                AND NOT EXISTS (SELECT 1 FROM com_template x WHERE x.code = 'CLAIM_APPROVED_EMAIL' AND x.version = 2);
+              UPDATE com_template SET status = 'RETIRED'
+              WHERE code IN ('CLAIM_REJECTED_EMAIL', 'CLAIM_APPROVED_EMAIL') AND version = 1
+                AND EXISTS (SELECT 1 FROM (SELECT code FROM com_template WHERE version = 2) v WHERE v.code = com_template.code);

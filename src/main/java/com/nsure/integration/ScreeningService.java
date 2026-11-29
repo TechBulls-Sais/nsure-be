@@ -110,13 +110,13 @@ public class ScreeningService {
         if (hit == null) {
             jdbc.update("update int_screening_check set status = 'CLEAR', attempts = attempts + 1, last_attempt_at = ?,"
                     + " completed_at = ?, evidence_ref = ?, expires_on = ?, outcome_detail = ? where record_ref = ? and"
-                    + " status = 'PENDING'", now, now, evidence, LocalDate.now().plusMonths(validMonths),
+                    + " status = 'PENDING'", now, now, evidence, com.nsure.common.BusinessTime.today().plusMonths(validMonths),
                     "No match on the sanctions, PEP and adverse-media lists (simulated provider).", ref);
         } else {
             jdbc.update("update int_screening_check set status = 'REFERRED', attempts = attempts + 1,"
                     + " last_attempt_at = ?, completed_at = ?, evidence_ref = ?, expires_on = ?, outcome_detail = ?,"
                     + " referral_status = 'OPEN', referral_owner = 'Compliance' where record_ref = ? and status = 'PENDING'",
-                    now, now, evidence, LocalDate.now().plusMonths(validMonths), "Possible match: the name contains"
+                    now, now, evidence, com.nsure.common.BusinessTime.today().plusMonths(validMonths), "Possible match: the name contains"
                             + " watch-list entry '" + hit + "' (simulated provider). Compliance decides.", ref);
             alerts.raise("SCREENING_REFERRAL", "DISPOSE_SCREENING", "Screening referral " + ref,
                     "A KYC/AML screening returned a possible match. Clear it or confirm the match in the Integration"
@@ -215,7 +215,7 @@ public class ScreeningService {
         m.put("customerRef", rs.getString("customer_ref"));
         m.put("customerName", rs.getString("customer_name"));
         m.put("provider", rs.getString("provider"));
-        m.put("status", "CLEAR".equals(status) && expires != null && expires.isBefore(LocalDate.now()) ? "EXPIRED"
+        m.put("status", "CLEAR".equals(status) && expires != null && expires.isBefore(com.nsure.common.BusinessTime.today()) ? "EXPIRED"
                 : status);
         m.put("detail", rs.getString("outcome_detail"));
         m.put("evidenceRef", rs.getString("evidence_ref"));

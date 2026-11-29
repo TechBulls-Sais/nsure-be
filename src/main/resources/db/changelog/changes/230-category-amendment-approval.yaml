@@ -1,0 +1,29 @@
+databaseChangeLog:
+  - changeSet:
+      id: 230-category-amendment-approval
+      author: nsure
+      comment: >
+        NS-GL02-002: a category amendment is held, validated against the product and with its impact, until a person
+        other than the requester approves it; approval applies it as a dated category version.
+      changes:
+        - createTable:
+            tableName: grp_category_amendment
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: scheme_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: category_code, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: body, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: effective_date, type: date, constraints: {nullable: false}}
+              - column: {name: impact_notes, type: varchar(2000)}
+              - column: {name: reason, type: varchar(500)}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: requested_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: requested_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(500)}
+        - createIndex:
+            tableName: grp_category_amendment
+            indexName: ix_grp_category_amendment_scheme
+            columns:
+              - column: {name: scheme_ref}

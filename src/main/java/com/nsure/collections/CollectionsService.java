@@ -230,7 +230,7 @@ public class CollectionsService {
         LocalDate unpaidFrom = billing.firstUnsettledStart(policy.getRef());
         if (unpaidFrom != null && policy.getNextPremiumDue() != null
                 && unpaidFrom.isBefore(policy.getNextPremiumDue())) {
-            policies.reviewCoverAfterReversal(policy, unpaidFrom, "Re-allocation " + ref + " moved BWP "
+            policies.reviewCoverAfterReversal(policy, unpaidFrom, "Re-allocation " + ref + " moved " + com.nsure.common.InsurerCurrency.code() + " "
                     + request.getAmount().toPlainString() + " from " + request.getFromInstalmentRef() + " to "
                     + request.getToInstalmentRef() + ": " + request.getReason(), clip(checker.getUsername(), 100));
         }
@@ -331,7 +331,7 @@ public class CollectionsService {
                     + kind.toLowerCase(Locale.ROOT) + ": " + reason, clip(actor, 100));
         }
         alerts.raise("COVER_REVIEW", "UPDATE_POLICY", "Cover review: premium reversed on " + policy.getRef(),
-                "Receipt " + receiptRef + " (BWP " + payment.getAmount().toPlainString() + ") was "
+                "Receipt " + receiptRef + " (" + com.nsure.common.InsurerCurrency.code() + " " + payment.getAmount().toPlainString() + ") was "
                         + kind.toLowerCase(Locale.ROOT) + ". " + reason + " The policy is now " + policy.getStatus()
                         + (unpaidFrom == null ? "." : ", paid to " + unpaidFrom.minusDays(1) + "."),
                 "COVER_REVIEW:" + reversalRef, clip(actor, 100));
@@ -401,7 +401,7 @@ public class CollectionsService {
     public CollectionsViews.BillingRunView billingRunNow() {
         AppUser user = security.authenticatedUser();
         user.validateHasPermissionTo("MANAGE_FINANCE");
-        return billingRun(LocalDate.now(), user.getUsername());
+        return billingRun(com.nsure.common.BusinessTime.today(), user.getUsername());
     }
 
     /**
@@ -413,7 +413,7 @@ public class CollectionsService {
         AppUser user = security.authenticatedUser();
         user.validateHasPermissionTo("MANAGE_FINANCE");
         String actor = user.getUsername();
-        LocalDate asOf = LocalDate.now();
+        LocalDate asOf = com.nsure.common.BusinessTime.today();
         return operations.submit("BILLING_RUN", "MANAGE_FINANCE", user, () -> {
             CollectionsViews.BillingRunView run = billingRun(asOf, actor);
             return new com.nsure.integration.Operations.Outcome("BILLING-RUN-" + asOf, run);
@@ -427,7 +427,7 @@ public class CollectionsService {
     private static String required(JsonNode body, String field, int min, int max) {
         String value = body == null || !body.hasNonNull(field) ? "" : body.get(field).asText().trim();
         if (value.length() < min) {
-            throw new IllegalArgumentException(field + " is required" + (min > 1 ? " (at least " + min + " characters)." : "."));
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required" + (min > 1 ? " (at least " + min + " characters)." : "."));
         }
         if (value.length() > max) {
             throw new IllegalArgumentException(field + " is too long (at most " + max + " characters).");

@@ -108,6 +108,15 @@ public class ApiExceptionHandler {
     }
 
     /** Someone else changed the record since the caller read it (NS-TXN-001): refresh and try again. */
+    /** §10: a command that must carry If-Match or Idempotency-Key arrived without it. */
+    @ExceptionHandler(PreconditionRequiredException.class)
+    public ResponseEntity<ApiError> preconditionRequired(PreconditionRequiredException ex) {
+        return ResponseEntity.status(HttpStatus.PRECONDITION_REQUIRED)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(ApiError.of(428, ApiError.PRECONDITION_REQUIRED, ex.getMessage(),
+                        List.of(new ApiError.FieldError(ex.getHeader(), ex.getMessage()))));
+    }
+
     @ExceptionHandler(StaleVersionException.class)
     public ResponseEntity<ApiError> stale(StaleVersionException ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)

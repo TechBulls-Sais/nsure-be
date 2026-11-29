@@ -19,6 +19,14 @@ public class PortfolioController {
 
     private final PortfolioService portfolio;
     private final ProductTerms productTerms;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.nsure.integration.Operations operations;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.nsure.security.service.PlatformSecurityContext security;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ClaimShares claimShares;
+    @org.springframework.beans.factory.annotation.Autowired
+    private CoverEpisodes coverEpisodes;
 
     public PortfolioController(PortfolioService portfolio, ProductTerms productTerms) {
         this.portfolio = portfolio;
@@ -79,6 +87,12 @@ public class PortfolioController {
     @PostMapping("/shop")
     public PortfolioViews.ShopView buy(@RequestBody JsonNode body) {
         return portfolio.buy(body);
+    }
+
+    /** Saves the customer's application without sending it. A saved application is not cover (NS-UX-001). */
+    @PostMapping("/shop/applications/draft")
+    public PortfolioViews.ShopView saveShopDraft(@RequestBody JsonNode body) {
+        return portfolio.saveShopDraft(body);
     }
 
     @PostMapping("/customers/{ref}/edd")
@@ -159,6 +173,12 @@ public class PortfolioController {
         return portfolio.addBeneficiary(ref, body);
     }
 
+    /** NS-SH01-005: someone other than whoever entered the account confirms it. */
+    @PostMapping("/policies/{ref}/beneficiaries/{id}/verify-payout")
+    public PortfolioViews.CoverView verifyBeneficiaryPayout(@PathVariable String ref, @PathVariable Long id) {
+        return portfolio.verifyBeneficiaryPayout(ref, id);
+    }
+
     @DeleteMapping("/policies/{ref}/beneficiaries/{id}")
     public PortfolioViews.CoverView removeBeneficiary(@PathVariable String ref, @PathVariable Long id) {
         return portfolio.removeBeneficiary(ref, id);
@@ -166,8 +186,14 @@ public class PortfolioController {
 
     /** Runs the hourly expiry and daily lapse sweeps now. */
     @PostMapping("/policies/sweep")
-    public Map<String, List<String>> runPolicySweep() {
-        return portfolio.runPolicySweep();
+    public org.springframework.http.ResponseEntity<?> runPolicySweep(
+            @org.springframework.web.bind.annotation.RequestParam(name = "async", defaultValue = "false") boolean async) {
+        if (!async) {
+            return org.springframework.http.ResponseEntity.ok(portfolio.runPolicySweep());
+        }
+        var operation = portfolio.runPolicySweepInBackground();
+        return org.springframework.http.ResponseEntity.accepted()
+                .location(java.net.URI.create(operation.statusUrl())).body(operation);
     }
 
     // The type is in the path pattern so ApiAccessRules can gate each history on its own read permission.
@@ -184,6 +210,12 @@ public class PortfolioController {
     @PostMapping("/quote")
     public PortfolioViews.QuoteView quote(@RequestBody JsonNode body) {
         return portfolio.quote(body);
+    }
+
+    /** SH03 calculation tester: prices arbitrary inputs with the quoting calculation; nothing is saved. */
+    @PostMapping("/calculation-test")
+    public java.util.Map<String, Object> calculationTest(@RequestBody JsonNode body) {
+        return portfolio.calculationTest(body);
     }
 
     @GetMapping("/applications")
@@ -226,10 +258,19 @@ public class PortfolioController {
 
     /** Staff issue an offer; the first premium recorded on it issues cover. Idempotency-Key makes a resubmit safe. */
     @PostMapping("/policies")
-    public PortfolioViews.CoverView createPolicy(@RequestBody JsonNode body,
+    public org.springframework.http.ResponseEntity<PortfolioViews.CoverView> createPolicy(@RequestBody JsonNode body,
             @org.springframework.web.bind.annotation.RequestHeader(value = "Idempotency-Key", required = false)
             String idempotencyKey) {
-        return portfolio.createPolicy(body, idempotencyKey);
+        PortfolioViews.CoverView issued = portfolio.createPolicy(body, idempotencyKey);
+        // §10-ISSUE: the issue is an operation with its own status resource and the policy as its result.
+        java.util.Map<String, Object> summary = new java.util.LinkedHashMap<>();
+        summary.put("policyId", issued.id());
+        summary.put("status", issued.status());
+        var operation = operations.completed("ISSUE", "READ_POLICY", security.authenticatedUser(), issued.id(), summary);
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Operation-Id", operation.id())
+                .header("Location", "/operations/" + operation.id())
+                .body(issued);
     }
 
     @GetMapping("/claims")
@@ -240,6 +281,12 @@ public class PortfolioController {
     @PostMapping("/claims")
     public PortfolioViews.ClaimView createClaim(@RequestBody JsonNode body) {
         return portfolio.createClaim(body);
+    }
+
+    /** A claim notification ({source}) recorded as Notified, registered later with /claims/{ref}/register. */
+    @PostMapping("/claims/notifications")
+    public PortfolioViews.ClaimView notifyClaim(@RequestBody JsonNode body) {
+        return portfolio.notifyClaim(body);
     }
 
     // ── claim workflow (staff) ────────────────────────────────────────────────────────────────────
@@ -261,13 +308,31 @@ public class PortfolioController {
     }
 
         /** A claim's reserve history and the benefit limits it draws on. */
+    /** NS-SH05-003/006: benefit lines and payees on a claim. */
+    @GetMapping("/claims/{ref}/benefit-lines")
+    public List<Map<String, Object>> claimBenefitLines(@PathVariable String ref) {
+        return claimShares.lines(ref);
+    }
+
+    @PostMapping("/claims/{ref}/benefit-lines")
+    public List<Map<String, Object>> addClaimBenefitLine(@PathVariable String ref, @RequestBody JsonNode body) {
+        return claimShares.add(ref, body);
+    }
+
+    /** NS-IL03-001: cover episodes for a policy, separate from the contract status. */
+    @GetMapping("/policies/{ref}/cover-episodes")
+    public List<Map<String, Object>> policyCoverEpisodes(@PathVariable String ref) {
+        security.authenticatedUser().validateHasPermissionTo("READ_POLICY");
+        return coverEpisodes.episodes(ref);
+    }
+
     @GetMapping("/claims/{ref}/financials")
     public PortfolioViews.ClaimFinancialsView claimFinancials(@PathVariable String ref) {
         return portfolio.claimFinancials(ref);
     }
 
     /** assess, approve ({payoutAmount}), reject ({reason}), pay, confirm-payout ({providerReference}) or payout-failed ({reason}). */
-    @PostMapping("/claims/{ref}/{action:assess|approve|reject|pay|confirm-payout|payout-failed|reopen|close}")
+    @PostMapping("/claims/{ref}/{action:register|refer-up|assess|request-evidence|evidence-received|approve|reject|pay|confirm-payout|payout-failed|reopen|close}")
     public PortfolioViews.ClaimView claimAction(
             @PathVariable String ref, @PathVariable String action, @RequestBody(required = false) JsonNode body) {
         return portfolio.claimAction(ref, action, body);

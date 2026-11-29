@@ -155,7 +155,7 @@ public class CareCashRules {
     public List<RuleSetView> versions() {
         user("READ_CLAIM");
         List<RuleSet> all = all();
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         Integer live = all.stream().filter(r -> RuleSet.APPROVED.equals(r.status) && !r.effectiveFrom.isAfter(today))
                 .max(java.util.Comparator.comparing((RuleSet r) -> r.effectiveFrom).thenComparingInt(r -> r.versionNo))
                 .map(r -> r.versionNo).orElse(null);
@@ -176,11 +176,11 @@ public class CareCashRules {
         }
         LocalDate from;
         try {
-            from = body.hasNonNull("effectiveFrom") ? LocalDate.parse(body.get("effectiveFrom").asText()) : LocalDate.now();
+            from = body.hasNonNull("effectiveFrom") ? LocalDate.parse(body.get("effectiveFrom").asText()) : com.nsure.common.BusinessTime.today();
         } catch (java.time.format.DateTimeParseException ex) {
             throw new com.nsure.common.exception.InvalidFieldException("effectiveFrom", "effectiveFrom must be a date.");
         }
-        if (from.isBefore(LocalDate.now())) {
+        if (from.isBefore(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("A rule change cannot start in the past: events already assessed keep"
                     + " the rules they were assessed under.");
         }
@@ -251,7 +251,7 @@ public class CareCashRules {
         if (user.getUsername().equalsIgnoreCase(set.proposedBy)) {
             throw new NoAuthorizationException("You proposed these rules, so someone else must decide them.");
         }
-        if (approve && set.effectiveFrom.isBefore(LocalDate.now())) {
+        if (approve && set.effectiveFrom.isBefore(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("v" + version + " was to start on " + set.effectiveFrom
                     + ", which has passed. Reject it and propose a version starting today or later.");
         }

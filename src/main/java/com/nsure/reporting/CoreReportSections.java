@@ -60,7 +60,7 @@ public class CoreReportSections {
             long active = countOf(policies, "Active") + countOf(policies, "Grace");
             long lapsed = countOf(policies, "Lapsed") + countOf(policies, "Active - No Cover");
             long openClaims = claims.stream()
-                    .filter(r -> List.of("Initiated", "Under Review", "Recommended", "Approved", "Payout Sent",
+                    .filter(r -> List.of("Notified", "Initiated", "Under Review", "Evidence Pending", "Recommended", "Approved", "Payout Sent",
                             "Payout Failed").contains(r.label()))
                     .mapToLong(BreakdownRow::count).sum();
             List<Metric> metrics = new ArrayList<>();
@@ -137,23 +137,29 @@ public class CoreReportSections {
     ReportSection financeSection(FinanceService finance, ReportSql sql, ObjectMapper mapper) {
         return f -> {
             FinanceViews.FinanceSummary s = finance.summary();
+            // NS-SH13-004: the report's dates are the cut-off on both sides: operational totals by their own dates,
+            // the subledger by the journals' event dates, unposted events by when they occurred.
+            Window w = Window.of(f);
             List<ReconLine> recon = List.of(
-                    line(sql, mapper, "Individual premium collected",
-                            sql.amount("select coalesce(sum(amount), 0) from premium_payment where status = 'SUCCESSFUL'"),
-                            posted(sql, "4000", false), List.of("PremiumReceived", "PaymentReturned"),
+                    line(sql, mapper, w, "Individual premium collected",
+                            sql.amount("select coalesce(sum(amount), 0) from premium_payment where status = 'SUCCESSFUL'"
+                                    + w.clause("paid_at"), w.args()),
+                            posted(sql, w, "4000", false, null), List.of("PremiumReceived", "PaymentReturned"),
                             "Premium receipts not reversed vs account 4000"),
-                    line(sql, mapper, "Individual claims paid",
-                            sql.amount("select coalesce(sum(payout_amount), 0) from ins_claim where status in ('Paid', 'Closed')"),
-                            sql.amount("select coalesce(sum(l.debit - l.credit), 0) from fin_journal_line l join fin_journal j"
-                                    + " on j.id = l.journal_id where l.account_code = '5000' and j.event_type = 'ClaimPaid'"),
+                    line(sql, mapper, w, "Individual claims paid",
+                            sql.amount("select coalesce(sum(payout_amount), 0) from ins_claim where status in ('Paid', 'Closed')"
+                                    + w.clause("paid_at"), w.args()),
+                            posted(sql, w, "5000", true, "ClaimPaid"),
                             List.of("ClaimPaid"), "Paid claims vs ClaimPaid postings to account 5000"),
-                    line(sql, mapper, "Commission",
-                            sql.amount("select coalesce(sum(amount), 0) from dist_commission"),
-                            posted(sql, "5100", true), List.of("CommissionAccrued", "CommissionReversed"),
+                    line(sql, mapper, w, "Commission",
+                            sql.amount("select coalesce(sum(amount), 0) from dist_commission where 1 = 1"
+                                    + w.clause("created_at"), w.args()),
+                            posted(sql, w, "5100", true, null), List.of("CommissionAccrued", "CommissionReversed"),
                             "Commission accrued net of clawbacks vs account 5100"),
-                    line(sql, mapper, "Reinsurance premium ceded",
-                            sql.amount("select coalesce(sum(ceded_premium), 0) from ri_cession"),
-                            posted(sql, "5200", true), List.of("RiskCeded"), "Cessions vs account 5200"));
+                    line(sql, mapper, w, "Reinsurance premium ceded",
+                            sql.amount("select coalesce(sum(ceded_premium), 0) from ri_cession where 1 = 1"
+                                    + w.clause("created_at"), w.args()),
+                            posted(sql, w, "5200", true, null), List.of("RiskCeded"), "Cessions vs account 5200"));
             long breaks = recon.stream().filter(l -> "BREAK".equals(l.status())).count();
             List<Metric> metrics = List.of(
                     Metric.bwp("Premium income posted", s.premiumIncome()).defined("premium_collected", null),
@@ -174,24 +180,61 @@ public class CoreReportSections {
         };
     }
 
-    private static BigDecimal posted(ReportSql sql, String account, boolean debitNormal) {
-        return sql.amount("select coalesce(sum(" + (debitNormal ? "debit - credit" : "credit - debit") + "), 0)"
-                + " from fin_journal_line where account_code = ?", account);
+    /** NS-SH13-004: a reconciliation cut-off: from (inclusive) and to (inclusive) dates, either open. */
+    record Window(java.time.LocalDate from, java.time.LocalDate to) {
+
+        static Window of(ReportFilter f) {
+            return f == null ? new Window(null, null) : new Window(f.from(), f.to());
+        }
+
+        /** " and col >= ? and col < ?" for a timestamp or date column; empty without dates. */
+        String clause(String column) {
+            return (from == null ? "" : " and " + column + " >= ?") + (to == null ? "" : " and " + column + " < ?");
+        }
+
+        Object[] args() {
+            List<Object> args = new ArrayList<>();
+            if (from != null) {
+                args.add(java.sql.Timestamp.valueOf(from.atStartOfDay()));
+            }
+            if (to != null) {
+                args.add(java.sql.Timestamp.valueOf(to.plusDays(1).atStartOfDay()));
+            }
+            return args.toArray();
+        }
+
+        String describe() {
+            return from == null && to == null ? "all dates, no cut-off"
+                    : "cut-off " + (from == null ? "start" : from) + " to " + (to == null ? "today" : to);
+        }
+    }
+
+    private static BigDecimal posted(ReportSql sql, Window w, String account, boolean debitNormal, String eventType) {
+        List<Object> args = new ArrayList<>(List.of(account));
+        if (eventType != null) {
+            args.add(eventType);
+        }
+        args.addAll(List.of(w.args()));
+        return sql.amount("select coalesce(sum(" + (debitNormal ? "l.debit - l.credit" : "l.credit - l.debit") + "), 0)"
+                + " from fin_journal_line l join fin_journal j on j.id = l.journal_id where l.account_code = ?"
+                + (eventType == null ? "" : " and j.event_type = ?") + w.clause("j.event_date"), args.toArray());
     }
 
     /**
      * AT-SH13-02: the operational total against the subledger, and every monetary event of these types with no
      * journal, with why (still queued, failed to post, or held as a financial exception).
      */
-    private static ReconLine line(ReportSql sql, ObjectMapper mapper, String measure, BigDecimal operational,
+    private static ReconLine line(ReportSql sql, ObjectMapper mapper, Window w, String measure, BigDecimal operational,
             BigDecimal posted, List<String> eventTypes, String basis) {
         List<ReconItem> items = new ArrayList<>();
         String in = String.join(",", eventTypes.stream().map(t -> "?").toList());
+        List<Object> args = new ArrayList<>(eventTypes);
+        args.addAll(List.of(w.args()));
         sql.jdbc().query("select e.event_type, e.aggregate_ref, e.payload, (select max(d.status) from int_event_delivery d"
                 + " where d.outbox_event_id = e.id and d.handler_name = 'finance.subledger') delivery,"
                 + " (select max(x.reason) from fin_exception x where x.event_key = e.event_id and x.status = 'OPEN')"
-                + " reason from int_outbox_event e where e.event_type in (" + in + ") and not exists (select 1 from"
-                + " fin_journal j where j.event_key = e.event_id) order by e.id desc", rs -> {
+                + " reason from int_outbox_event e where e.event_type in (" + in + ")" + w.clause("e.occurred_at")
+                + " and not exists (select 1 from fin_journal j where j.event_key = e.event_id) order by e.id desc", rs -> {
                     if (items.size() >= 200) {
                         return;
                     }
@@ -203,12 +246,13 @@ public class CoreReportSections {
                             amount(mapper, rs.getString("payload")), state, reason != null ? reason
                                     : "PENDING".equals(delivery) ? "Waiting for the subledger to post it"
                                     : "FAILED".equals(delivery) ? "Posting failed: replay it from the Integration monitor"
-                                    : "Delivered but no journal (no amount to post)"));
-                }, eventTypes.toArray());
+                                    : "Delivered but no journal (no amount to post)",
+                            !"EXCLUDED".equals(state)));
+                }, args.toArray());
         BigDecimal difference = operational.subtract(posted);
         String status = difference.signum() == 0 ? "RECONCILED"
                 : items.isEmpty() ? "BREAK" : "EXPLAINED";
-        return new ReconLine(measure, operational, posted, difference, status, basis, items);
+        return new ReconLine(measure, operational, posted, difference, status, basis + " (" + w.describe() + ")", items);
     }
 
     private static BigDecimal amount(ObjectMapper mapper, String payload) {

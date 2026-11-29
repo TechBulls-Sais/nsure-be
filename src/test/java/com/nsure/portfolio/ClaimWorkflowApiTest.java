@@ -46,11 +46,52 @@ class ClaimWorkflowApiTest {
     /** Claims in these tests have no documents on file, so approving them needs this reason (NS-SH05-003). */
     private static final String EVIDENCE = "\"evidenceOverrideReason\":\"Certificate seen at the branch; copy to follow\"";
 
+    /** NS-SH11-006: an open fraud referral holds a claim's approval until someone else concludes it. */
+    @Test
+    void anOpenFraudReferralHoldsTheClaimUntilConcluded() throws Exception {
+        customer("Tebogo Referral", "tebogoreferral");
+        String policy = activePolicy("Tebogo Referral", 50000, 60);
+        beneficiary(policy, "Lesego Referral");
+        String claim = staffLodge(policy, "Lesego Referral");
+        mockMvc.perform(post("/portfolio/claims/" + claim + "/assess").with(signedIn("assessor", "password")))
+                .andExpect(status().isOk());
+        String referral = JsonPath.read(mockMvc.perform(json(post("/compliance/fraud-referrals"), "assessor",
+                        "{\"subjectType\":\"CLAIM\",\"subjectRef\":\"" + claim + "\",\"indicators\":\"Death within 60 days"
+                                + " of cover start; claimant changed bank details\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("OPEN"))
+                .andReturn().getResponse().getContentAsString(), "$.ref");
+        mockMvc.perform(json(post("/compliance/fraud-referrals"), "assessor",
+                        "{\"subjectType\":\"CLAIM\",\"subjectRef\":\"" + claim + "\",\"indicators\":\"Second referral of the same\"}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(json(post("/portfolio/claims/" + claim + "/approve"), "admin", "{" + EVIDENCE + "}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("under fraud review")));
+        mockMvc.perform(json(post("/compliance/fraud-referrals/" + referral + "/conclusion"), "assessor",
+                        "{\"outcome\":\"CLEARED\",\"note\":\"Cleared by myself\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(json(post("/compliance/fraud-referrals/" + referral + "/conclusion"), "admin",
+                        "{\"outcome\":\"CLEARED\",\"note\":\"Hospital records and bank letter confirm the change\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLEARED"));
+        mockMvc.perform(json(post("/portfolio/claims/" + claim + "/approve"), "admin", "{" + EVIDENCE + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("Approved"));
+    }
+
     @Test
     void aClaimThatPassesEveryCheckUnderTheCeilingIsApprovedStraightThrough() throws Exception {
         customer("Boitumelo Kgosi", "boitumelo");
         String policy = activePolicy("Boitumelo Kgosi", 4000, 60);
         beneficiary(policy, "Lesego Kgosi");
+        // NS-SH01-005: the account admin entered is verified by someone else before a claim treats it as verified.
+        Long beneficiaryId = tx.execute(s -> em.createQuery("select b.id from PolicyBeneficiary b where b.fullName = :name"
+                        + " and b.policy.ref = :ref", Long.class)
+                .setParameter("name", "Lesego Kgosi").setParameter("ref", policy).getSingleResult());
+        mockMvc.perform(post("/portfolio/policies/" + policy + "/beneficiaries/" + beneficiaryId + "/verify-payout")
+                .with(signedIn("admin", "password"))).andExpect(status().isForbidden());
+        mockMvc.perform(post("/portfolio/policies/" + policy + "/beneficiaries/" + beneficiaryId + "/verify-payout")
+                .with(signedIn("support", "password"))).andExpect(status().isOk());
 
         String body = mockMvc.perform(json(post("/portfolio/shop/claims"), "boitumelo", lodgement(policy, "Lesego Kgosi", 1)))
                 .andExpect(status().isOk())
@@ -105,6 +146,23 @@ class ClaimWorkflowApiTest {
                 + " and e.aggregateRef = :ref", Long.class).setParameter("ref", claim).getSingleResult());
     }
 
+    /** NS-SH01-005: copying a staff-entered payout account does not verify it, and that person cannot confirm it. */
+    @Test
+    void aStaffEnteredBeneficiaryAccountIsNotTreatedAsVerified() throws Exception {
+        customer("Kago Unverified", "kagounverified");
+        String policy = activePolicy("Kago Unverified", 4000, 60);
+        beneficiary(policy, "Mpho Unverified");
+        String claim = staffLodge(policy, "Mpho Unverified");
+        mockMvc.perform(get("/portfolio/claims").with(signedIn("admin", "password")))
+                .andExpect(jsonPath("$[?(@.id == '" + claim + "')].status").value("Under Review"))
+                .andExpect(jsonPath("$[?(@.id == '" + claim + "')].stpIneligibleCode").value("NO_VERIFIED_PAYOUT"))
+                .andExpect(jsonPath("$[?(@.id == '" + claim + "')].payee.verified").value(false));
+        // Recommending the claim is the assessor's confirmation. Copying the account did not verify it.
+        mockMvc.perform(post("/portfolio/claims/" + claim + "/assess").with(signedIn("assessor", "password")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payee.verified").value(true));
+    }
+
     @Test
     void aClaimOverTheCeilingIsAssessedThenApprovedBySomeoneElse() throws Exception {
         customer("Kagiso Molefe", "kagiso");
@@ -120,7 +178,7 @@ class ClaimWorkflowApiTest {
         mockMvc.perform(post("/portfolio/claims/" + claim + "/approve").with(signedIn("admin", "password")))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.message").value(
-                        "Cannot approve a claim that is Under Review. Allowed from here: assess, reject"));
+                        "Cannot approve a claim that is Under Review. Allowed from here: assess, request-evidence, reject"));
 
         mockMvc.perform(post("/portfolio/claims/" + claim + "/assess").with(signedIn("onboarding", "password")))
                 .andExpect(status().isForbidden());
@@ -168,6 +226,16 @@ class ClaimWorkflowApiTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("verify")));
         mockMvc.perform(json(put("/portfolio/claims/" + claim + "/payee"), "assessor",
+                        "{\"name\":\"Naledi Molefe\",\"relationship\":\"Spouse\",\"payoutMethod\":\"Bank Account\","
+                                + "\"accountRef\":\"62009988\",\"verified\":true}"))
+                .andExpect(status().isForbidden());
+        // NS-SH01-005: whoever entered the payout details does not verify them; someone else does.
+        mockMvc.perform(json(put("/portfolio/claims/" + claim + "/payee"), "assessor",
+                        "{\"name\":\"Naledi Molefe\",\"relationship\":\"Spouse\",\"payoutMethod\":\"Bank Account\","
+                                + "\"accountRef\":\"62009988\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payee.verified").value(false));
+        mockMvc.perform(json(put("/portfolio/claims/" + claim + "/payee"), "admin",
                         "{\"name\":\"Naledi Molefe\",\"relationship\":\"Spouse\",\"payoutMethod\":\"Bank Account\","
                                 + "\"accountRef\":\"62009988\",\"verified\":true}"))
                 .andExpect(status().isOk())
@@ -321,7 +389,14 @@ class ClaimWorkflowApiTest {
             mockMvc.perform(json(post("/portfolio/claims/" + claim + "/approve"), "assessor2", "{\"reason\":\"Partial payout agreed with the claimant\",\"payoutAmount\":45000}"))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.message").value("This payout of BWP 45,000 exceeds your approval limit of "
-                            + "BWP 10,000. It needs a more senior approver."));
+                            + "BWP 10,000. It needs a more senior approver: refer it up."));
+            // NS-SH10-003: the approver refers it up with the authority it needs; it waits as Recommended.
+            mockMvc.perform(json(post("/portfolio/claims/" + claim + "/refer-up"), "assessor2",
+                            "{\"reason\":\"Above my limit; for the claims manager\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("Recommended"))
+                    .andExpect(jsonPath("$.referredLimit").value(50000.0))
+                    .andExpect(jsonPath("$.referralNote").value("Above my limit; for the claims manager"));
             // NS-API-001: a malformed field is a 400 schema error naming the field, not a business rule refusal.
             mockMvc.perform(json(post("/portfolio/claims/" + claim + "/approve"), "assessor2", "{\"reason\":\"Partial payout agreed with the claimant\",\"payoutAmount\":\"ten\"}"))
                     .andExpect(status().isBadRequest())

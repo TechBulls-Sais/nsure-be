@@ -35,6 +35,10 @@ public class PolicyBeneficiary {
     @Column(name = "national_id", length = 40)
     private String nationalId;
 
+    /** The party record this beneficiary is, when they are already a customer (NS-IL01-002). */
+    @Column(name = "party_ref", length = 20)
+    private String partyRef;
+
     @Column(length = 40)
     private String mobile;
 
@@ -68,13 +72,23 @@ public class PolicyBeneficiary {
     @Column(name = "removed_at")
     private java.time.LocalDateTime removedAt;
 
+    // NS-SH01-005: a payout account entered by one person is not verified until someone else confirms it.
+    @Column(name = "payout_entered_by", length = 100)
+    private String payoutEnteredBy;
+
+    @Column(name = "payout_verified_by", length = 100)
+    private String payoutVerifiedBy;
+
+    @Column(name = "payout_verified_at")
+    private java.time.LocalDateTime payoutVerifiedAt;
+
     protected PolicyBeneficiary() {
     }
 
     public PolicyBeneficiary(InsurancePolicy policy, int displayOrder) {
         this.policy = policy;
         this.displayOrder = displayOrder;
-        this.effectiveFrom = java.time.LocalDate.now();
+        this.effectiveFrom = com.nsure.common.BusinessTime.today();
         this.recordedAt = java.time.LocalDateTime.now().withNano(0);
     }
 
@@ -135,6 +149,14 @@ public class PolicyBeneficiary {
         this.nationalId = nationalId;
     }
 
+    public String getPartyRef() {
+        return partyRef;
+    }
+
+    public void setPartyRef(String partyRef) {
+        this.partyRef = partyRef;
+    }
+
     public String getMobile() {
         return mobile;
     }
@@ -157,6 +179,36 @@ public class PolicyBeneficiary {
 
     public void setAccountRef(String accountRef) {
         this.accountRef = accountRef;
+    }
+
+    public String getPayoutEnteredBy() {
+        return payoutEnteredBy;
+    }
+
+    void payoutEnteredBy(String actor) {
+        this.payoutEnteredBy = actor;
+    }
+
+    public String getPayoutVerifiedBy() {
+        return payoutVerifiedBy;
+    }
+
+    /** True when someone other than the person who entered the account has confirmed it. */
+    public boolean payoutIndependentlyVerified() {
+        return payoutVerifiedBy != null && !payoutVerifiedBy.isBlank()
+                && (payoutEnteredBy == null || !payoutVerifiedBy.equalsIgnoreCase(payoutEnteredBy));
+    }
+
+    void verifyPayout(String verifier) {
+        if (accountRef == null || accountRef.isBlank()) {
+            throw new IllegalArgumentException("This beneficiary has no payout account to verify.");
+        }
+        if (verifier != null && verifier.equalsIgnoreCase(payoutEnteredBy)) {
+            throw new com.nsure.security.exception.NoAuthorizationException(
+                    "You entered this payout account, so someone else verifies it.");
+        }
+        this.payoutVerifiedBy = verifier;
+        this.payoutVerifiedAt = java.time.LocalDateTime.now().withNano(0);
     }
 
     public boolean isPrimary() {

@@ -215,7 +215,7 @@ class SubledgerAndIntegrationApiTest {
                 + "\"baseVersion\":" + before + "}";
         // A reason is required, and a stale base version is a conflict rather than an overwrite.
         mockMvc.perform(json(put("/finance/posting-rules/UnmatchedReceipt"), "finance", change.replace("\"reason\":\"Test move\",", "")))
-                .andExpect(status().isUnprocessableEntity());
+                .andExpect(status().isBadRequest());
         mockMvc.perform(json(put("/finance/posting-rules/UnmatchedReceipt"), "finance",
                         change.replace("\"baseVersion\":" + before, "\"baseVersion\":" + (before - 1))))
                 .andExpect(status().isConflict());
@@ -286,7 +286,7 @@ class SubledgerAndIntegrationApiTest {
         String journal = ((List<String>) JsonPath.read(journals, "$[?(@.sourceRef == '" + policy[0] + "')].ref")).get(0);
 
         mockMvc.perform(json(post("/finance/journals/" + journal + "/reverse"), "finance", "{}"))
-                .andExpect(status().isUnprocessableEntity());
+                .andExpect(status().isBadRequest());
         mockMvc.perform(json(post("/finance/journals/" + journal + "/reverse"), "finance",
                         "{\"reason\":\"Payment recalled by bank\"}"))
                 .andExpect(status().isOk())
@@ -306,6 +306,22 @@ class SubledgerAndIntegrationApiTest {
         // Journals not yet in the GL block the close (AT-SH08-03).
         mockMvc.perform(json(post("/finance/periods/" + period + "/close"), "finance", "{}"))
                 .andExpect(status().isConflict());
+        // Acknowledging them is a request a second CLOSE_PERIOD holder decides, never the same person.
+        mockMvc.perform(json(post("/finance/periods/" + period + "/close"), "finance",
+                        "{\"reason\":\"Close with GL batch outstanding\",\"acknowledgeOpenItems\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SOFT_CLOSED"))
+                .andExpect(jsonPath("$.closeRequestedBy").value("finance"))
+                .andExpect(jsonPath("$.closeItems").isNotEmpty());
+        mockMvc.perform(json(post("/finance/periods/" + period + "/close"), "finance",
+                        "{\"reason\":\"Again\",\"acknowledgeOpenItems\":true}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/finance/periods/" + period + "/close/approve").with(signedIn("finance", "password")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/finance/periods/" + period + "/close/reject").with(signedIn("admin", "password")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SOFT_CLOSED"))
+                .andExpect(jsonPath("$.closeRequestedBy").doesNotExist());
 
         // Blueprint §7: prepared → submitted → accepted or rejected → reconciled.
         String batch = mockMvc.perform(post("/finance/gl-batches").with(signedIn("finance", "password")))
@@ -345,6 +361,7 @@ class SubledgerAndIntegrationApiTest {
                 .andExpect(jsonPath("$.status").value("RECONCILED"))
                 .andExpect(jsonPath("$.reconciledBy").value("finance"));
 
+        // Nothing is left open here, so the close needs no second authoriser (AT-SH08-03 covers the other case).
         String closed = mockMvc.perform(json(post("/finance/periods/" + period + "/close"), "finance",
                         "{\"reason\":\"Month end\",\"acknowledgeOpenItems\":true}"))
                 .andExpect(status().isOk())
@@ -424,7 +441,7 @@ class SubledgerAndIntegrationApiTest {
         // NS-SH04-005: a refund names its destination; the approver verifies it and a payout instruction pays it.
         mockMvc.perform(json(post("/finance/suspense/" + wrongAmount + "/clearance"), "admin",
                         "{\"action\":\"REFUND\",\"reason\":\"Short payment returned to the payer\"}"))
-                .andExpect(status().isUnprocessableEntity());
+                .andExpect(status().isBadRequest());
         mockMvc.perform(json(post("/finance/suspense/" + wrongAmount + "/clearance"), "admin",
                         "{\"action\":\"REFUND\",\"reason\":\"Short payment returned to the payer\","
                                 + "\"payeeName\":\"Lorato Kgosi\",\"payoutMethod\":\"Bank Account\",\"accountRef\":\"62005550001\"}"))

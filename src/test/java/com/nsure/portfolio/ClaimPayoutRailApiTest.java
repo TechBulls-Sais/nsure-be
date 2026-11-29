@@ -79,6 +79,11 @@ class ClaimPayoutRailApiTest {
         // Corrected, verified payee; the resend is a new instruction that replaces the failed one.
         mockMvc.perform(json(put("/portfolio/claims/" + claim + "/payee"), "assessor",
                         "{\"name\":\"Mpho Rail\",\"relationship\":\"Spouse\",\"payoutMethod\":\"Bank Account\","
+                                + "\"accountRef\":\"62009988\"}"))
+                .andExpect(status().isOk());
+        // NS-SH01-005: someone other than whoever entered the details verifies them.
+        mockMvc.perform(json(put("/portfolio/claims/" + claim + "/payee"), "admin",
+                        "{\"name\":\"Mpho Rail\",\"relationship\":\"Spouse\",\"payoutMethod\":\"Bank Account\","
                                 + "\"accountRef\":\"62009988\",\"verified\":true}"))
                 .andExpect(status().isOk());
         String resent = mockMvc.perform(post("/portfolio/claims/" + claim + "/pay").with(signedIn("admin", "password")))
@@ -179,6 +184,10 @@ class ClaimPayoutRailApiTest {
 
         // A new instruction to verified details, settled: paid once more, and the limit is used once, not twice.
         mockMvc.perform(json(put("/portfolio/claims/" + claim + "/payee"), "assessor",
+                        "{\"name\":\"Kefi Return\",\"relationship\":\"Spouse\",\"payoutMethod\":\"Orange Money\","
+                                + "\"accountRef\":\"71234567\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(json(put("/portfolio/claims/" + claim + "/payee"), "admin",
                         "{\"name\":\"Kefi Return\",\"relationship\":\"Spouse\",\"payoutMethod\":\"Orange Money\","
                                 + "\"accountRef\":\"71234567\",\"verified\":true}"))
                 .andExpect(status().isOk());

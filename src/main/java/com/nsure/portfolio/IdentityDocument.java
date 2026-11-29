@@ -47,7 +47,40 @@ public class IdentityDocument {
     @Column(name = "uploaded_at", nullable = false)
     private LocalDateTime uploadedAt;
 
+    // §09-DOCUMENT: CURRENT until a newer copy of the same document supersedes it; the file is kept either way.
+    @Column(nullable = false, length = 20)
+    private String status = DocumentCustody.CURRENT;
+
+    @Column(name = "superseded_by")
+    private Long supersededBy;
+
+    @Column(name = "superseded_reason", length = 500)
+    private String supersededReason;
+
+    @Column(name = "superseded_at")
+    private LocalDateTime supersededAt;
+
     protected IdentityDocument() {
+    }
+
+    void supersede(Long replacementId, String reason) {
+        DocumentLifecycles.DOCUMENT.check(String.valueOf(id), status, DocumentCustody.SUPERSEDED);
+        this.status = DocumentCustody.SUPERSEDED;
+        this.supersededBy = replacementId;
+        this.supersededReason = reason == null || reason.length() <= 500 ? reason : reason.substring(0, 500);
+        this.supersededAt = LocalDateTime.now();
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public Long getSupersededBy() {
+        return supersededBy;
+    }
+
+    public String getSupersededReason() {
+        return supersededReason;
     }
 
     IdentityDocument(String customerRef, String documentType, String fileName, String contentType, long sizeBytes,

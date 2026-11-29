@@ -182,7 +182,7 @@ public class GroupLifeService {
             case "ACCEPT" -> {
                 user.validateHasPermissionTo("MANAGE_SCHEME");
                 expect(q, "APPROVED");
-                if (q.validUntil.isBefore(LocalDate.now())) {
+                if (q.validUntil.isBefore(com.nsure.common.BusinessTime.today())) {
                     throw new IllegalArgumentException(ref + " v" + q.versionNo + " expired on " + q.validUntil
                             + ". Revise it to quote again.");
                 }
@@ -365,7 +365,7 @@ public class GroupLifeService {
                 SchemeMember.class).setParameter("s", s).getResultList();
         List<SchemeInvoice> unpaid = em.createQuery("select i from SchemeInvoice i where i.scheme = :s"
                 + " and i.status <> 'PAID'", SchemeInvoice.class).setParameter("s", s).getResultList();
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         long active = members.stream().filter(m -> Set.of(SchemeMember.ACTIVE, SchemeMember.PARTIALLY_ACCEPTED)
                 .contains(m.getStatus())).count();
         long pending = members.stream().filter(m -> SchemeMember.UNDERWRITING_PENDING.equals(m.getStatus())).count();
@@ -456,6 +456,14 @@ public class GroupLifeService {
             notes.add(inPayment.size() + " income benefit(s) in payment continue under their own review and cessation"
                     + " terms.");
         }
+        if ("RENEWAL".equals(type) && renewals != null) {
+            // NS-GL05-006: a rate-change renewal goes through the same renewal checks as a renewal quotation.
+            Map<String, Object> checks = renewals.previewChecks(s);
+            impact.put("renewalChecks", checks);
+            @SuppressWarnings("unchecked")
+            List<String> checkNotes = (List<String>) checks.getOrDefault("notes", List.of());
+            checkNotes.stream().filter(n -> !notes.contains(n)).forEach(n -> notes.add("Renewal check: " + n));
+        }
         notes.addAll(blockers);
         impact.put("notes", notes);
         return impact;
@@ -465,7 +473,7 @@ public class GroupLifeService {
         if ("RENEWAL".equals(type)) {
             return s.getRenewalDate();
         }
-        return text == null || text.isBlank() ? LocalDate.now() : LocalDate.parse(text.trim());
+        return text == null || text.isBlank() ? com.nsure.common.BusinessTime.today() : LocalDate.parse(text.trim());
     }
 
     @Transactional(readOnly = true)
@@ -573,6 +581,9 @@ public class GroupLifeService {
                 data.put("policyYear", s.getPolicyYear());
                 data.put("renewalDate", next.toString());
                 data.put("rateChangePercent", e.rateChangePercent == null ? BigDecimal.ZERO : e.rateChangePercent);
+                if (s.getBrokerRef() != null) {
+                    data.put("intermediaryRef", s.getBrokerRef()); // NS-SH09B-001: the scheme broker gets the notice
+                }
                 outbox.publish(Events.SCHEME_RENEWED, s.getRef(), data, actor);
             }
             case "SUSPENSION" -> {
@@ -894,7 +905,7 @@ public class GroupLifeService {
     private static String required(JsonNode body, String field) {
         String v = optional(body, field);
         if (v == null) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return v;
     }

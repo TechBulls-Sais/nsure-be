@@ -126,6 +126,35 @@ public class InsuranceClaim extends CoverRecord {
     @Column(name = "check_override_reason", length = 500)
     private String checkOverrideReason;
 
+    // NS-SH10-003: an approval beyond the approver's limit is referred to a higher authority: the limit it needs,
+    // who referred it and why. Cleared when the claim is decided.
+    @Column(name = "referred_limit", precision = 19, scale = 2)
+    private java.math.BigDecimal referredLimit;
+
+    @Column(name = "referred_by", length = 100)
+    private String referredBy;
+
+    @Column(name = "referral_note", length = 500)
+    private String referralNote;
+
+    public java.math.BigDecimal getReferredLimit() {
+        return referredLimit;
+    }
+
+    public String getReferredBy() {
+        return referredBy;
+    }
+
+    public String getReferralNote() {
+        return referralNote;
+    }
+
+    void referUp(java.math.BigDecimal limit, String by, String note) {
+        this.referredLimit = limit;
+        this.referredBy = by;
+        this.referralNote = note;
+    }
+
     // §09 / NS-SH05-007: a settled claim is closed once its financial and recovery tasks are resolved or retained.
     @Column(name = "closed_at")
     private LocalDateTime closedAt;
@@ -338,6 +367,18 @@ public class InsuranceClaim extends CoverRecord {
 
     public LocalDateTime getPayoutVerifiedAt() {
         return payoutVerifiedAt;
+    }
+
+    /** NS-SH01-005: who last changed the payout details by hand; someone else verifies them. */
+    @Column(name = "payee_changed_by", length = 100)
+    private String payeeChangedBy;
+
+    public String getPayeeChangedBy() {
+        return payeeChangedBy;
+    }
+
+    void payeeChangedBy(String actor) {
+        this.payeeChangedBy = actor;
     }
 
     public void verifyPayout(String verifier) {

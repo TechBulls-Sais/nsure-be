@@ -124,7 +124,7 @@ public class SupplementaryBilling {
             if (held.signum() > 0) {
                 // A credit beyond the invoice's balance is held for the sponsor, to allocate to another invoice.
                 SponsorPayment credit = new SponsorPayment(records.nextRef(SponsorPayment.class, "GSP-", 5), scheme,
-                        adjustment.getRef(), SponsorPayment.CREDIT_NOTE, "HELD", held, LocalDate.now(),
+                        adjustment.getRef(), SponsorPayment.CREDIT_NOTE, "HELD", held, com.nsure.common.BusinessTime.today(),
                         "Credit from " + adjustment.getRef() + " beyond the balance of " + invoice.getRef(), actor);
                 em.persist(credit);
             }

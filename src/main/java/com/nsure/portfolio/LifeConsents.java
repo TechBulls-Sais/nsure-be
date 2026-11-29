@@ -66,7 +66,7 @@ public class LifeConsents {
 
     /** Whether the life is an adult today (age of majority, demo default 18): only adults' consent is needed. */
     public boolean isAdult(PolicyLifeCover life) {
-        return life.getDateOfBirth() != null && Period.between(life.getDateOfBirth(), LocalDate.now()).getYears() >= adultAge;
+        return life.getDateOfBirth() != null && Period.between(life.getDateOfBirth(), com.nsure.common.BusinessTime.today()).getYears() >= adultAge;
     }
 
     /** Why the policyholder may not open this document on their own claim, or null when they may. */

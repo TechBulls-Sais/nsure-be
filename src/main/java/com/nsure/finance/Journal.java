@@ -132,7 +132,7 @@ public class Journal {
         this.eventDate = eventDate;
         this.accountingDate = accountingDate;
         this.periodCode = periodCode;
-        this.currency = "BWP";
+        this.currency = com.nsure.common.InsurerCurrency.code();
         this.amount = amount;
         this.description = description.length() <= 300 ? description : description.substring(0, 300);
         this.ruleVersion = ruleVersion;

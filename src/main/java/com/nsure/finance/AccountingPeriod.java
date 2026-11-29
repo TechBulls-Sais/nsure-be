@@ -17,6 +17,18 @@ public class AccountingPeriod {
     public static final String SOFT_CLOSED = "SOFT_CLOSED";
     public static final String CLOSED = "CLOSED";
 
+    /**
+     * §09-FINANCIAL-PERIOD: Open → SoftClosed → Closed; a soft-closed or closed period goes back to Open only once
+     * someone with REOPEN_PERIOD authorises another person's request. Every status write is checked here.
+     */
+    public static final com.nsure.common.lifecycle.Lifecycle LIFECYCLE = com.nsure.common.lifecycle.Lifecycle
+            .of("Accounting period")
+            .initial(OPEN)
+            .person("soft-close", "CLOSE_PERIOD", SOFT_CLOSED, OPEN)
+            .person("close", "CLOSE_PERIOD", CLOSED, SOFT_CLOSED)
+            .person("reopen", "REOPEN_PERIOD", OPEN, SOFT_CLOSED, CLOSED)
+            .build();
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -46,7 +58,50 @@ public class AccountingPeriod {
     @Column(name = "reopen_reason", length = 500)
     private String reopenReason;
 
+    // AT-SH08-03: closing with open items is asked for by one CLOSE_PERIOD holder and authorised by another.
+    @Column(name = "close_requested_by", length = 100)
+    private String closeRequestedBy;
+
+    @Column(name = "close_requested_at")
+    private LocalDateTime closeRequestedAt;
+
+    @Column(name = "close_reason", length = 500)
+    private String closeReason;
+
+    @Column(name = "close_items", length = 1000)
+    private String closeItems;
+
     protected AccountingPeriod() {
+    }
+
+    void requestClose(String reason, String items, String actor) {
+        this.closeReason = reason;
+        this.closeItems = items == null || items.length() <= 1000 ? items : items.substring(0, 997) + "...";
+        this.closeRequestedBy = actor;
+        this.closeRequestedAt = LocalDateTime.now();
+    }
+
+    void clearClose() {
+        this.closeReason = null;
+        this.closeItems = null;
+        this.closeRequestedBy = null;
+        this.closeRequestedAt = null;
+    }
+
+    public String getCloseRequestedBy() {
+        return closeRequestedBy;
+    }
+
+    public LocalDateTime getCloseRequestedAt() {
+        return closeRequestedAt;
+    }
+
+    public String getCloseReason() {
+        return closeReason;
+    }
+
+    public String getCloseItems() {
+        return closeItems;
     }
 
     void requestReopen(String reason, String actor) {
@@ -81,6 +136,7 @@ public class AccountingPeriod {
     }
 
     void moveTo(String status, String note, String actor) {
+        LIFECYCLE.check(code, this.status, status);
         this.status = status;
         this.note = note;
         this.updatedBy = actor;

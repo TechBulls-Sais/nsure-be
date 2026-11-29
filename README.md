@@ -5,7 +5,7 @@
 One model, from `docs/IMPLEMENT_RBAC.md`: **users hold roles, roles hold permission codes** (`ACTION_ENTITY`, e.g.
 `APPROVE_CLAIM`). The spec's seven roles and grant matrix (spec 04 §4, 11 §2.2, 12 §3.3) are data on top of it, and
 each permission code records the spec capability it realises (`app_permission.capability`, e.g. `claim.approve`).
-Plan and rationale: [`docs/SPEC_IMPLEMENTATION_PLAN.md`](../docs/SPEC_IMPLEMENTATION_PLAN.md) §1.
+Plan and rationale: `SPEC_IMPLEMENTATION_PLAN.md` §1 in the Nsure workspace `docs/` folder (kept outside this repository).
 
 How a request is decided:
 
@@ -120,7 +120,7 @@ security administrators (`GRANT_EMERGENCY_ACCESS`).
 ## Nsure Life modules and the event bus
 
 The deployment model is **one dedicated installation per insurer** (no multitenancy) — see
-[`docs/NSURE_LIFE_IMPLEMENTATION_PLAN.md`](../docs/NSURE_LIFE_IMPLEMENTATION_PLAN.md).
+`NSURE_LIFE_IMPLEMENTATION_PLAN.md` in the Nsure workspace `docs/` folder (kept outside this repository).
 
 Business changes publish events through the transactional outbox (`com.nsure.integration.Outbox`) in the same
 transaction. `OutboxDispatcher` delivers them every 5 s (`nsure.integration.dispatch-delay-ms`) to each
@@ -181,6 +181,52 @@ with 409 (`WorkOwnershipGuard`; service desk cases check their own owner). Event
   to the caller, the method and path, and the key. The same request again returns the stored answer
   (`Idempotency-Replayed: true`); the same key with a different request is 409 `IDEMPOTENCY_CONFLICT`. Only successful
   answers are kept, for `nsure.idempotency.retention-hours` (72).
+- **Mandatory command contracts** (§10-CLAIM-APPROVE, §10-ISSUE, NS-TXN-001): with
+  `nsure.api.require-expected-version` on (the default; `NSURE_REQUIRE_EXPECTED_VERSION`), claim approval needs
+  `If-Match` with the claim version read and a `reason`, and staff issue needs an `Idempotency-Key` and, from an
+  application, `If-Match` with the application version. A request without them is 428 `PRECONDITION_REQUIRED` naming
+  the header in `fieldErrors`. The approved amount is always checked against the server's own benefit calculation.
+- **Document access** (§10-DOCUMENT-ACCESS): `GET /portfolio/documents/{policy|claim|identity|case}/{id}/access`
+  checks the owning record's permission, health-evidence sensitivity and availability (current or, for staff,
+  superseded; never disposed) and answers with a short-lived single-use link. No permission is the same 404 as no
+  document.
+- **State machines** (§09): applications (`ApplicationWorkflow`: reasoned Withdrawn, Expired after
+  `nsure.new-business.application-validity-days` (90) without a status change, daily or with the policy sweep), member
+  cover (`SchemeMember.LIFECYCLE`; partial acceptance only where the scheme permits partial cover), documents
+  (`DocumentLifecycles`: upload Pending → Released/Rejected, document Current → Superseded → Disposed), accounting
+  periods (`AccountingPeriod.LIFECYCLE`; authorising a reopen needs `REOPEN_PERIOD`) and the claim Evidence Pending
+  stage (`request-evidence` / `evidence-received`, ASSESS_CLAIM). Every status write is checked against its table
+  (409 `ILLEGAL_TRANSITION`).
+- **Audit evidence context** (NS-DAT-004): each record also keeps the actor's roles, the channel (staff, portal,
+  partner, integration, system), the state before and after and the approval it rests on; the hash covers them only
+  when present, so earlier evidence still verifies.
+- **Business dates** (NS-UX-003): "today" in every rule is the insurer's date (`nsure.business.time-zone`, by default
+  `nsure.insurer.timezone`); recorded-at timestamps stay on the server clock (UTC in production).
+- **Audit Administrator** (NS-SH11-003): its own role (demo login `auditadmin`): audit search, export, chain check,
+  access and emergency-access reviews, nothing else. Audit retention is `nsure.audit.retention-years` (10),
+  `GET /audits/evidence/retention`; the application never edits or deletes evidence.
+- **Refund maker check** (AT-SH10-01): an individual credit-life refund records who raised it (settled the loan); that
+  person cannot pay it.
+- **Calculation tester** (SH03): `POST /portfolio/calculation-test` (READ_RATE_TABLE) prices any inputs with the quoting
+  calculation, without a customer or a saved quote, with the canonical input hash.
+- **Wording library** (NS-SH09A-001): wordings carry jurisdiction and language, an approved effective date (a later
+  date is `SCHEDULED` and takes over on its day), the hash of the approved text and a reasoned rejection
+  (`/platform/wordings/{ref}/versions/{v}/rejection`); `GET /platform/wordings/applicable?product&jurisdiction&language&date`.
+- **Census results file** (NS-UX-002): `GET /group/census-batches/{ref}/results.csv`; employers use
+  `/ops/portal/census-batches/{ref}/results.csv` for their own scheme's batches.
+- **Record deep links** (NS-SH09B-003): `{{portalLink}}` in a customer message is `…/?open=REF` for the policy, claim,
+  application or case it is about; the portal opens it after sign-in, only if it is the customer's.
+- **Reinstatement from lapse** (§09-POLICY): `POST /servicing/policies/{ref}/reinstatement-request` {reason,
+  healthDeclaration} within `nsure.servicing.reinstatement-window-months` (12); decided by someone else at
+  `/servicing/policies/{ref}/reinstatement`.
+- **Claim notifications** (§09-CLAIM): `POST /portfolio/claims/notifications` {…, source} records a Notified claim;
+  `POST /portfolio/claims/{ref}/register` registers it (reserve, checks, straight-through).
+- **Issue** (§10-ISSUE): optional `requestedInceptionDate` (up to `nsure.new-business.max-inception-days`, 90); the
+  answer carries `Operation-Id` and `Location: /operations/{id}`.
+- **Claim approval** (§10-CLAIM-APPROVE, NS-SH10-003): `payeeAccountRef` names the approved payee; over the approver's
+  limit, `POST /portfolio/claims/{ref}/refer-up` {reason} records the authority needed.
+- **Reconciliation cut-off** (NS-SH13-004): the management report's from/to dates apply to both sides of the
+  subledger reconciliation and each line states its cut-off.
 - **Operations**: a long-running command can run in the background and answer 202 with `Location: /operations/{id}`
   (accepted, processing, succeeded or failed, with the result and an actionable error), readable by the requester or a
   holder of the operation's read permission. `POST /collections/billing-run?async=true` uses it.
@@ -495,3 +541,29 @@ Values marked as demo defaults are starting points for the insurer's decisions, 
   renewal data, lender loan with borrower consent and the credit-life purpose, balance file, credit claim) are checked
   against the partner's scope and processed by staff through the owning module (`/ops/portal-requests/{ref}/process`);
   agents quote for clients in their own book (`/ops/portal/quote`).
+
+## Operations, contracts and quality evidence (audit round 11)
+
+| What | Where | Requirement |
+|---|---|---|
+| OpenAPI description of every endpoint | `GET /api/v3/api-docs` (READ_INTEGRATION) | NS-API-003, NS-NFR-008 |
+| Request, JVM and database metrics | `GET /api/actuator/metrics` (READ_INTEGRATION); `/api/actuator/health` stays public | NS-NFR-001, NS-NFR-007 |
+| Installation currency | `nsure.insurer.currency` (`InsurerCurrency`) used by journals, instalments, GL batches, payouts, reconciliation and money text | NS-SH08-001, NS-DAT-003 |
+| Backup, restore and restore test | `ops/recovery/` scripts and `RECOVERY_RUNBOOK.md` (RPO 15 min / RTO 2 h targets) | NS-NFR-003 |
+| Requirements trace matrix | `docs/TRACE_MATRIX.md`, regenerated by `node ops/trace-matrix.mjs` from `docs/requirements-baseline.json` | NS-QA-002 |
+| Security scanning in CI | `.github/workflows/security.yml` (CodeQL, dependency review, SBOM) and `.github/dependabot.yml` | NS-SH11-007 |
+
+## Audit round 12 additions
+
+| What | Where | Requirement |
+|---|---|---|
+| Documents encrypted at rest (AES-256-GCM, key id per file, rotation by `POST /ops/documents/re-encrypt`) | `NSURE_DOCUMENT_KEYS`, `NSURE_DOCUMENT_ACTIVE_KEY`; `DocumentFiles` | NS-SH09A-006, NS-SH11-004 |
+| Job-run registry: every scheduled run recorded with owner and outcome, one run per job at a time, audited manual restart | `GET /ops/jobs`, `/ops/jobs/runs`, `POST /ops/jobs/{job}/run`; Integration → Scheduled jobs | NS-OPS-001 |
+| Commission and reinsurance extracts; schema versions, run parameters and correction lineage | `POST /platform/extracts` | NS-SH08-007, NS-SH13-006 |
+| Controlled import of approved actuarial results (second person) | `/platform/actuarial-results` | NS-SH08-007 |
+| Closing a period with open items needs a second CLOSE_PERIOD holder | `POST /finance/periods/{code}/close/approve` | AT-SH08-03 |
+| General rate limiting per signed-in user or address (requests and writes per minute) | `nsure.rate-limit.requests-per-minute`, `writes-per-minute`; `RequestBudgetFilter` | NS-NFR-010 |
+| Privacy (data-subject) requests and fraud referrals; an open referral holds claim approval | `/compliance/...`; Administration → Compliance | NS-SH11-006 |
+| External identifier cross-reference and staged legacy customer loads | `/migration/...`; Administration → Migration | NS-DAT-001, NS-MIG-001 |
+| Facultative acceptance before cover starts | `FacultativeGate` (`nsure.reinsurance.facultative-gates-activation`) | NS-SH07-002 |
+| Category amendments approved by a second person | `/group/schemes/{ref}/category-amendments` (`nsure.group.category-amendment-approval`) | NS-GL02-002 |

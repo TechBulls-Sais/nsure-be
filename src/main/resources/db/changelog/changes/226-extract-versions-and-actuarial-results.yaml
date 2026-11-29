@@ -1,0 +1,51 @@
+databaseChangeLog:
+  - changeSet:
+      id: 226-extract-versions-lineage
+      author: nsure
+      comment: >
+        NS-SH13-006 / NS-SH08-007: each extract run records its template schema version, its run parameters and, for a
+        correction, the run it replaces and why.
+      changes:
+        - addColumn:
+            tableName: rpt_extract_run
+            columns:
+              - column: {name: schema_version, type: varchar(30)}
+              - column: {name: parameters, type: varchar(500)}
+              - column: {name: corrects_ref, type: varchar(20)}
+              - column: {name: correction_reason, type: varchar(500)}
+        - sql:
+            sql: UPDATE rpt_extract_run SET schema_version = CONCAT(LOWER(extract_type), '-1') WHERE schema_version IS NULL
+  - changeSet:
+      id: 226-actuarial-result-import
+      author: nsure
+      comment: >
+        NS-SH08-007 / FR-126-135: approved actuarial and valuation results come back through a controlled interface. A
+        result set names the extract it was valued from, carries lines and a control total, and is approved by a
+        second person before it counts. Nothing is posted automatically; Finance journals it under its own controls.
+      changes:
+        - createTable:
+            tableName: act_result_import
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: extract_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: result_type, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: valuation_date, type: date, constraints: {nullable: false}}
+              - column: {name: basis, type: varchar(300), constraints: {nullable: false}}
+              - column: {name: line_count, type: int, constraints: {nullable: false}}
+              - column: {name: control_total, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: checksum, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: submitted_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: submitted_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(500)}
+        - createTable:
+            tableName: act_result_line
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: import_id, type: bigint, constraints: {nullable: false}}
+              - column: {name: product, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: measure, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: amount, type: 'decimal(19,2)', constraints: {nullable: false}}

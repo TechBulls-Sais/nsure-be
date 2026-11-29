@@ -163,8 +163,8 @@ public class CollectionRuns {
     @Transactional
     public CollectionsViews.CollectionBatchView prepare(JsonNode body) {
         AppUser user = user("MANAGE_FINANCE");
-        LocalDate date = date(body, "collectionDate", LocalDate.now());
-        if (date.isBefore(LocalDate.now())) {
+        LocalDate date = date(body, "collectionDate", com.nsure.common.BusinessTime.today());
+        if (date.isBefore(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("The collection date cannot be in the past.");
         }
         LocalDate horizon = date.plusDays(windowDays);
@@ -516,7 +516,7 @@ public class CollectionRuns {
     private static String required(JsonNode body, String field, int min, int max) {
         String value = body == null || !body.hasNonNull(field) ? "" : body.get(field).asText().trim();
         if (value.length() < min) {
-            throw new IllegalArgumentException(field + " is required" + (min > 1 ? " (at least " + min + " characters)." : "."));
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required" + (min > 1 ? " (at least " + min + " characters)." : "."));
         }
         if (value.length() > max) {
             throw new IllegalArgumentException(field + " is too long (at most " + max + " characters).");

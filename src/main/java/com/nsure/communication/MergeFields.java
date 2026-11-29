@@ -32,7 +32,10 @@ final class MergeFields {
 
     /** Fields an intermediary may also see for an event about itself: its own commission statement. */
     private static final Map<String, Set<String>> INTERMEDIARY_OWN = Map.of(
-            Events.COMMISSION_PAID, Set.of("statementRef", "amount"));
+            Events.COMMISSION_PAID, Set.of("statementRef", "amount"),
+            // NS-SH09B-001: a renewal notice to the scheme's broker carries the scheme reference and dates only.
+            Events.SCHEME_RENEWED, Set.of("schemeRef", "policyYear", "renewalDate"),
+            Events.COVER_LAPSED, Set.of("coverEndedOn"));
 
     /** What a lender-audience template may show: its own loan references, never borrower health or claim detail. */
     private static final Set<String> LENDER_SAFE = Set.of("loanRef", "lenderRef", "lenderLoanId", "policyRef",
@@ -62,6 +65,10 @@ final class MergeFields {
         BY_EVENT.put(Events.COMMISSION_PAID, List.of("statementRef", "intermediaryRef", "amount"));
         BY_EVENT.put(Events.LOAN_DISBURSED,
                 List.of("loanRef", "lenderRef", "lenderLoanId", "policyRef", "customerName", "disbursementDate"));
+        // NS-SH09B-001: lapse and renewal are in the event-to-recipient matrix.
+        BY_EVENT.put(Events.COVER_LAPSED, List.of("policyRef", "customerName", "product", "coverEndedOn"));
+        BY_EVENT.put(Events.SCHEME_RENEWED,
+                List.of("schemeRef", "policyYear", "renewalDate", "rateChangePercent", "intermediaryRef"));
     }
 
     private MergeFields() {
@@ -116,7 +123,7 @@ final class MergeFields {
             case "customerName" -> "Kagiso Molefe";
             case CUSTOMER_REF -> "CUS-1001";
             case "product" -> "Term Life";
-            case "amount", "sumAssured", "premium" -> "BWP 1,000.00";
+            case "amount", "sumAssured", "premium" -> "" + com.nsure.common.InsurerCurrency.code() + " 1,000.00";
             case "dueDate" -> "2026-12-01";
             case INTERMEDIARY_REF -> "INT-00001";
             case INTERMEDIARY_NAME -> "Example Brokers";

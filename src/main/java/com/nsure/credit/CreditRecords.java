@@ -98,6 +98,19 @@ public final class CreditRecords {
         /** ESTATE or NOMINATED_BENEFICIARY: who receives a surplus over the balance (NS-IL05-005). */
         @Column(name = "surplus_payee", nullable = false, length = 30)
         String surplusPayee = "ESTATE";
+        // NS-IL05-006: ALLOW, or REFUSE_SAME_BORROWER (a borrower with open credit life cover gets no second cover
+        // unless the new loan refinances the old one). Demo default ALLOW.
+        @Column(name = "duplicate_cover", nullable = false, length = 30)
+        String duplicateCover = "ALLOW";
+        // NS-IL05-002: the rule's approved version, and a change proposed by one person awaiting another's decision.
+        @Column(name = "version_no", nullable = false)
+        int versionNo = 1;
+        @Column(name = "pending_change", length = 4000)
+        String pendingChange;
+        @Column(name = "pending_by", length = 100)
+        String pendingBy;
+        @Column(name = "pending_at")
+        LocalDateTime pendingAt;
         @Column(name = "updated_by", length = 100)
         String updatedBy;
         @Column(name = "updated_at")
@@ -160,6 +173,15 @@ public final class CreditRecords {
         BigDecimal balance;
         @Column(name = "balance_as_of")
         LocalDate balanceAsOf;
+        // NS-IL05-001: the annual interest rate the repayment schedule is worked out on, and which source is the
+        // authoritative balance (LENDER_FILE, LENDER_API or AMORTISATION_SCHEDULE).
+        @Column(name = "interest_rate", precision = 9, scale = 4)
+        BigDecimal interestRate;
+        @Column(name = "balance_source", nullable = false, length = 30)
+        String balanceSource = "LENDER_FILE";
+        // NS-IL05-002: the evidence a secured/pensioner cessation exception rests on.
+        @Column(name = "exception_evidence", length = 200)
+        String exceptionEvidence;
         @Column(name = "balance_exception", length = 500)
         String balanceException;
         @Column(name = "settled_on")
@@ -276,5 +298,52 @@ public final class CreditRecords {
         LocalDateTime paidAt;
         @Column(name = "payment_reference", length = 60)
         String paymentReference;
+        // AT-SH10-01: who raised the refund (settled the loan); they may not pay it themselves.
+        @Column(name = "requested_by", length = 100)
+        String requestedBy;
+    }
+
+    /** NS-IL05-002: an approved version of the credit rule: the change, who proposed and who approved it. */
+    @Entity(name = "CreditRuleVersion")
+    @Table(name = "crd_rule_version")
+    public static class RuleVersion {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        Long id;
+        @Column(nullable = false, length = 60)
+        String product;
+        @Column(name = "version_no", nullable = false)
+        int versionNo;
+        @Column(name = "change_json", nullable = false, length = 4000)
+        String changeJson;
+        @Column(name = "proposed_by", nullable = false, length = 100)
+        String proposedBy;
+        @Column(name = "approved_by", nullable = false, length = 100)
+        String approvedBy;
+        @Column(name = "approved_at", nullable = false)
+        LocalDateTime approvedAt;
+        @Column(length = 300)
+        String note;
+    }
+
+    /** NS-IL05-001: one instalment of a loan's stored repayment schedule, worked out at registration. */
+    @Entity(name = "CreditRepayment")
+    @Table(name = "crd_repayment")
+    public static class Repayment {
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        Long id;
+        @Column(name = "loan_ref", nullable = false, length = 20)
+        String loanRef;
+        @Column(name = "instalment_no", nullable = false)
+        int instalmentNo;
+        @Column(nullable = false, precision = 19, scale = 2)
+        BigDecimal payment;
+        @Column(nullable = false, precision = 19, scale = 2)
+        BigDecimal interest;
+        @Column(name = "principal_part", nullable = false, precision = 19, scale = 2)
+        BigDecimal principalPart;
+        @Column(name = "closing_balance", nullable = false, precision = 19, scale = 2)
+        BigDecimal closingBalance;
     }
 }

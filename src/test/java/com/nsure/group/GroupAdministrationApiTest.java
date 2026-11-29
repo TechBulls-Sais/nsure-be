@@ -133,6 +133,31 @@ class GroupAdministrationApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.acceptedRows").value(97));
         assertThat(memberCount(scheme)).isEqualTo(97L);
+        // §09-MEMBER-COVER: each benefit has its own cover state.
+        Integer memberId = JsonPath.read(mockMvc.perform(get("/group/census-batches/" + batch)
+                        .with(signedIn("grpadmin", "password"))).andReturn().getResponse().getContentAsString(),
+                "$.rows[0].memberId");
+        mockMvc.perform(get("/group/members/" + memberId + "/benefit-cover").with(signedIn("grpadmin", "password")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].benefitType").isNotEmpty())
+                .andExpect(jsonPath("$[0].state").value(org.hamcrest.Matchers.oneOf("IN_FORCE", "IN_FORCE_PART_PENDING",
+                        "PENDING_UNDERWRITING")));
+        // NS-SH09A-005: the document register indexes members' certificates by scheme and member.
+        mockMvc.perform(get("/ops/documents").param("ownerRef", scheme + "/M001").with(signedIn("grpadmin", "password")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.documents[0].documentClass").value("Member certificate"));
+        // NS-UX-002: every row's outcome as a downloadable results file.
+        String results = mockMvc.perform(get("/group/census-batches/" + batch + "/results.csv")
+                        .with(signedIn("grpadmin", "password")))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Content-Disposition", containsString("results.csv")))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(results).startsWith("batch,scheme,line,member_key").contains("REJECTED", "unknown category NOPE",
+                "97 accepted, 3 rejected");
+        assertThat(results.lines().filter(l -> !l.startsWith("#")).count()).isEqualTo(101);
+        mockMvc.perform(get("/group/census-batches/" + batch + "/results.csv").with(signedIn("customer", "password")))
+                .andExpect(status().isForbidden());
 
         String detail = mockMvc.perform(get("/group/schemes/" + scheme).with(signedIn("grpadmin", "password")))
                 .andExpect(jsonPath("$.scheme.activeMembers").value(97))

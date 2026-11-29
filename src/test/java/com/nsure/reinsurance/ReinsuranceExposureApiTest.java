@@ -87,30 +87,21 @@ class ReinsuranceExposureApiTest {
     void exposureIsCededPerLifeAtIssueAndTheExcessIsPlacedFacultatively() throws Exception {
         String username = customer();
         String gold = buy(username, "Gold");
-        pay(gold);
-        dispatch();
-        // BWP 1.5m at 25% would cede 375,000; the treaty takes 300,000 on one life and refers 75,000.
-        Map<String, Object> exposure = exposures(gold).get(0);
-        assertThat(exposure.get("version")).isEqualTo(1);
-        assertThat(exposure.get("treatyRef")).isEqualTo("TRT-00001");
-        amount(exposure.get("cededSum"), "300000");
-        amount(exposure.get("cededShare"), "0.2");
-        assertThat(exposure.get("facultativeStatus")).isEqualTo("REFERRED");
-        String fac = (String) exposure.get("facultativeRef");
+        // NS-SH07-002: BWP 1.5m at 25% would cede 375,000; the treaty takes 300,000 on one life, so the 75,000
+        // excess is referred and cover does not start until the reinsurer accepts it.
+        mockMvc.perform(json(post("/portfolio/policies/" + gold + "/payments"), "admin", "{\"method\":\"Bank EFT\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("facultative placement")));
+        assertThat(exposures(gold)).isEmpty();
+        String fac = referral(gold);
         amount(field("/reinsurance/facultative", fac, "excessSum"), "75000");
-        assertThat(cessions(gold)).hasSize(1);
-        amount(cessions(gold).get(0).get("cededShare"), "0.2");
+        assertThat(field("/reinsurance/facultative", fac, "status")).isEqualTo("REFERRED");
+        // Asking again finds the same referral, not a second one.
+        mockMvc.perform(json(post("/portfolio/policies/" + gold + "/payments"), "admin", "{\"method\":\"Bank EFT\"}"))
+                .andExpect(status().isUnprocessableEntity());
+        assertThat(referral(gold)).isEqualTo(fac);
 
-        // A second policy for the same life finds the capacity used up: all of its ceded sum is referred.
-        String bronze = buy(username, "Bronze");
-        pay(bronze);
-        dispatch();
-        Map<String, Object> second = exposures(bronze).get(0);
-        amount(second.get("cededSum"), "0");
-        amount(second.get("aggregateSum"), "1875000");
-        assertThat(second.get("facultativeStatus")).isEqualTo("REFERRED");
-
-        // Offered by one person; the reinsurer's acceptance is captured by another and cedes from then on.
+        // Offered by one person; the reinsurer's acceptance is captured by another.
         mockMvc.perform(json(post("/reinsurance/facultative/" + fac + "/offer"), "reinsurance",
                         "{\"reinsurer\":\"Swiss Re (demo)\",\"offeredSum\":\"90000\"}"))
                 .andExpect(status().isUnprocessableEntity());
@@ -127,12 +118,36 @@ class ReinsuranceExposureApiTest {
                 .andExpect(jsonPath("$.status").value("ACCEPTED"))
                 .andReturn().getResponse().getContentAsString();
         String facTreaty = JsonPath.read(accepted, "$.facTreatyRef");
+
+        // Accepted: the premium now starts cover, and the exposure carries that placement.
         pay(gold);
         dispatch();
+        Map<String, Object> exposure = exposures(gold).get(0);
+        assertThat(exposure.get("version")).isEqualTo(1);
+        assertThat(exposure.get("treatyRef")).isEqualTo("TRT-00001");
+        amount(exposure.get("cededSum"), "300000");
+        amount(exposure.get("cededShare"), "0.2");
+        assertThat(exposure.get("facultativeRef")).isEqualTo(fac);
+        assertThat(exposure.get("facultativeStatus")).isEqualTo("ACCEPTED");
         List<Map<String, Object>> cessions = cessions(gold);
-        assertThat(cessions).hasSize(3);
+        assertThat(cessions.stream().filter(c -> "TRT-00001".equals(c.get("treatyRef"))).toList()).singleElement()
+                .satisfies(c -> amount(c.get("cededShare"), "0.2"));
         assertThat(cessions.stream().filter(c -> facTreaty.equals(c.get("treatyRef"))).toList()).singleElement()
                 .satisfies(c -> amount(c.get("cededShare"), "0.05"));
+
+        // A second policy for the same life finds the capacity used up: all of its ceded sum is referred first.
+        String bronze = buy(username, "Bronze");
+        mockMvc.perform(json(post("/portfolio/policies/" + bronze + "/payments"), "admin", "{\"method\":\"Bank EFT\"}"))
+                .andExpect(status().isUnprocessableEntity());
+        String second = referral(bronze);
+        amount(field("/reinsurance/facultative", second, "aggregateSum"), "1875000");
+    }
+
+    private String referral(String policy) throws Exception {
+        List<String> refs = JsonPath.read(mockMvc.perform(get("/reinsurance/facultative").with(signedIn("reinsurance", "password")))
+                .andReturn().getResponse().getContentAsString(), "$[?(@.policyRef == '" + policy + "')].ref");
+        assertThat(refs).hasSize(1);
+        return refs.get(0);
     }
 
     @Test

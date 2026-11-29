@@ -37,6 +37,15 @@ final class PolicySchedulePdf {
     /** {@code premiumMonths}: months one premium pays for; 0 means yearly (as {@link PolicyWorkflow} treats it). */
     static byte[] render(PortfolioViews.CoverView p, CustomerAccount customer, InsuranceProduct product,
             ProductVersion terms, int premiumMonths, String issuedBy, List<Clause> wording) {
+        return render(p, customer, product, terms, premiumMonths, issuedBy, wording, null);
+    }
+
+    /**
+     * {@code statement} is the published schedule template, already merged. The sections below stay the cover figures
+     * and the wording bound at issue; a template cannot omit them.
+     */
+    static byte[] render(PortfolioViews.CoverView p, CustomerAccount customer, InsuranceProduct product,
+            ProductVersion terms, int premiumMonths, String issuedBy, List<Clause> wording, String statement) {
         int months = premiumMonths <= 0 ? 12 : premiumMonths;
         String per = months == 1 ? "a month" : months == 12 ? "a year" : "every " + months + " months";
         LocalDate coverStart = parse(p.coverStartDate());
@@ -55,6 +64,15 @@ final class PolicySchedulePdf {
                 {"Premium", p.premium() == null ? null : money(p.premium()) + " " + per},
                 {"Cover starts", format(coverStart)},
         });
+
+        if (!blank(statement)) {
+            pdf.section("Statement");
+            for (String line : statement.split("\n")) {
+                if (!line.isBlank()) {
+                    pdf.paragraph(line.trim());
+                }
+            }
+        }
 
         // 1 ── the policy
         pdf.section("1. Your policy");

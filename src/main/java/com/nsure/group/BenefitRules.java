@@ -130,6 +130,27 @@ public class BenefitRules {
         }
     }
 
+    /**
+     * NS-GL02-002, AT-GL02-01: a category's group-life terms are held to the product, as the benefit-terms path is. A
+     * salary multiple above the product's non-overridable maximum (or below its minimum) is refused, and so is a fixed
+     * amount or category cap above a product maximum cover where the product sets one.
+     */
+    public void checkCategory(String basis, BigDecimal multiple, BigDecimal fixed, BigDecimal maxCover) {
+        if (multiple != null && "SALARY_MULTIPLE".equals(basis)) {
+            bound("GLA", "MAX_SALARY_MULTIPLE", multiple, "salary multiple");
+        }
+        ProductRule cap = rule("GLA", "MAX_COVER");
+        if (cap != null && cap.maxValue != null) {
+            BigDecimal max = new BigDecimal(cap.maxValue);
+            for (BigDecimal amount : java.util.Arrays.asList(fixed, maxCover)) {
+                if (amount != null && amount.compareTo(max) > 0) {
+                    throw new IllegalArgumentException(label("GLA") + " cannot exceed the product maximum cover of "
+                            + Money.display(max) + "; " + Money.display(amount) + " was asked for.");
+                }
+            }
+        }
+    }
+
     private void bound(String type, String parameter, BigDecimal value, String what) {
         ProductRule r = rule(type, parameter);
         if (r == null) {
@@ -242,7 +263,7 @@ public class BenefitRules {
         if (!problems.isEmpty()) {
             throw new IllegalArgumentException(String.join(" ", problems));
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         String effectiveText = GroupRecords.text(body, "effectiveFrom");
         LocalDate effective = effectiveText == null ? today : GroupRecords.date(body, "effectiveFrom", "Effective date");
         String reason = GroupRecords.text(body, "reason");
@@ -304,7 +325,7 @@ public class BenefitRules {
                 .count());
         v.put("certificatesToReissue", members.stream().filter(m -> m.getAcceptedCover().signum() > 0).count());
         v.put("openClaims", claims);
-        v.put("backdated", effective.isBefore(LocalDate.now()));
+        v.put("backdated", effective.isBefore(com.nsure.common.BusinessTime.today()));
         List<String> notes = new ArrayList<>();
         notes.add(members.size() + " member(s) in scope; their certificates show the new terms once approved.");
         notes.add("Premium: unchanged by benefit terms (rates are set on the categories).");
@@ -312,7 +333,7 @@ public class BenefitRules {
             notes.add(claims + " open " + label(type).toLowerCase(Locale.ROOT) + " claim(s) stay on the terms in force on"
                     + " their event date.");
         }
-        if (effective.isBefore(LocalDate.now())) {
+        if (effective.isBefore(com.nsure.common.BusinessTime.today())) {
             notes.add("Backdated to " + effective + ": events from that date are assessed on the new terms.");
         }
         v.put("notes", notes);
@@ -407,7 +428,7 @@ public class BenefitRules {
     public Map<String, Object> resolvedView(String schemeRef) {
         security.authenticatedUser().validateHasPermissionTo("READ_SCHEME");
         GroupScheme scheme = records.scheme(schemeRef);
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<String> benefits = em.createQuery("select b.benefitType from SchemeBenefit b where b.schemeRef = :r"
                 + " order by b.benefitType", String.class).setParameter("r", schemeRef).getResultList();
         List<String> categories = new ArrayList<>();

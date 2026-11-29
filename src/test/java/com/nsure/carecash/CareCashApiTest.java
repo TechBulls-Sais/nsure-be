@@ -189,6 +189,29 @@ class CareCashApiTest {
                         org.hamcrest.Matchers.is(0.0), org.hamcrest.Matchers.is(25000.0))));
     }
 
+    /**
+     * Section 07 required test, "cashback after a claim": the Care Cash cashback rule (3 premiums every 36 months) is
+     * not claim-dependent, so an approved hospital claim in the period does not stop the cashback falling due.
+     */
+    @Test
+    void theCashbackStillFallsDueAfterAnApprovedClaim() throws Exception {
+        String policy = policy("Neo Cashback", 37);
+        jdbc.update("update ins_policy set next_premium_due = ?, grace_period_end = ? where record_ref = ?",
+                LocalDate.now().plusDays(1), LocalDate.now().plusDays(31), policy);
+        String recorded = mockMvc.perform(json(post("/care-cash/policies/" + policy + "/events"), "admin",
+                        event("ADMISSION", "ILLNESS", 20, 15, 0, false)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paidDays").value(5))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(json(post("/care-cash/events/" + JsonPath.read(recorded, "$.ref") + "/decision"), "assessor",
+                        "{\"approve\":true,\"note\":\"Hospital bill checked\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/servicing/benefit-events/run").with(signedIn("admin", "password")))
+                .andExpect(status().isOk());
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject("select count(*) from pol_benefit_event"
+                + " where policy_ref = ? and benefit_type = 'CASHBACK'", Integer.class, policy)).isEqualTo(1);
+    }
+
     private static String event(String type, String cause, int admittedDaysAgo, int dischargedDaysAgo, int icu, boolean surgery) {
         return "{\"eventType\":\"" + type + "\",\"cause\":\"" + cause + "\",\"admitDate\":\"" + LocalDate.now().minusDays(admittedDaysAgo)
                 + "\",\"dischargeDate\":\"" + LocalDate.now().minusDays(dischargedDaysAgo) + "\",\"icuDays\":" + icu + ",\"surgery\":" + surgery

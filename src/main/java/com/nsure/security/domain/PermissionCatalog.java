@@ -122,6 +122,8 @@ public enum PermissionCatalog {
     MANAGE_FINANCE(null),
     APPROVE_JOURNAL(null),
     CLOSE_PERIOD(null),
+    // §09-FINANCIAL-PERIOD: authorising a reopen is its own Finance authority, apart from approving journals.
+    REOPEN_PERIOD(null),
     READ_DISTRIBUTION(null),
     MANAGE_DISTRIBUTION(null),
     PAY_COMMISSION(null),
@@ -139,6 +141,12 @@ public enum PermissionCatalog {
     MANAGE_SERVICE_CASE(null),
     // Compliance disposes of KYC/AML screening referrals (spec 11 Identity/KYC/AML).
     DISPOSE_SCREENING(null),
+    // NS-SH11-006: data-subject (privacy) requests, decided by a second person, and fraud referrals.
+    MANAGE_PRIVACY_REQUEST(null),
+    DECIDE_PRIVACY_REQUEST(null),
+    MANAGE_FRAUD_REFERRAL(null),
+    // NS-DAT-001 / NS-MIG-001: staged legacy loads and external identifier mapping.
+    MIGRATE_DATA(null),
     READ_INTEGRATION(null),
     MANAGE_INTEGRATION(null),
     READ_REPORT(null),

@@ -186,7 +186,7 @@ public class CommunicationDispatcher {
                     : MergeFields.placeholders(t.getSubject(), body).size() > 10 ? "more than ten variables"
                     : body.length() > 1024 ? "longer than 1024 characters" : null;
             t.providerDecision(refusal == null, (refusal == null ? "Approved" : "Rejected: " + refusal)
-                    + " by the simulated WhatsApp provider on " + java.time.LocalDate.now());
+                    + " by the simulated WhatsApp provider on " + com.nsure.common.BusinessTime.today());
         }
     }
 

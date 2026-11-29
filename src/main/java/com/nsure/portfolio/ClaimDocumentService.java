@@ -12,6 +12,7 @@ import java.io.UncheckedIOException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 import org.springframework.core.io.Resource;
@@ -54,10 +55,16 @@ public class ClaimDocumentService {
     private final DocumentQuarantine quarantine;
     /** NS-IL04-006: an adult insured life's medical evidence is shared with the policyholder only with consent. */
     private final LifeConsents consents;
+    /** Writes the frozen summary data (NS-SH09A-003). */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.fasterxml.jackson.databind.ObjectMapper mapper;
+    private final DocumentTemplates templates;
 
     public ClaimDocumentService(EntityManager em, ClaimWorkflow claims, WorkflowHistory history,
             PlatformSecurityContext security, PortfolioService portfolio, DocumentFiles files,
-            DocumentCustody custody, DocumentQuarantine quarantine, LifeConsents consents) {
+            DocumentCustody custody, DocumentQuarantine quarantine, LifeConsents consents,
+            DocumentTemplates templates) {
+        this.templates = templates;
         this.consents = consents;
         this.custody = custody;
         this.quarantine = quarantine;
@@ -197,14 +204,43 @@ public class ClaimDocumentService {
                 .getResultStream()
                 .findFirst()
                 .orElse(null);
-        byte[] pdf = ClaimSummaryPdf.render(claim, policy, ClaimWorkflow.results(claim), evidence, timeline, issuedBy);
+        // NS-SH09A-003: the data the summary is rendered from is frozen first and kept beside the PDF with its hash,
+        // so the issued summary can be traced and replayed exactly.
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("claimRef", claim.getRef());
+        data.put("dataVersion", claim.getRowVersion());
+        data.put("takenAt", LocalDateTime.now().toString());
+        data.put("issuedBy", issuedBy);
+        data.put("status", claim.getStatus());
+        data.put("policyRef", claim.getPolicyRef());
+        data.put("product", claim.getProduct());
+        data.put("eventDate", claim.getEventDate());
+        data.put("amount", claim.getAmount());
+        data.put("payoutAmount", claim.getPayoutAmount());
+        data.put("checks", ClaimWorkflow.results(claim));
+        data.put("evidence", evidence.stream().map(d -> d.type() + ": " + d.fileName()).toList());
+        DocumentTemplates.PublishedStatement statement = summaryStatement(claim);
+        data.put("statementTemplate", statement.source());
+        data.put("timeline", timeline.stream().map(h -> h.action() + " · " + h.newState()).toList());
+        byte[] snapshot;
+        try {
+            snapshot = mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(data);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException(ex);
+        }
+        String snapshotPath = files.write(claim.getRef(), "json", snapshot);
+        String snapshotSha = DocumentCustody.sha256(snapshot);
+        byte[] pdf = ClaimSummaryPdf.render(claim, policy, ClaimWorkflow.results(claim), evidence, timeline, issuedBy,
+                statement.text());
         String fileName = claim.getRef() + (interim ? "-interim-summary-" : "-summary-")
                 + LocalDateTime.now().format(FILE_STAMP) + ".pdf";
+        String fromTemplate = statement.source() == null ? "" : " · statement " + statement.source();
         ClaimDocument replacement = save(claim, pdf, fileName, "pdf", "application/pdf", type, issuedBy,
                 interim ? "Interim Summary Generated" : "Summary Generated", ClaimSummaryPdf.LAYOUT_VERSION,
-                old.isEmpty() ? null
-                        : "replaces " + old.size() + (old.size() == 1 ? " earlier summary" : " earlier summaries")
-                                + ", kept as superseded");
+                (old.isEmpty() ? "" : "replaces " + old.size() + (old.size() == 1 ? " earlier summary" : " earlier summaries")
+                        + ", kept as superseded · ") + "data snapshot v" + claim.getRowVersion() + " sha256 "
+                        + snapshotSha.substring(0, 12) + fromTemplate);
+        replacement.frozenFrom(snapshotPath, snapshotSha);
         old.forEach(d -> d.linkReplacement(replacement.getId()));
     }
 
@@ -368,6 +404,16 @@ public class ClaimDocumentService {
             }
         }
         return true;
+    }
+
+    private DocumentTemplates.PublishedStatement summaryStatement(InsuranceClaim claim) {
+        Map<String, String> values = new java.util.LinkedHashMap<>();
+        values.put("claimRef", claim.getRef());
+        values.put("policyRef", claim.getPolicyRef() == null ? "" : claim.getPolicyRef());
+        values.put("customerName", claim.getCustomerName() == null ? "" : claim.getCustomerName());
+        values.put("claimStatus", claim.getStatus() == null ? "" : claim.getStatus());
+        values.put("amount", PdfReport.money(claim.getPayoutAmount() != null ? claim.getPayoutAmount() : claim.getAmount()));
+        return templates.statement("CLAIM_SUMMARY", values);
     }
 
     private static String cleanName(String original) {

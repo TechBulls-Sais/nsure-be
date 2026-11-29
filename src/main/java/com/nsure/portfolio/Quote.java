@@ -124,7 +124,7 @@ public class Quote {
         this.tier = tier;
         this.sumAssured = sumAssured;
         this.premium = premium;
-        this.currency = "BWP";
+        this.currency = com.nsure.common.InsurerCurrency.code();
         this.pricingMethod = pricingMethod;
         this.rateVersion = rateVersion;
         this.pricedOn = pricedOn;

@@ -62,7 +62,7 @@ class RatingInputsApiTest {
         // A plan is required: no fallback plan is guessed.
         mockMvc.perform(json(post("/portfolio/quote"), "admin",
                         "{\"customerRef\":\"" + customer + "\",\"product\":\"Family Funeral\"}"))
-                .andExpect(status().isUnprocessableEntity())
+                .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(Matchers.containsString("tier is required")));
         // NS-SH03-003: with manual premiums off, a policy without a plan is refused (no uncalculated premium).
         mockMvc.perform(post("/portfolio/customers/" + customer + "/kyc").with(signedIn("admin", "password")))

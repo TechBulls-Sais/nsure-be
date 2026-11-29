@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
-/** The demo server's scheduler_events for the policy lifecycle: hourly expiry, daily lapse. */
+/** The demo server's scheduler_events for the policy lifecycle: hourly expiry, daily lapse and application expiry. */
 @Configuration
 @EnableScheduling
 public class WorkflowJobs {
@@ -15,9 +15,11 @@ public class WorkflowJobs {
     private static final Logger LOG = LoggerFactory.getLogger(WorkflowJobs.class);
 
     private final PolicyWorkflow policies;
+    private final ApplicationWorkflow applications;
 
-    public WorkflowJobs(PolicyWorkflow policies) {
+    public WorkflowJobs(PolicyWorkflow policies, ApplicationWorkflow applications) {
         this.policies = policies;
+        this.applications = applications;
     }
 
     @Scheduled(cron = "${nsure.workflow.expire-cron:0 5 * * * *}")
@@ -33,6 +35,15 @@ public class WorkflowJobs {
         List<String> lapsed = policies.lapseOverdue();
         if (!lapsed.isEmpty()) {
             LOG.info("auto_lapse_policies: lapsed {} policies: {}", lapsed.size(), lapsed);
+        }
+    }
+
+    /** §09-APPLICATION: open applications idle past their validity expire. */
+    @Scheduled(cron = "${nsure.workflow.application-expiry-cron:0 25 1 * * *}")
+    public void expireIdleApplications() {
+        List<String> expired = applications.expireIdle();
+        if (!expired.isEmpty()) {
+            LOG.info("expire_idle_applications: expired {} applications: {}", expired.size(), expired);
         }
     }
 }

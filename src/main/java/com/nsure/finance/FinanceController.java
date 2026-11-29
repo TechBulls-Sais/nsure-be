@@ -178,6 +178,17 @@ public class FinanceController {
         return finance.exportFile(ref);
     }
 
+    /** AT-SH08-03: a second person authorises closing with the open items someone else acknowledged. */
+    @PostMapping("/periods/{code}/close/approve")
+    public FinanceViews.PeriodView approveClose(@PathVariable String code) {
+        return finance.decideClose(code, true);
+    }
+
+    @PostMapping("/periods/{code}/close/reject")
+    public FinanceViews.PeriodView rejectClose(@PathVariable String code) {
+        return finance.decideClose(code, false);
+    }
+
     @PostMapping("/periods/{code}/reopen/approve")
     public FinanceViews.PeriodView approveReopen(@PathVariable String code) {
         return finance.decideReopen(code, true);

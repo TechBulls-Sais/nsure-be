@@ -1,0 +1,43 @@
+databaseChangeLog:
+  # NS-SH01-005: a beneficiary payout account records who entered it and who verified it.
+  - changeSet:
+      id: 222-beneficiary-payout-verification
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: ins_policy_beneficiary
+            columns:
+              - column: {name: payout_entered_by, type: varchar(100)}
+              - column: {name: payout_verified_by, type: varchar(100)}
+              - column: {name: payout_verified_at, type: datetime}
+  # §11-BATCH-CONTRACT: a bank statement may arrive with a manifest, and the external id is not staged twice.
+  - changeSet:
+      id: 222-statement-manifest
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: bil_statement
+            columns:
+              - column: {name: schema_version, type: varchar(40)}
+              - column: {name: source, type: varchar(80)}
+              - column: {name: external_batch_id, type: varchar(80)}
+              - column: {name: checksum, type: varchar(64)}
+              - column: {name: control_total, type: 'decimal(19,2)'}
+  # IL05 workspace: refused settlement notices are kept.
+  - changeSet:
+      id: 222-settlement-notices
+      author: nsure
+      changes:
+        - createTable:
+            tableName: crd_settlement_notice
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: lender_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: lender_loan_id, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: loan_ref, type: varchar(20)}
+              - column: {name: settlement_reference, type: varchar(80)}
+              - column: {name: file_reference, type: varchar(60)}
+              - column: {name: outcome, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: reason, type: varchar(500), constraints: {nullable: false}}
+              - column: {name: received_at, type: datetime, constraints: {nullable: false}}

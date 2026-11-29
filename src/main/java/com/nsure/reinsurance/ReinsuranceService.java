@@ -592,7 +592,7 @@ public class ReinsuranceService {
                 + " where r.createdAt >= :from and r.createdAt < :to", BigDecimal.class)
                 .setParameter("from", from).setParameter("to", to).getSingleResult();
         BigDecimal ledgerRecoveries = ledger("4200", month, false);
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<ReinsuranceViews.QueueItem> missing = em.createQuery("select e from Exposure e where e.status = :none",
                         Exposure.class).setParameter("none", Exposure.NO_TREATY).setMaxResults(200).getResultStream()
                 .map(e -> new ReinsuranceViews.QueueItem(e.getRef(), e.getPolicyRef(), e.getProduct()
@@ -750,7 +750,7 @@ public class ReinsuranceService {
         String acceptanceRef = required(body, "acceptanceRef", 60);
         BigDecimal percent = accepted.multiply(HUNDRED).divide(fac.getSumAssured(), 2, java.math.RoundingMode.HALF_UP);
         Treaty facTreaty = Treaty.facultative("Facultative " + fac.getRef() + " · " + fac.getPolicyRef(),
-                fac.getReinsurer(), fac.getProduct(), fac.getPolicyRef(), percent, LocalDate.now(), fac.getOfferedBy(),
+                fac.getReinsurer(), fac.getProduct(), fac.getPolicyRef(), percent, com.nsure.common.BusinessTime.today(), fac.getOfferedBy(),
                 user.getUsername());
         em.persist(facTreaty);
         em.flush();
@@ -911,6 +911,8 @@ public class ReinsuranceService {
         }
         Set<String> known = new LinkedHashSet<>(em.createQuery("select p.name from InsuranceProduct p", String.class)
                 .getResultList());
+        // Scheme invoices are ceded as Group Life. It is not a shop product, so it is not in the catalogue.
+        known.add("Group Life");
         Set<String> products = new LinkedHashSet<>();
         for (String value : raw) {
             String product = value.trim();
@@ -940,7 +942,7 @@ public class ReinsuranceService {
         }
         return new ReinsuranceViews.TreatyView(t.getRef(), t.getName(), t.getReinsurer(), t.getTreatyType(),
                 t.productList(), t.getCededPercent(), t.getRetention(), t.getEffectiveFrom(), t.getEffectiveTo(),
-                t.getStatus(), Treaty.APPROVED.equals(t.getStatus()) && t.inForceOn(LocalDate.now()), t.getCreatedBy(),
+                t.getStatus(), Treaty.APPROVED.equals(t.getStatus()) && t.inForceOn(com.nsure.common.BusinessTime.today()), t.getCreatedBy(),
                 t.getCreatedAt(), t.getApprovedBy(), t.getApprovedAt(), cessions, ceded, t.getCapacity(),
                 t.getPolicyRef(), t.getVersion(), t.getAmends() == null ? null : t.getAmends().getRef(),
                 t.getAmendmentReason(), participants, t.getCommissionPercent(), t.getPremiumBasis(),
@@ -965,7 +967,7 @@ public class ReinsuranceService {
                 r.getDisputedBy(), r.getDisputedAt(), r.getWriteOffAmount(), r.getWriteOffReason(),
                 r.getWriteOffRequestedBy(), r.getWriteOffRequestedAt(), r.getWriteOffDecidedBy(),
                 r.getWriteOffDecidedAt(), Recovery.EXPECTED.equals(r.getStatus())
-                        ? java.time.temporal.ChronoUnit.DAYS.between(r.getCreatedAt().toLocalDate(), LocalDate.now()) : 0);
+                        ? java.time.temporal.ChronoUnit.DAYS.between(r.getCreatedAt().toLocalDate(), com.nsure.common.BusinessTime.today()) : 0);
     }
 
     private static ReinsuranceViews.BordereauView view(Bordereau b) {

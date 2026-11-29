@@ -28,7 +28,9 @@ public class CommunicationEventHandler implements DomainEventHandler {
     public Set<String> eventTypes() {
         return Set.of(Events.POLICY_ISSUED, Events.PREMIUM_RECEIVED, Events.CLAIM_PAID, Events.SERVICE_CASE_OPENED,
                 Events.CLAIM_RECEIVED, Events.CLAIM_APPROVED, Events.CLAIM_REJECTED, Events.PREMIUM_DUE_REMINDER,
-                Events.EVIDENCE_REQUESTED, Events.COMMISSION_PAID, Events.LOAN_DISBURSED);
+                Events.EVIDENCE_REQUESTED, Events.COMMISSION_PAID, Events.LOAN_DISBURSED,
+                // NS-SH09B-001: lapse and renewal notices.
+                Events.COVER_LAPSED, Events.SCHEME_RENEWED);
     }
 
     @Override

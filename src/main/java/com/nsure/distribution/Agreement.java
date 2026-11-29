@@ -120,6 +120,14 @@ public class Agreement {
         return products == null || products.isBlank() || productList().stream().anyMatch(p -> p.equalsIgnoreCase(product));
     }
 
+    /** NS-SH06-001: the channels the agreement may sell through; none listed means every channel. */
+    public boolean coversChannel(String channel) {
+        if (channels == null || channels.isBlank() || channel == null) {
+            return true;
+        }
+        return Arrays.stream(channels.split(",")).map(String::trim).anyMatch(c -> c.equalsIgnoreCase(channel.trim()));
+    }
+
     public List<String> productList() {
         return products == null ? List.of() : Arrays.stream(products.split(",")).map(String::trim)
                 .filter(p -> !p.isEmpty()).toList();

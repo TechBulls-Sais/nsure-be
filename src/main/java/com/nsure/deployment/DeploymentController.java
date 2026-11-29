@@ -53,6 +53,15 @@ public class DeploymentController {
                 insurer.supportPhone(), insurer.primaryColor(), insurer.logoUrl());
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private ReleaseManifest releaseManifest;
+
+    /** NS-REL-001: the signed code + database + configuration manifest of this installation. */
+    @GetMapping("/admin/release-manifest")
+    public java.util.Map<String, Object> releaseManifest() {
+        return releaseManifest.manifest();
+    }
+
     @GetMapping("/admin/deployment")
     public DeploymentView deployment() {
         security.authenticatedUser().validateHasPermissionTo("READ_CONFIG");

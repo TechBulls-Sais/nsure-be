@@ -333,7 +333,7 @@ public class InterfaceCatalogue {
                             + " from int_inbound_message where message_type = 'PAYMENT_CONFIRMATION'");
                     lines.add(line("Payment notifications", "Received", n[0], "Applied to premium", n[2], "COUNT",
                             "In suspense " + num(n[4]) + "; awaiting provider status " + num(n[5])));
-                    lines.add(line("Notified amount", "Received", n[1], "Applied to premium", n[3], "BWP", null));
+                    lines.add(line("Notified amount", "Received", n[1], "Applied to premium", n[3], com.nsure.common.InsurerCurrency.code(), null));
                     Object[] s = row("select count(*), sum(case when status = 'MATCHED' or resolved_at is not null"
                             + " then 1 else 0 end) from bil_recon_item");
                     lines.add(line("Bank statement lines", "Lines", s[0], "Matched or resolved", s[1], "COUNT",
@@ -367,8 +367,8 @@ public class InterfaceCatalogue {
                             + " coalesce(sum(case when status = 'RECONCILED' then debit_total else 0 end), 0)"
                             + " from fin_gl_batch");
                     lines.add(line("Journal batches", "Submitted", g[0], "Accepted by the GL", g[1], "COUNT", null));
-                    lines.add(line("Debits of reconciled batches", "Exported", g[4], "GL confirms", g[3], "BWP",
-                            "Exported debits awaiting reconciliation: BWP "
+                    lines.add(line("Debits of reconciled batches", "Exported", g[4], "GL confirms", g[3], com.nsure.common.InsurerCurrency.code(),
+                            "Exported debits awaiting reconciliation: " + com.nsure.common.InsurerCurrency.code() + " "
                                     + decimal(g[2]).subtract(decimal(g[4])).toPlainString()));
                 }
                 case "ACTUARIAL" -> {
@@ -384,7 +384,7 @@ public class InterfaceCatalogue {
                     Object[] t = row("select count(*), coalesce(sum(b.total_ceded_premium), 0) from int_outbound_message o"
                             + " join ri_bordereau b on b.record_ref = o.aggregate_ref where o.interface_code = 'REINSURER'");
                     lines.add(line("Bordereaux", "Submitted", r[0], "Transmitted and acknowledged", t[0], "COUNT", null));
-                    lines.add(line("Ceded premium on bordereaux", "Submitted", r[1], "Acknowledged", t[1], "BWP", null));
+                    lines.add(line("Ceded premium on bordereaux", "Submitted", r[1], "Acknowledged", t[1], com.nsure.common.InsurerCurrency.code(), null));
                 }
                 default -> {
                 }

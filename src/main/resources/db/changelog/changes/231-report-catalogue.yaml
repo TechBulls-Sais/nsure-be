@@ -1,0 +1,52 @@
+databaseChangeLog:
+  - changeSet:
+      id: 231-report-catalogue-and-runs
+      author: nsure
+      comment: >
+        SH13 workspace: a catalogue of report definitions (sections, filter, frequency, owner, recipients) and the
+        history of every run with its stored snapshot, checksum and parameters. Seeded definitions are demo defaults the
+        insurer replaces with its own reporting calendar.
+      changes:
+        - createTable:
+            tableName: rpt_report_definition
+            columns:
+              - column: {name: code, type: varchar(40), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: name, type: varchar(150), constraints: {nullable: false}}
+              - column: {name: description, type: varchar(500)}
+              - column: {name: sections, type: varchar(500), constraints: {nullable: false}}
+              - column: {name: filter_params, type: varchar(1000), constraints: {nullable: false}}
+              - column: {name: frequency, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: owner, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: recipients, type: varchar(500)}
+              - column: {name: enabled, type: boolean, constraints: {nullable: false}}
+              - column: {name: version_no, type: int, constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: updated_at, type: timestamp(6), constraints: {nullable: false}}
+        - createTable:
+            tableName: rpt_report_run
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: run_ref, type: varchar(40), constraints: {nullable: false, unique: true}}
+              - column: {name: definition_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: definition_version, type: int, constraints: {nullable: false}}
+              - column: {name: as_of, type: date, constraints: {nullable: false}}
+              - column: {name: run_trigger, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: run_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: run_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: checksum, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: parameters, type: varchar(1000)}
+              - column: {name: snapshot, type: clob, constraints: {nullable: false}}
+              - column: {name: error, type: varchar(500)}
+        - createIndex:
+            tableName: rpt_report_run
+            indexName: ix_rpt_report_run_definition
+            columns:
+              - column: {name: definition_code}
+              - column: {name: as_of}
+        - sql:
+            sql: |
+              INSERT INTO rpt_report_definition (code, name, description, sections, filter_params, frequency, owner, recipients, enabled, version_no, updated_by, updated_at) VALUES
+              ('DAILY_OPERATIONS', 'Daily operations', 'New business, arrears, service and integration health for the morning meeting (demo default).', 'newbusiness,collections,service,integration', '{}', 'DAILY', 'Operations Manager', 'Operations team', TRUE, 1, 'system', CURRENT_TIMESTAMP),
+              ('MONTH_END_FINANCE', 'Month-end finance pack', 'Subledger, distribution and reinsurance for the month-end close (demo default).', 'finance,distribution,reinsurance', '{}', 'MONTHLY', 'Finance Controller', 'Finance, Actuarial', TRUE, 1, 'system', CURRENT_TIMESTAMP),
+              ('WEEKLY_PORTFOLIO', 'Weekly portfolio', 'Individual and group in-force, lives and actuarial indicators (demo default).', 'individual,group,lives,actuarial', '{}', 'WEEKLY', 'Actuary', 'Executive team', TRUE, 1, 'system', CURRENT_TIMESTAMP);

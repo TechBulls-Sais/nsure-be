@@ -78,7 +78,7 @@ public class ProviderStatusClient {
         if (value.signum() <= 0) {
             throw new IllegalArgumentException("amount must be positive.");
         }
-        String ccy = blank(currency) ? "BWP" : currency.trim().toUpperCase(Locale.ROOT);
+        String ccy = blank(currency) ? com.nsure.common.InsurerCurrency.code() : currency.trim().toUpperCase(Locale.ROOT);
         Optional<SimulatedProviderReceipt> earlier = find(provider.trim(), providerRef.trim());
         if (earlier.isPresent()) {
             SimulatedProviderReceipt r = earlier.get();

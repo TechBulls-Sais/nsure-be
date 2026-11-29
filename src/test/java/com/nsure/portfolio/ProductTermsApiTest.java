@@ -71,7 +71,7 @@ class ProductTermsApiTest {
                 + ",\"wordingRef\":\"Term Life wording v2.0\",\"reason\":\"Repriced waiting period\",\"baseVersion\":1}";
         // A reason is required, and the past cannot be rewritten.
         mockMvc.perform(json(post(TERM_LIFE), "distribution", change.replace("\"reason\":\"Repriced waiting period\",", "")))
-                .andExpect(status().isUnprocessableEntity());
+                .andExpect(status().isBadRequest());
         mockMvc.perform(json(post(TERM_LIFE), "distribution",
                         change.replace("\"baseVersion\":1", "\"effectiveFrom\":\"" + LocalDate.now().minusDays(1) + "\"")))
                 .andExpect(status().isUnprocessableEntity());

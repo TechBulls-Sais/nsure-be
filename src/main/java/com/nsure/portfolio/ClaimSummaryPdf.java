@@ -38,6 +38,13 @@ final class ClaimSummaryPdf {
 
     static byte[] render(InsuranceClaim c, InsurancePolicy policy, Map<String, String> checks,
             List<PortfolioViews.DocumentView> documents, List<PortfolioViews.HistoryView> history, String issuedBy) {
+        return render(c, policy, checks, documents, history, issuedBy, null);
+    }
+
+    /** {@code statement} is the published claim-summary template, already merged. The sections below stay the facts. */
+    static byte[] render(InsuranceClaim c, InsurancePolicy policy, Map<String, String> checks,
+            List<PortfolioViews.DocumentView> documents, List<PortfolioViews.HistoryView> history, String issuedBy,
+            String statement) {
         boolean paid = ClaimWorkflow.SETTLED.contains(c.getStatus());
         boolean rejected = ClaimWorkflow.REJECTED.equals(c.getStatus());
         boolean interim = !paid && !rejected;
@@ -56,6 +63,15 @@ final class ClaimSummaryPdf {
                         : interim ? "Nothing paid yet" : "Nothing paid"},
                 {rejected ? "Rejected on" : "Decided on", interim ? null : decided},
         });
+
+        if (!blank(statement)) {
+            pdf.section("Statement");
+            for (String line : statement.split("\n")) {
+                if (!line.isBlank()) {
+                    pdf.paragraph(line.trim());
+                }
+            }
+        }
 
         // 1 ── the claim
         pdf.section("1. The claim");

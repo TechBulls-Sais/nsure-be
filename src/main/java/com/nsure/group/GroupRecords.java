@@ -105,7 +105,7 @@ public class GroupRecords {
                 needed.add(new String[] {"FINANCIAL_EVIDENCE", "EXCESS_COVER"});
             }
         }
-        java.time.LocalDate today = java.time.LocalDate.now();
+        java.time.LocalDate today = com.nsure.common.BusinessTime.today();
         java.util.List<UnderwritingRecords.MemberEvidence> held = em.createQuery("select e from GroupMemberEvidence e"
                 + " join fetch e.member x where x.scheme = :s and x.memberKey = :k", UnderwritingRecords.MemberEvidence.class)
                 .setParameter("s", m.getScheme()).setParameter("k", m.getMemberKey()).getResultList();

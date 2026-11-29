@@ -21,7 +21,11 @@ public final class CreditViews {
             // NS-IL05-002/003/005: entry age, benefit waiting periods, optional benefits, valuation and surplus payee.
             int maxEntryAge, int pdWaitingMonths, int tdWaitingMonths, int ciWaitingMonths, BigDecimal tdRatePerMille,
             BigDecimal ciRatePerMille, int tdBenefitMonths, BigDecimal ciBenefitPercent, String valuationBasis,
-            String surplusPayee) {
+            String surplusPayee,
+            // NS-IL05-006: ALLOW or REFUSE_SAME_BORROWER.
+            String duplicateCover,
+            // NS-IL05-002: the approved version and any change waiting for a second person.
+            int versionNo, String pendingChange, String pendingBy) {
     }
 
     public record LoanView(
@@ -89,7 +93,7 @@ public final class CreditViews {
 
     public record RefundView(String ref, String loanRef, String policyRef, String borrowerName, BigDecimal amount,
             String formula, String status, LocalDateTime createdAt, String paidBy, LocalDateTime paidAt,
-            String paymentReference) {
+            String paymentReference, String requestedBy) {
     }
 
     /** Who a claim on the loan would pay, and whether the balance is current enough to say (NS-IL05-005). */
@@ -128,5 +132,10 @@ public final class CreditViews {
 
     public record Summary(long loans, long coverActive, long awaiting, long exceptions, long refundsDue,
             BigDecimal outstandingBalance) {
+    }
+
+    /** A settlement notice the system did not apply (IL05 workspace). */
+    public record SettlementNoticeView(String ref, String lenderRef, String lenderLoanId, String loanRef,
+            String settlementReference, String fileReference, String outcome, String reason, LocalDateTime receivedAt) {
     }
 }

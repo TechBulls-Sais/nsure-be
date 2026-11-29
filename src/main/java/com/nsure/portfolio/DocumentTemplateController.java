@@ -50,4 +50,10 @@ public class DocumentTemplateController {
     public List<PortfolioViews.DocumentView> generate(@PathVariable String ref, @RequestBody JsonNode body) {
         return templates.generateForPolicy(ref, body);
     }
+
+    /** NS-SH09A-002: a claim letter from a published CLAIM_LETTER template, filed on the claim. */
+    @PostMapping("/claims/{ref}/documents/generate")
+    public List<PortfolioViews.DocumentView> generateClaimLetter(@PathVariable String ref, @RequestBody JsonNode body) {
+        return templates.generateForClaim(ref, body);
+    }
 }

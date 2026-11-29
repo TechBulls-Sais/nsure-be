@@ -1,0 +1,64 @@
+databaseChangeLog:
+  - changeSet:
+      id: 228-privacy-requests-and-fraud-referrals
+      author: nsure
+      comment: >
+        NS-SH11-006: data-subject (privacy) requests with identity verification, a statutory due date and a decision by
+        someone other than the person who logged it; fraud referrals that hold a claim's approval while they are open.
+        Who is granted these codes is the insurer's role decision (D06); Super Admin holds them, like screening.
+      changes:
+        - createTable:
+            tableName: cmp_privacy_request
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: customer_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: request_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: channel, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: detail, type: varchar(1000)}
+              - column: {name: received_on, type: date, constraints: {nullable: false}}
+              - column: {name: due_on, type: date, constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: identity_method, type: varchar(60)}
+              - column: {name: identity_verified_by, type: varchar(100)}
+              - column: {name: identity_verified_at, type: timestamp(6)}
+              - column: {name: outcome, type: varchar(20)}
+              - column: {name: decision_reason, type: varchar(1000)}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+        - createTable:
+            tableName: cmp_fraud_referral
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: subject_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: subject_ref, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: indicators, type: varchar(1000), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: assigned_to, type: varchar(100)}
+              - column: {name: outcome_note, type: varchar(1000)}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: raised_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: raised_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: cmp_fraud_referral
+            indexName: ix_cmp_fraud_subject
+            columns:
+              - column: {name: subject_type}
+              - column: {name: subject_ref}
+        - sql:
+            sql: |
+              INSERT INTO app_permission (permission_group, code, entity_name, action_name, can_maker_checker, function_name)
+              SELECT seed.g, seed.c, seed.e, seed.a, FALSE, seed.f FROM (
+                SELECT 'compliance' g, 'MANAGE_PRIVACY_REQUEST' c, 'PRIVACY_REQUEST' e, 'MANAGE' a, 'Log and verify data-subject (privacy) requests' f UNION ALL
+                SELECT 'compliance', 'DECIDE_PRIVACY_REQUEST', 'PRIVACY_REQUEST', 'DECIDE', 'Decide a privacy request someone else logged' UNION ALL
+                SELECT 'compliance', 'MANAGE_FRAUD_REFERRAL', 'FRAUD_REFERRAL', 'MANAGE', 'Raise, investigate and conclude fraud referrals'
+              ) seed WHERE NOT EXISTS (SELECT 1 FROM app_permission x WHERE x.code = seed.c);
+              INSERT INTO app_role_permission (role_id, permission_id)
+              SELECT r.id, p.id FROM app_role r JOIN app_permission p
+                ON p.code IN ('MANAGE_PRIVACY_REQUEST', 'DECIDE_PRIVACY_REQUEST', 'MANAGE_FRAUD_REFERRAL')
+              WHERE r.name = 'Super Admin'
+                AND NOT EXISTS (SELECT 1 FROM app_role_permission x WHERE x.role_id = r.id AND x.permission_id = p.id);

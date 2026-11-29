@@ -27,6 +27,12 @@ public class MemberUnderwritingController {
         return underwriting.file(id);
     }
 
+    /** §09-MEMBER-COVER: each benefit's own cover state for the member. */
+    @GetMapping("/group/members/{id}/benefit-cover")
+    public java.util.List<Map<String, Object>> benefitCover(@PathVariable Long id) {
+        return underwriting.benefitCover(id);
+    }
+
     @GetMapping("/group/members/{id}/evidence")
     public List<Map<String, Object>> evidence(@PathVariable Long id) {
         return underwriting.evidence(id);

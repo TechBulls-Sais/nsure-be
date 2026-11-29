@@ -56,6 +56,12 @@ public class CreditController {
         return credit.updateRule(body);
     }
 
+    /** NS-IL05-002 {approve, note}: a second person decides the proposed rule change. */
+    @org.springframework.web.bind.annotation.PostMapping("/rule/decision")
+    public CreditViews.RuleView decideRule(@RequestBody JsonNode body) {
+        return credit.decideRule(body);
+    }
+
     @GetMapping("/loans")
     public List<CreditViews.LoanView> loans() {
         return credit.loans();
@@ -115,10 +121,22 @@ public class CreditController {
         return credit.payClaim(ref, body);
     }
 
+    /** Settlement notices that were not applied: unknown loans, conflicts and blocked settlements. */
+    @GetMapping("/settlement-notices")
+    public List<CreditViews.SettlementNoticeView> settlementNotices() {
+        return credit.settlementNotices();
+    }
+
     /** {fileReference, rows: [{lenderLoanId, settlementReference, settlementDate}]}: a lender's settlement file. */
     @PostMapping("/lenders/{ref}/settlements")
     public CreditViews.BatchResult settlementFile(@PathVariable String ref, @RequestBody JsonNode body) {
         return credit.settlementFile(ref, body);
+    }
+
+    /** NS-IL05-001: the loan's stored repayment schedule and authoritative balance source. */
+    @GetMapping("/loans/{ref}/repayment-schedule")
+    public java.util.Map<String, Object> repaymentSchedule(@PathVariable String ref) {
+        return credit.repaymentSchedule(ref);
     }
 
     @GetMapping("/loans/{ref}/settlement-preview")

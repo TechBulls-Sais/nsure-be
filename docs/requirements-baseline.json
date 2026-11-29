@@ -1,0 +1,1375 @@
+{
+ "source": "Nsure-Life-Requirements-Audit-Report.docx (28 Nov 2026), audited at nsure-be 51ecaf0 / Nsure-fe e7c4515",
+ "requirements": [
+  {
+   "id": "AT-GL01-01",
+   "requirement": "No activation without wording / free-cover rules",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL01-02",
+   "requirement": "Two category terms under one master policy, correctly scoped certificates",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL01-03",
+   "requirement": "Closure reports members, unpaid amounts, pending claims before approval",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL02-01",
+   "requirement": "Override above the non-overridable max rejected before approval",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL02-02",
+   "requirement": "Salary change uses correct formula version, history not rewritten",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL02-03",
+   "requirement": "CI reinstatement blocked until a rule is configured",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL03-01",
+   "requirement": "Above-limit pending; certificate does not overstate",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL03-02",
+   "requirement": "Inactive-at-work follows referral or deferred path",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL03-03",
+   "requirement": "Employer cannot get medical docs via UI or API",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL04-01",
+   "requirement": "100 rows, 3 invalid → 97/3",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL04-02",
+   "requirement": "Restart gives same counts and premium, no duplicates",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL04-03",
+   "requirement": "Retro leaver with paid claim held for review",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL05-01",
+   "requirement": "Mid-period joiner prorated, traced to cover episode",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL05-02",
+   "requirement": "Short payment leaves receivable and exception",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL05-03",
+   "requirement": "Renewal does not end an approved IP claim",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL06-01",
+   "requirement": "Repeated loan file adds no exposure or premium",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL06-02",
+   "requirement": "Over-cap benefit fails or refers with limit shown",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-GL06-03",
+   "requirement": "Early settlement gives cover closure, refund, adjustments, balanced journals",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL01-01",
+   "requirement": "Expired quote with changed rate not issuable until revised offer accepted; previous readable",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL01-02",
+   "requirement": "Repeated issue → one policy and one issuance event; missing evidence gives a specific error",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL01-03",
+   "requirement": "Agent outside portfolio cannot fetch an application by guessed ID",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL02-01",
+   "requirement": "Junior UW cannot approve above limit; case stays referred, no cover",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL02-02",
+   "requirement": "Loading change → new premium trace and offer version; prior acceptance does not authorise",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL02-03",
+   "requirement": "Broker sees evidence request, cannot download restricted medical report",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL03-01",
+   "requirement": "Backdated change crossing paid claim → impact review",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL03-02",
+   "requirement": "Failed notification leaves policy issued with retryable exception; no second policy",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL03-03",
+   "requirement": "No surrender rule → no surrender value or action",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL04-01",
+   "requirement": "Ineligible relationship fails with product rule, no premium posting",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL04-02",
+   "requirement": "Removed and re-added life keeps lifetime consumption and approved continuity",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL04-03",
+   "requirement": "Two simultaneous claims cannot exceed shared aggregate",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL05-01",
+   "requirement": "Disbursement without first premium does not activate cover",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL05-02",
+   "requirement": "Repeated settlement file → one closure, ≤1 refund",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-IL05-03",
+   "requirement": "No current balance → manual resolution, not assumed",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH01-01",
+   "requirement": "Names alone never auto-merge",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH01-02",
+   "requirement": "Merge keeps both legacy IDs and all policy/claim refs",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH01-03",
+   "requirement": "Expired delegation removes portal access",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH02-01",
+   "requirement": "Missing refund/termination or accounting mapping fails the checklist",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH02-02",
+   "requirement": "NB rate change leaves earlier in-force policy reproducible",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH02-03",
+   "requirement": "Import with missing rate table or invalid dependency fails before activation",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH03-01",
+   "requirement": "Equivalent quote and issue inputs give identical premiums",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH03-02",
+   "requirement": "Missing rate row fails clearly, no nearby fallback",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH03-03",
+   "requirement": "Parallel calculations give the same result and do not consume claim limits",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH04-01",
+   "requirement": "Two callbacks for one bank txn → one receipt, one journal",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH04-02",
+   "requirement": "Reversed receipt reopens receivable/arrears and triggers cover review",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH04-03",
+   "requirement": "Unmatched receipt stays in suspense, never premium income or a settled invoice",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH05-01",
+   "requirement": "Late-reported claim assessed on historical cover, auditable",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH05-02",
+   "requirement": "Concurrent approvals ≤ shared limit; repeated callbacks don't duplicate payment",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH05-03",
+   "requirement": "Bank-rejected payment stays unpaid, in exception queue, no false settled",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH06-01",
+   "requirement": "Receipt reversal → commission adjustment once",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH06-02",
+   "requirement": "Lapsed appointment blocks new sales, history kept",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH06-03",
+   "requirement": "Portfolio transfer changes access + entitlement from effective date",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH07-01",
+   "requirement": "Unresolved treaty % → no automatic cession",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH07-02",
+   "requirement": "Returned premium → linked ceded-premium adjustment once",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH07-03",
+   "requirement": "Settled claim stays open for recovery without showing unpaid",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH08-01",
+   "requirement": "Duplicate business event → no 2nd journal; unbalanced batch rejected",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH08-02",
+   "requirement": "GL timeout reconciled by batch id before resubmission",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH08-03",
+   "requirement": "Close reports unreconciled cash, unposted events, rejected GL batches; needs authorised disposition",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH09A-01",
+   "requirement": "Wording revision doesn't change an earlier issued schedule",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH09A-02",
+   "requirement": "Quarantined upload can't satisfy evidence check or be downloaded",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH09A-03",
+   "requirement": "Broker without case access can't find docs via search or expired link",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH09B-01",
+   "requirement": "Issue event creates customer + agent messages once after replay",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH09B-02",
+   "requirement": "WhatsApp opt-out suppresses per purpose; fallback logged",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH09B-03",
+   "requirement": "Unverified number gets no policy info; verification task created",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH10-01",
+   "requirement": "Maker can't approve own controlled refund, even with many roles",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH10-02",
+   "requirement": "Approved task with failed payment adapter stays pending, not completed",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH10-03",
+   "requirement": "Paused complaint shows reason, elapsed and adjusted SLA age",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH11-01",
+   "requirement": "Valid role but no object relationship gets no data on any channel",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "AT-SH11-02",
+   "requirement": "Revoking an intermediary takes effect for active sessions",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH11-03",
+   "requirement": "Privileged change leaves immutable evidence an ordinary admin can't silently erase",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH12-01",
+   "requirement": "Repeated signed callback acknowledged without duplicate effects",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH12-02",
+   "requirement": "Unavailable provider: monitored backlog, recovery via retry, no lost events",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH12-03",
+   "requirement": "Malformed row can't bypass validation via manual replay; correction = new auditable submission",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH13-01",
+   "requirement": "Active-life report counts each person once; exposures separate",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH13-02",
+   "requirement": "Financial report agrees to subledger or itemises excluded/unposted",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "AT-SH13-03",
+   "requirement": "Broker export only holds broker portfolio even with broader template",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-AIG-001",
+   "requirement": "Use-case inventory, owner, purpose, inputs, version, approval, disable switch; model change separate from wording",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-AIG-002",
+   "requirement": "Enforce user object permissions in retrieval/answers; protect PII in prompts/logs",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-AIG-003",
+   "requirement": "Uploaded content treated as data; constrained tools; no prompt-injection effects",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-AIG-004",
+   "requirement": "Human review of UW/claims and AI drafts; record evidence, confidence, override; manual alternatives",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-AIG-005",
+   "requirement": "Validate vs held-out dataset incl. subgroups; monitor drift, FPs, workload; thresholds",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-AIG-006",
+   "requirement": "AI outage/disabled falls back to manual without data loss; test rollback/audit/permissions",
+   "auditStatus": "NOT DONE (as test)"
+  },
+  {
+   "id": "NS-API-001",
+   "requirement": "400/401/403/404/409/422/429; error body code, message, fieldErrors, correlationId",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-API-002",
+   "requirement": "Idempotency scope caller+op+key; request hash; replay; conflict; retention",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-API-003",
+   "requirement": "Canonical event envelope; minimal data",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-API-004",
+   "requirement": "Consumer dedupe, aggregate ordering, ignore older with evidence, gap reconciliation, versioned contracts",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-ARC-001",
+   "requirement": "Per-insurer environment/DB/storage/secrets/identity/backups; separate dev/test/UAT/prod",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-ARC-002",
+   "requirement": "Domain services own writes; no adapter bypasses validation",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-ARC-003",
+   "requirement": "Atomic business change + outbox; at-least-once; idempotent consumers; provider outage doesn't roll back issue",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-ARC-004",
+   "requirement": "Common codebase, per-insurer config, signed config packages promoted test→UAT with dependency checks",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-ARC-005",
+   "requirement": "Optimistic concurrency, unique financial refs, deterministic recalculation, reversals",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-DAT-001",
+   "requirement": "Immutable tech IDs + human numbers; no reuse; legacy/external ID cross-reference",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-DAT-002",
+   "requirement": "effective date + recorded_at; no overlapping active versions",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-DAT-003",
+   "requirement": "Fixed-precision money with currency; rates separate; rounding config; balanced journals",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-DAT-004",
+   "requirement": "Key changes carry actor/role/channel/reason/approval/before-after/correlation; immutable docs/journals",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-DAT-005",
+   "requirement": "Reporting freshness shown; never authorise from lagging views",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL01-001",
+   "requirement": "Prospect sponsor and quote with census version, design, basis, assumptions, validity, approval history; revisions do not overwrite",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL01-002",
+   "requirement": "Validate census before rating; record basis; no hard-coded formula",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL01-003",
+   "requirement": "Scheme year, inception/renewal, sponsor, payer, broker, categories, eligibility, free cover, AAW, billing",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL01-004",
+   "requirement": "Accepted terms, UW approval, wording, inception conditions before activation; member checks separate",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL01-005",
+   "requirement": "Schedule, benefit summary, certificates from the accepted version; employer restricted",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL01-006",
+   "requirement": "Suspend/close/transfer with impact preview; no deletion after activity",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL02-001",
+   "requirement": "Plan/category by factors; eligibility, entry/exit ages, waiting, formula, caps, cessation",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL02-002",
+   "requirement": "Explicit precedence; prohibited overrides fail; resolved rules shown before activation",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-GL02-003",
+   "requirement": "GLA, LSD, CI, family, credit, IP as distinct definitions; multiples, fixed or formula",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL02-004",
+   "requirement": "Disability/IP: occupation definition, deferred, partial, escalation, cessation, rehab/review; not a generic death claim",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-GL02-005",
+   "requirement": "CI condition-set version, survival, accelerator/reinstatement, related claims; family limits",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL02-006",
+   "requirement": "Prospective amendments with impact preview; backdated needs authority and impact",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL03-001",
+   "requirement": "Eligibility and AAW declaration at entry/increase date, retained",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL03-002",
+   "requirement": "Free-cover treatment and aggregate exposure; partial cover only if permitted",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL03-003",
+   "requirement": "Evidence for late entrants, excess, exceptions; employer sees status only",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL03-004",
+   "requirement": "Per-member/per-benefit decision: amount, loading, exclusions, pending, effective date; authority; member acceptance",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL03-005",
+   "requirement": "Reassess increases, transfers, eligibility changes",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL03-006",
+   "requirement": "Evidence validity and decision history across renewal; pending visible in census, billing, certificates",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL04-001",
+   "requirement": "Versioned templates; schema, id, date, duplicate, category, salary, relationship validation with row errors",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL04-002",
+   "requirement": "Staging without live changes; partial default with manifest; atomic option",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL04-003",
+   "requirement": "Stable external keys and party IDs; idempotent batch/row keys; never match by name",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL04-004",
+   "requirement": "Effective-dated cover episodes; retro checks vs claims, billing periods, closed accounts",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL04-005",
+   "requirement": "Premium adjustments on proration basis, preview totals; reconcile rows ↔ changes, billing, certificates",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL04-006",
+   "requirement": "Correction batches; retain hash, submitter, approval, schema, outcomes, checkpoints; no repeat on resume",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-GL05-001",
+   "requirement": "Scheme invoices with member/category/benefit detail, frequency, proration; snapshot and rule versions",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-GL05-002",
+   "requirement": "Supplementary debit/credit adjustments referencing original lines; issued invoices untouched; subledger",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL05-003",
+   "requirement": "Allocate lump-sum receipts by agreed rules; track short, unmatched, disputed without changing cover",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL05-004",
+   "requirement": "Arrears, grace, cancellation, continuity at scheme or member level; escalate disputes before adverse action",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-GL05-005",
+   "requirement": "Renewal from expiring terms, census, claims experience, rating; versions stored",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL05-006",
+   "requirement": "Renewal checks: ages, pending claims, disability benefits, underwriting, documents; no overlap/gap unless accepted",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-GL06-001",
+   "requirement": "Lender agreement: limits, loan classes, premium basis, remittance cycle; certificate and cover history per loan",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL06-002",
+   "requirement": "Validate loans, eligibility, term, elections, duplicates; route exceptions; accepted row ≠ active cover",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL06-003",
+   "requirement": "Single/annual/monthly premiums with approved rates; premium receivable separate",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL06-004",
+   "requirement": "Versioned lender interfaces for balances, repayments, arrears, settlement, cancellation; control totals; stale exceptions",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL06-005",
+   "requirement": "Death, disability, CI, TD under caps; payee rules and recovery",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-GL06-006",
+   "requirement": "Early-settlement refund formula; commission/RI reversal; no duplicate refunds",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL01-001",
+   "requirement": "Quote on approved product/rate version; store inputs, breakdown, benefits, validity, trace; reject out-of-scope",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL01-002",
+   "requirement": "Capture proposer, policyholder, lives, payer, beneficiaries, disclosures, mandate, channel/intermediary; reuse parties",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL01-003",
+   "requirement": "Product-specific forms/evidence checklist; drafts; submission gates",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL01-004",
+   "requirement": "Expire quotes by config; re-rate; show diff; renewed acceptance; no silent substitution",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL01-005",
+   "requirement": "Auto-route eligible cases by approved rules; failures to UW; quote/application never creates cover",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL01-006",
+   "requirement": "Issue: validate acceptance, evidence/KYC, inception, payment; dedupe; one policy number",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL02-001",
+   "requirement": "Assess age, amount, occupation, disclosures, aggregate exposure by approved rules; keep version, facts, reasons",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL02-002",
+   "requirement": "Evidence per life/benefit with due dates/status; clinical restricted; reminders; no medical detail to intermediaries",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL02-003",
+   "requirement": "Accept std / with loading-exclusion / postpone / decline; reasons, evidence, validity, life/benefit; unmet conditions",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL02-004",
+   "requirement": "Authority by product, amount, risk, decision type; refer above; no self-approval; overrides with reason/approver",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL02-005",
+   "requirement": "Loadings/exclusions via calculation service and wording package; changed terms need revised offer + acceptance",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL02-006",
+   "requirement": "Block issue on evidence/sanctions/UW conditions; reopen expired or materially changed decisions; keep history",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL03-001",
+   "requirement": "One immutable inception snapshot; cover episodes, billing, documents, events atomically with outbox",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL03-002",
+   "requirement": "Changes: contact, payer, beneficiary, ownership, SA, riders, frequency; validate eligibility/evidence/authority/date",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL03-003",
+   "requirement": "Preview old/new cover, premium adj., commission/RI effects, docs; risk increase → UW; backdating needs authority + reason",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL03-004",
+   "requirement": "Grace, lapse, reinstatement, cancellation, expiry by rules and paid-to; late payment restores only if allowed",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL03-005",
+   "requirement": "Maturity, cashback, RoP, surrender, paid-up only when product defines; trigger dated assessments via SH05",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL03-006",
+   "requirement": "Contract vs cover vs payment vs service-case status separate; corrective reversals with reconciliation; keep documents",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL04-001",
+   "requirement": "Each insured as a party with dated relationship; DOB evidence, cover, waiting start, entry date, status",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL04-002",
+   "requirement": "Validate relationship types, counts, entry/cessation ages by product version; no pricing-assumption limits",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL04-003",
+   "requirement": "Add/remove/replace with approved dates and premium adjustment; no waiting reset without continuity rule",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL04-004",
+   "requirement": "Per-life and policy aggregate limits; removal keeps claims/consumption",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL04-005",
+   "requirement": "Age review/cessation tasks in advance; student/disability/stillbirth/extended-family only when product supplies",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL04-006",
+   "requirement": "Relationship-specific consent; policyholder can't see adult dependant's restricted medical evidence",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL05-001",
+   "requirement": "Store lender, borrower, loan ID, disbursement, principal, term, repayment schedule, cover basis, balance source; liability ≠ receivable",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-IL05-002",
+   "requirement": "Entry age, termination age, term, secured/pensioner exceptions; disbursement + first premium before cover",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL05-003",
+   "requirement": "Death/disability, optional TD/CI with waiting periods; PD classification resolved in config",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL05-004",
+   "requirement": "Validated lender balance/settlement updates with dates and refs; stale/conflicting → block + exception",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL05-005",
+   "requirement": "Claim: cover + balance at valuation date; lender amount + surplus; payee verification",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-IL05-006",
+   "requirement": "Early repayment/cancellation/refinance refund via approved formula; lineage; no duplicate active cover",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-MIG-001",
+   "requirement": "Migration mapping, staging, reconciliation, rehearsal",
+   "auditStatus": "NOT DONE"
+  },
+  {
+   "id": "NS-NFR-001",
+   "requirement": "",
+   "auditStatus": ""
+  },
+  {
+   "id": "NS-NFR-002",
+   "requirement": "",
+   "auditStatus": ""
+  },
+  {
+   "id": "NS-NFR-003",
+   "requirement": "",
+   "auditStatus": ""
+  },
+  {
+   "id": "NS-NFR-004",
+   "requirement": "",
+   "auditStatus": ""
+  },
+  {
+   "id": "NS-NFR-005",
+   "requirement": "",
+   "auditStatus": ""
+  },
+  {
+   "id": "NS-NFR-006",
+   "requirement": "",
+   "auditStatus": ""
+  },
+  {
+   "id": "NS-NFR-007",
+   "requirement": "",
+   "auditStatus": ""
+  },
+  {
+   "id": "NS-NFR-008",
+   "requirement": "",
+   "auditStatus": ""
+  },
+  {
+   "id": "NS-NFR-009",
+   "requirement": "",
+   "auditStatus": ""
+  },
+  {
+   "id": "NS-NFR-010",
+   "requirement": "",
+   "auditStatus": ""
+  },
+  {
+   "id": "NS-OPS-001",
+   "requirement": "Business calendar/TZ; job sequence; job run ID, as-of, cut-off, checkpoints, owner, totals, restart; no overlap; EOD/month-end dashboard",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-QA-001",
+   "requirement": "Definition of done (trace, tests, audit, telemetry, runbook, PO acceptance)",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-QA-002",
+   "requirement": "Trace matrix NS/RFP ID → impl, tests, results, defects, approver; distinct sign-offs",
+   "auditStatus": "NOT DONE"
+  },
+  {
+   "id": "NS-REL-001",
+   "requirement": "Compatible release manifest; backward-compat tests; feature disablement; go-live gates",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH01-001",
+   "requirement": "Unique party IDs for persons and organisations; ID validation by country/doc type; alternative identifiers plus evidence",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH01-002",
+   "requirement": "Deterministic plus configurable fuzzy duplicate checks; refer ambiguous; steward-approved merge with surviving-ID map; keep references",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH01-003",
+   "requirement": "Dated roles (owner…lender); relationship authority and delegation expiry",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH01-004",
+   "requirement": "KYC/AML state, source/date, expiry, review tasks; hit goes to authorised review; provider failure ≠ clearance",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH01-005",
+   "requirement": "Addresses, contacts, preferences with verification history; sensitive contact/payment-detail changes need stronger verification and independent approval",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH01-006",
+   "requirement": "Permission-filtered customer view of policies, premiums, claims, documents, interactions, complaints; marketing kept apart from service messages, with consent evidence",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH02-001",
+   "requirement": "Configure domain, riders, eligibility, term, limits, frequency, UW/evidence, billing/lapse/reinstatement, benefit-event, termination; every rule typed with an owner",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH02-002",
+   "requirement": "Link rates, formulas, wording, templates, commissions, RI, accounting into a manifest; validate completeness and cross-version compatibility",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH02-003",
+   "requirement": "Draft/review/approved/scheduled/active/retired; no self-approval; activation blocked without mandatory approvals and passed calc/wording tests",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH02-004",
+   "requirement": "Effective-dated, non-overlapping NB versions; in-force keeps its version unless an approved migration moves it",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH02-005",
+   "requirement": "Constrained scheme/category overrides; validate ranges, units, dependencies, prohibited combinations; no executable code",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH02-006",
+   "requirement": "Signed export/import with checksums and deps; withdrawal stops sales; rollback keeps issued contracts' interpretation",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH03-001",
+   "requirement": "Explicit product/benefit version, date, currency, factors; reject missing or unsupported; never guess age basis, rate or tier",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH03-002",
+   "requirement": "Premiums, loadings, discounts, fees/taxes, proration, refunds, benefit amounts; record intermediate steps and rounding",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH03-003",
+   "requirement": "Same logic across channels; quote and issue use the same accepted inputs/version or re-acceptance; cache keys include all inputs",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH03-004",
+   "requirement": "Claims: eligible amount, cap/offset deductions, limit use, reasons; calculation separate from decision and payment",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH03-005",
+   "requirement": "Immutable trace (input hash, rule/rate version, service version, time, result); replay reproduces booked amount",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH03-006",
+   "requirement": "Actuarial golden vectors incl. edge ages, leap year, rounding; fail deployment when results change without approved baseline",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH04-001",
+   "requirement": "Due schedules from frequency and calendar rules; unique invoices, adjustments, receipts; keep original billed amount",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH04-002",
+   "requirement": "Payment and debit instructions through adapters; submitted, pending, confirmed, failed, returned, reversed; submit ≠ settle",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH04-003",
+   "requirement": "Match by ref, payer, amount/currency, priority; suspense for unmatched or overpaid; authorised splits, unapplied balance",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH04-004",
+   "requirement": "Paid-to and arrears from allocations and reversals; feed grace/lapse with unresolved flags; never infer payment from a notification",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH04-005",
+   "requirement": "Chargebacks, reversals, refunds with original refs, authority, verified destination, subledger; no receipt deletion or instruction-ID reuse",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH04-006",
+   "requirement": "Reconcile statements to cash, receipts, allocations, subledger; surface missing, duplicate, amount/currency, late with owner and ageing",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH05-001",
+   "requirement": "Register notification (life/benefit, event date, claimant, source); detect/link duplicates without auto-reject",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH05-002",
+   "requirement": "Reconstruct cover at event date (history, waiting, exclusions, premium, UW terms)",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH05-003",
+   "requirement": "Product evidence, reserves, review tasks; multiple benefits &amp; payees; deductions/offsets; RI recoveries; calc separate from approval",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH05-004",
+   "requirement": "Authority, maker-checker, verified payee; reasons for approve/partial/decline/reopen; wording with complaint/review route",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH05-005",
+   "requirement": "Reserve/consume per-event, per-life, policy aggregate limits transactionally; release; reverse only by corrective txn",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH05-006",
+   "requirement": "IP instalments + periodic reviews; Care Cash counters/add-ons; cashback, survival/maturity, premium-waiver events, each from approved product rule",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH05-007",
+   "requirement": "Unique payment instruction after approval; liability vs in flight vs settled; reconcile returns; close only when financial/recovery tasks resolved",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH06-001",
+   "requirement": "Intermediary party, licence/appointment, hierarchy, agreement, product/channel permissions, payment details, dates; suspend sales/payment rights",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH06-002",
+   "requirement": "Commission by product, duration, intermediary level, premium basis, agreement version",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH06-003",
+   "requirement": "Accrue at approved trigger (collected premium); keep policy/receipt/agreement refs + calc trace",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH06-004",
+   "requirement": "Splits, overrides, renewal, persistency; max totals; dated portfolio transfers",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH06-005",
+   "requirement": "Clawback for returned premium/cancellation/other; negative balances, disputes, carry-forward, paid statements not edited",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH06-006",
+   "requirement": "Approved statements + payment batches; reconcile to subledger &amp; bank; portal limited to own hierarchy/portfolio",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH07-001",
+   "requirement": "Treaty/version, parties, dates, products, basis, limits/retention, participation, commission, reporting; block bad % / unsupported structures",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH07-002",
+   "requirement": "Exposure &amp; cession at issue, benefit change, claim; refer over-limit for facultative; capture acceptance before cover activation",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH07-003",
+   "requirement": "Preserve policy/member/benefit cession history &amp; original treaty; adjustments not replacement",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH07-004",
+   "requirement": "Premium &amp; claims bordereaux with counts/control totals/format; submission/ack/correction/settlement state",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH07-005",
+   "requirement": "Recovery expectations separate from customer payment; receivable, disputes, cash, write-off approval; no netting",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH07-006",
+   "requirement": "Reconcile gross/ceded/retained to subledger; queues for missing agreements, capacity breaches, overdue recoveries",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH08-001",
+   "requirement": "CoA mapping + posting rules by event/product/domain, effective dates, Finance approval; dimensions",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH08-002",
+   "requirement": "Balanced journals for premiums/receivables, cash/suspense, allocations, refunds, commissions, claims, recoveries; basis not hard-coded",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH08-003",
+   "requirement": "Unique event→journal key, Dr=Cr, valid accounts/periods; missing mapping → visible exception; block vs continue configured per event type",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH08-004",
+   "requirement": "Journal enquiry, reversals, manual approved adjustments, TB, aged AR/AP, reconciliation; immutable; correction refs original",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH08-005",
+   "requirement": "Open/soft-close/closed; late events; closed-period posting to open period keeping event date unless reopened",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH08-006",
+   "requirement": "Export to GL with batch/line IDs, control totals, acks; retries don't repost; reconcile to GL &amp; bank/control",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH08-007",
+   "requirement": "Versioned policy/premium/claim/expense-commission/reinsurance extracts + actuarial dims; import approved results via controlled interface",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH09A-001",
+   "requirement": "Versioned wordings/clauses with jurisdiction/product/language applicability, effective dates, approvals; never alter issued docs",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH09A-002",
+   "requirement": "Separate generation templates per doc kind; validate fields, conditional clauses, pagination, approved sample",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH09A-003",
+   "requirement": "Final docs from frozen snapshot with template/wording/data versions + checksum; store exact binary; regeneration = new version with reason",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH09A-004",
+   "requirement": "Authenticated upload/API; validate type/size/content; malware scan; quarantine; OCR with confidence/verification",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH09A-005",
+   "requirement": "Index by party/policy/scheme/member/claim/class/date; full-text search and downloads use owning record's permissions; log sensitive access/exports",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH09A-006",
+   "requirement": "Short-lived authorised links; encryption; control download/print; delivery tracked separately; retention, legal hold, approved deletion incl. index/cache",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH09B-001",
+   "requirement": "Event-to-recipient matrix (issuance, reminders, missing evidence, claim progress, renewal, service, commission); resolve current role/authority; no sensitive copy to intermediaries",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH09B-002",
+   "requirement": "Email/WhatsApp provider adapters, verified contacts, purpose consent, opt-out, language; provider rules/template approval validated before launch",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH09B-003",
+   "requirement": "Versioned templates, merge fields, approved content; customer vs intermediary variants; secure portal links for sensitive docs",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH09B-004",
+   "requirement": "Queue after commit; dedup event+recipient+purpose+template version; track queued→read; acceptance ≠ delivery",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH09B-005",
+   "requirement": "Bounded-backoff retries; permanent → owned queue; approved fallback only; service tx valid if notification fails",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH09B-006",
+   "requirement": "Ingest callbacks and inbound replies with sender validation, attachment scanning, case linkage; unverified → identity verification",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH09B-007",
+   "requirement": "Retain content/template snapshot, recipient basis, timestamps, provider IDs, delivery evidence, user actions; promotional separate",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH10-001",
+   "requirement": "Workflow definitions by case/product/action with version, entry criteria, roles, authority limits, timers, required evidence; running cases keep version",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH10-002",
+   "requirement": "Personal/team queues with priority, age, due, owner, contract, next action; atomic ownership",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH10-003",
+   "requirement": "Maker-checker, SoD, escalation by action/amount/risk; time-bound delegation ≤ delegator authority",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH10-004",
+   "requirement": "Capture requests/complaints from portals, calls, correspondence; category, evidence, remedy, acknowledgement, resolution reason; distinct complaint deadlines/escalation",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH10-005",
+   "requirement": "Pause SLA only for approved reasons with evidence/dates; elapsed + working time; escalate overdue and unowned",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH10-006",
+   "requirement": "Execute approved commands via domain services; failed execution retryable, no false completion; reopen preserves history",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH11-001",
+   "requirement": "Insurer IdP integration, MFA for privileged/internal, session expiry, recovery, service identities, no shared creds across envs",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH11-002",
+   "requirement": "Role + portfolio/scheme/party relationship + sensitivity; server-side checks on all access; deny by default",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH11-003",
+   "requirement": "Separate config maker/approver/deployer, finance maker/checker, audit admin; emergency access time-limited, justified, alerted, reviewed",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH11-004",
+   "requirement": "Encrypt transport, DB, backups, documents with managed keys; rotation; network restriction; redact logs",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH11-005",
+   "requirement": "Append-only audit evidence with actor/time/reason/correlation; tamper evidence",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH11-006",
+   "requirement": "Sanctions/AML/fraud routing, privacy requests, consent, retention/legal holds",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH11-007",
+   "requirement": "Threat modelling, dependency scanning, secure review, pen testing, patching, access recertification; exportable audit evidence",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH12-001",
+   "requirement": "Versioned authenticated APIs; provider adapters; validate schema/currency/dates/authority/refs",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH12-002",
+   "requirement": "Durable events/webhooks and file batches with manifest, checksum, encryption, acks",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH12-003",
+   "requirement": "Idempotency keys, unique provider IDs, outbox/inbox, bounded retries, transient/permanent, dead-letter with owner/reason",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH12-004",
+   "requirement": "Timeouts = unknown; query status before resubmitting payments",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH12-005",
+   "requirement": "Dashboards with correlation, latency, success/failure, backlog, reconciliation; replay without payload edit or control bypass",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH12-006",
+   "requirement": "Version mappings/contracts, backward-compat validation, payload hashes, masking, synthetic test data",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH12-007",
+   "requirement": "Interface register with owner, auth, contract, direction, frequency, SLA, reconciliation, retention, runbook; business exception owner",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH13-001",
+   "requirement": "Dashboards: funnel, UW/evidence queues, active/lapsed, arrears, collections, claims, commission, reinsurance, finance, documents, comms, service SLA",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH13-002",
+   "requirement": "Domain, product/version, period, scheme/category, channel/intermediary dims; distinguish policies, schemes, lives, exposures",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH13-003",
+   "requirement": "Metric dictionary with numerator/denominator, date basis, exclusions, currency, window, owner; actuarial approval",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH13-004",
+   "requirement": "Reconcile premium/claim/commission/RI to subledger; gross/ceded/retained; mark provisional/unposted; freshness/cut-off",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-SH13-005",
+   "requirement": "Permission-filtered drill-through; controlled CSV exports; log sensitive/large exports; masking/row restrictions",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-SH13-006",
+   "requirement": "Versioned actuarial/management/regulatory extracts per agreed templates; store run params, totals, counts, correction lineage",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-TXN-001",
+   "requirement": "Validate version + authority; stale → conflict with refresh path",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-TXN-002",
+   "requirement": "Business change + monetary effects + outgoing event in one tx; unposted events retained &amp; monitored",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-TXN-003",
+   "requirement": "Payment instruction + limit reservation atomic with approval; idempotent keys",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-TXN-004",
+   "requirement": "Compensation references original, reverses only committed effects, exception for incomplete",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-UX-001",
+   "requirement": "Save/resume, mandatory fields, validation, reference numbers; cover status, outstanding actions, last update; application ≠ cover",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-UX-002",
+   "requirement": "Upload type/size/state/rejection; batch templates, preview, row validation, correction, results file",
+   "auditStatus": "DONE"
+  },
+  {
+   "id": "NS-UX-003",
+   "requirement": "Config-driven money/dates/language/branding/contacts; business TZ; UTC storage",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-UX-004",
+   "requirement": "Maker-checker shows before/after, financial effect, evidence, reason; no self-approval; preserve data on outage",
+   "auditStatus": "PARTIAL"
+  },
+  {
+   "id": "NS-UX-005",
+   "requirement": "Plain-language status; acknowledgement + reference for every request; notifications link to authorised journey",
+   "auditStatus": "PARTIAL"
+  }
+ ]
+}

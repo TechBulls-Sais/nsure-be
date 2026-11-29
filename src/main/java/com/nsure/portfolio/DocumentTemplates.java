@@ -51,8 +51,34 @@ public class DocumentTemplates {
         FIELDS.put("CERTIFICATE", policy);
         FIELDS.put("INVOICE", policy);
         FIELDS.put("LETTER", policy);
-        FIELDS.put("CLAIM_LETTER", List.of("claimRef", "policyRef", "customerName", "claimStatus", "amount", "today",
-                "insurerName"));
+        List<String> claim = List.of("claimRef", "policyRef", "customerName", "claimStatus", "amount", "today",
+                "insurerName");
+        FIELDS.put("CLAIM_LETTER", claim);
+        FIELDS.put("CLAIM_SUMMARY", claim);
+    }
+
+    /** A published template of one kind, merged with the record it is issued for. */
+    public record PublishedStatement(String source, String text) {
+    }
+
+    /**
+     * The newest approved template of {@code kind}, merged with {@code values}. The policy schedule and the claim
+     * summary use this for the statement to the customer. An empty statement means nothing of that kind is published,
+     * and the document is issued from its facts alone.
+     */
+    @Transactional(readOnly = true)
+    public PublishedStatement statement(String kind, Map<String, String> values) {
+        List<Map<String, Object>> rows = jdbc.queryForList("select code, version_no, body from doc_template where kind = ?"
+                + " and status = 'APPROVED' order by approved_at desc, version_no desc, id desc", kind);
+        if (rows.isEmpty()) {
+            return new PublishedStatement(null, "");
+        }
+        Map<String, String> filled = new java.util.LinkedHashMap<>(values);
+        filled.putIfAbsent("insurerName", insurerName);
+        filled.putIfAbsent("today", com.nsure.common.BusinessTime.today().toString());
+        Map<String, Object> t = camel(rows.get(0));
+        return new PublishedStatement(t.get("code") + " v" + t.get("versionNo"),
+                merge(String.valueOf(t.get("body")), f -> filled.getOrDefault(f, "")));
     }
 
     private final EntityManager em;
@@ -205,7 +231,7 @@ public class DocumentTemplates {
         values.put("status", policy.getStatus());
         values.put("sumAssured", policy.getAmount() == null ? "" : PdfReport.money(policy.getAmount()));
         values.put("premium", policy.getPremium() == null ? "" : PdfReport.money(policy.getPremium()));
-        values.put("today", LocalDate.now().toString());
+        values.put("today", com.nsure.common.BusinessTime.today().toString());
         values.put("insurerName", insurerName);
         String required = (String) t.get("requiredFields");
         if (required != null) {
@@ -232,6 +258,66 @@ public class DocumentTemplates {
         audit.record(user.getUsername(), "Document generated from template", "Policy", policy.getRef(), code + " v"
                 + t.get("versionNo") + " · sha256 " + DocumentCustody.sha256(pdf));
         return PolicyDocumentService.views(em, policy.getId());
+    }
+
+    /**
+     * NS-SH09A-002: issues a claim letter on a claim from a published CLAIM_LETTER template ({templateCode}), with the
+     * claim's data as it stands now frozen into the document; filed on the claim with the template version and
+     * checksum, so a later template version never changes a letter already sent.
+     */
+    @Transactional
+    public List<PortfolioViews.DocumentView> generateForClaim(String claimRef, JsonNode body) {
+        AppUser user = security.authenticatedUser();
+        if (!user.hasPermissionTo("UPDATE_CLAIM") && !user.hasPermissionTo("ASSESS_CLAIM")) {
+            throw new NoAuthorizationException("User has no authority to issue claim letters");
+        }
+        String code = upper(text(body, "templateCode"));
+        List<Map<String, Object>> rows = jdbc.queryForList("select * from doc_template where code = ? and status ="
+                + " 'APPROVED'", code);
+        if (rows.isEmpty()) {
+            throw new NotFoundException("No published template " + code);
+        }
+        Map<String, Object> t = camel(rows.get(0));
+        if (!"CLAIM_LETTER".equals(t.get("kind"))) {
+            throw new IllegalArgumentException(code + " is not a claim letter template.");
+        }
+        InsuranceClaim claim = em.createQuery("select c from InsuranceClaim c where c.ref = :ref", InsuranceClaim.class)
+                .setParameter("ref", claimRef).getResultStream().findFirst()
+                .orElseThrow(() -> new NotFoundException("Claim " + claimRef + " not found"));
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put("claimRef", claim.getRef());
+        values.put("policyRef", claim.getPolicyRef() == null ? "" : claim.getPolicyRef());
+        values.put("customerName", claim.getCustomerName());
+        values.put("claimStatus", claim.getStatus());
+        values.put("amount", PdfReport.money(claim.getPayoutAmount() != null ? claim.getPayoutAmount() : claim.getAmount()));
+        values.put("today", com.nsure.common.BusinessTime.today().toString());
+        values.put("insurerName", insurerName);
+        String required = (String) t.get("requiredFields");
+        if (required != null) {
+            for (String field : required.split(",")) {
+                if (!field.isBlank() && (values.get(field.trim()) == null || values.get(field.trim()).isBlank())) {
+                    throw new IllegalArgumentException("Claim " + claim.getRef() + " has no " + field.trim()
+                            + ", which " + code + " requires.");
+                }
+            }
+        }
+        byte[] pdf = render(t.get("title") + " " + claim.getRef(), (String) t.get("body"),
+                f -> values.getOrDefault(f, ""), false);
+        String path = files.write(claim.getRef(), "pdf", pdf);
+        String sha = DocumentCustody.sha256(pdf);
+        ClaimDocument document = new ClaimDocument(claim.getId(), String.valueOf(t.get("title")),
+                code.toLowerCase(Locale.ROOT) + "-" + claim.getRef() + ".pdf", "application/pdf", pdf.length, path,
+                user.getUsername(), 0);
+        document.seal(sha);
+        em.persist(document);
+        em.flush();
+        DocumentText.index(em, DocumentText.CLAIM_TABLE, document.getId(), pdf, "application/pdf");
+        history.record(WorkflowHistory.CLAIM, claim.getRef(), claim.getCustomerName(), "Letter Issued",
+                claim.getStatus(), claim.getStatus(), t.get("title") + " from template " + code + " v"
+                        + t.get("versionNo") + " · sha256 " + sha.substring(0, 12), user.getUsername());
+        audit.record(user.getUsername(), "Claim letter generated from template", "Claim", claim.getRef(), code + " v"
+                + t.get("versionNo") + " · sha256 " + sha);
+        return ClaimDocumentService.views(em, claim.getId());
     }
 
     /** Validation before saving and before publication. */
@@ -277,6 +363,17 @@ public class DocumentTemplates {
     }
 
     private byte[] render(String title, String body, Function<String, String> values, boolean sample) {
+        String done = merge(body, values);
+        PdfReport report = new PdfReport(title, title, sample ? "Sample output with example values. Not an issued"
+                + " document." : insurerName + " · " + com.nsure.common.BusinessTime.today());
+        for (String paragraph : done.split("\n")) {
+            report.paragraph(paragraph.isBlank() ? " " : paragraph);
+        }
+        return report.bytes();
+    }
+
+    /** Merges {@code {{field}}} and {@code {{#if field}}...{{/if}}} . A blank field drops its conditional block. */
+    static String merge(String body, Function<String, String> values) {
         String text = body == null ? "" : body.replace("\\n", "\n");
         Matcher block = BLOCK.matcher(text);
         StringBuilder out = new StringBuilder();
@@ -292,12 +389,7 @@ public class DocumentTemplates {
             field.appendReplacement(done, Matcher.quoteReplacement(value == null ? "" : value));
         }
         field.appendTail(done);
-        PdfReport report = new PdfReport(title, title, sample ? "Sample output with example values. Not an issued"
-                + " document." : insurerName + " · " + LocalDate.now());
-        for (String paragraph : done.toString().split("\n")) {
-            report.paragraph(paragraph.isBlank() ? " " : paragraph);
-        }
-        return report.bytes();
+        return done.toString();
     }
 
     private String sample(String field) {
@@ -308,9 +400,9 @@ public class DocumentTemplates {
             case "customerRef" -> "CUS-1001";
             case "product" -> "Term Life";
             case "status", "claimStatus" -> "Active";
-            case "sumAssured", "amount" -> "BWP 100,000.00";
-            case "premium" -> "BWP 150.00";
-            case "today" -> LocalDate.now().toString();
+            case "sumAssured", "amount" -> "" + com.nsure.common.InsurerCurrency.code() + " 100,000.00";
+            case "premium" -> "" + com.nsure.common.InsurerCurrency.code() + " 150.00";
+            case "today" -> com.nsure.common.BusinessTime.today().toString();
             case "insurerName" -> insurerName;
             default -> "[" + field + "]";
         };

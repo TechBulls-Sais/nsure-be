@@ -34,8 +34,11 @@ public class PartyRegister {
 
     public static final String OMANG = "Omang";
     public static final String PASSPORT = "Passport";
+    /** A company's registration number (NS-SH01-001). Persons use Omang or Passport. */
+    public static final String REGISTRATION = "Registration";
     static final String DEFAULT_OMANG = "[0-9]{9}";
     static final String DEFAULT_PASSPORT = "[A-Z0-9]{6,20}";
+    static final String DEFAULT_REGISTRATION = "[A-Z0-9]{5,20}";
     /** What a customer signing up is told; it never names the other record. */
     static final String SIGNUP_DUPLICATE = "An account already exists for this identity number. Sign in to it, or"
             + " contact us if you did not create it.";
@@ -45,19 +48,24 @@ public class PartyRegister {
     private final Outbox outbox;
     private final Pattern omang;
     private final Pattern passport;
+    private final Pattern registration;
     private final boolean defaultOmang;
     private final boolean defaultPassport;
+    private final boolean defaultRegistration;
 
     public PartyRegister(EntityManager em, EvidenceChain audit, Outbox outbox,
             @Value("${nsure.identity.omang-pattern:}") String omangPattern,
-            @Value("${nsure.identity.passport-pattern:}") String passportPattern) {
+            @Value("${nsure.identity.passport-pattern:}") String passportPattern,
+            @Value("${nsure.identity.registration-pattern:}") String registrationPattern) {
         this.em = em;
         this.audit = audit;
         this.outbox = outbox;
         this.defaultOmang = omangPattern == null || omangPattern.isBlank();
         this.defaultPassport = passportPattern == null || passportPattern.isBlank();
+        this.defaultRegistration = registrationPattern == null || registrationPattern.isBlank();
         this.omang = Pattern.compile(defaultOmang ? DEFAULT_OMANG : omangPattern.trim());
         this.passport = Pattern.compile(defaultPassport ? DEFAULT_PASSPORT : passportPattern.trim());
+        this.registration = Pattern.compile(defaultRegistration ? DEFAULT_REGISTRATION : registrationPattern.trim());
     }
 
     /** A validated identity document: its type and the number as stored. */
@@ -71,8 +79,8 @@ public class PartyRegister {
     public Identity identity(String type, String number) {
         String t = type == null || type.isBlank() ? null : type.trim();
         String n = number == null ? "" : number.replaceAll("\\s+", "").toUpperCase(Locale.ROOT);
-        if (t != null && !OMANG.equals(t) && !PASSPORT.equals(t)) {
-            throw new IllegalArgumentException("Proof of identity must be Omang or Passport.");
+        if (t != null && !OMANG.equals(t) && !PASSPORT.equals(t) && !REGISTRATION.equals(t)) {
+            throw new IllegalArgumentException("Proof of identity must be Omang, Passport or Registration.");
         }
         if (n.isEmpty()) {
             return t == null ? null : new Identity(t, null);
@@ -87,6 +95,11 @@ public class PartyRegister {
         if (PASSPORT.equals(t) && !passport.matcher(n).matches()) {
             throw new IllegalArgumentException(defaultPassport ? "A passport number is 6 to 20 letters and digits."
                     : "This passport number does not have the configured format.");
+        }
+        if (REGISTRATION.equals(t) && !registration.matcher(n).matches()) {
+            throw new IllegalArgumentException(defaultRegistration
+                    ? "A company registration number is 5 to 20 letters and digits."
+                    : "This registration number does not have the configured format.");
         }
         return new Identity(t, n);
     }
@@ -141,7 +154,7 @@ public class PartyRegister {
         }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("customerRef", row.getRef());
-        data.put("partyType", "PERSON");
+        data.put("partyType", row.getPartyKind() == null ? "PERSON" : row.getPartyKind());
         data.put("channel", channel);
         data.put("kycStatus", row.getKycStatus());
         data.put("duplicateReview", row.getDuplicateReview() != null);

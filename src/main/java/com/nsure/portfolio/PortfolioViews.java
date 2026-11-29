@@ -30,6 +30,8 @@ public final class PortfolioViews {
             String eddRejectionReason,
             // Created although another customer holds the same identity number: the match and why (NS-SH01-002).
             String duplicateReview,
+            // PERSON or ORGANISATION (NS-SH01-001).
+            String partyKind,
             // Row version: send it back as If-Match with a KYC or EDD decision (NS-TXN-001).
             long version
     ) {
@@ -57,7 +59,24 @@ public final class PortfolioViews {
             // Applications being underwritten, offered or declined: not cover (NS-IL01-005).
             List<CoverView> applications,
             // Underwriting offers waiting for the customer's answer, by application reference (terms only).
-            java.util.Map<String, java.util.Map<String, Object>> offers
+            java.util.Map<String, java.util.Map<String, Object>> offers,
+            // Saved applications the customer has not sent. They are not cover (NS-UX-001).
+            List<ShopDraftView> drafts
+    ) {
+    }
+
+    /** A portal application saved to finish later. {@code cover} is always false: a draft is not a policy. */
+    public record ShopDraftView(
+            String id,
+            String product,
+            String tier,
+            String status,
+            String occupation,
+            Integer termYears,
+            List<DisclosureItem> disclosures,
+            List<String> outstanding,
+            java.time.LocalDateTime updatedAt,
+            boolean cover
     ) {
     }
 
@@ -165,7 +184,10 @@ public final class PortfolioViews {
             String mobile,
             String payoutMethod,
             String accountRef,
-            boolean primary
+            boolean primary,
+            String payoutEnteredBy,
+            boolean payoutVerified,
+            String partyRef
     ) {
     }
 
@@ -256,7 +278,12 @@ public final class PortfolioViews {
             List<RelatedClaim> related,
             // NS-SH05-001: where the notification came from; NS-SH05-002: why the event is not excluded.
             String notificationSource,
-            String exclusionNote
+            String exclusionNote,
+            // NS-SH10-003: the approval authority a referred claim needs, and why it was referred.
+            java.math.BigDecimal referredLimit,
+            String referralNote,
+            // NS-SH01-005: who last changed the payout details by hand (someone else verifies them).
+            String payeeChangedBy
     ) {
     }
 

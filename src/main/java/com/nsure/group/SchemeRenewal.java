@@ -106,6 +106,16 @@ public class SchemeRenewal {
     protected SchemeRenewal() {
     }
 
+    /** A transient renewal for an impact preview (never persisted): next year starts the day after expiringEnd. */
+    SchemeRenewal(GroupScheme scheme, int expiringYear, LocalDate expiringEnd) {
+        this.scheme = scheme;
+        this.expiringYear = expiringYear;
+        this.expiringEnd = expiringEnd;
+        this.expiringStart = expiringEnd.minusYears(1).plusDays(1);
+        this.nextStart = expiringEnd.plusDays(1);
+        this.nextEnd = nextStart.plusYears(1).minusDays(1);
+    }
+
     SchemeRenewal(String ref, GroupScheme scheme, SchemeYear year, String createdBy) {
         this.ref = ref;
         this.scheme = scheme;

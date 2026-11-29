@@ -24,6 +24,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class GroupSchemeService {
 
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** NS-GL02-002: a category amendment applies only once a second person approves it (on by default). */
+    @org.springframework.beans.factory.annotation.Value("${nsure.group.category-amendment-approval:true}")
+    private boolean amendmentApproval = true;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
     private static final DateTimeFormatter DISPLAY = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH);
     private static final Pattern CODE = Pattern.compile("[A-Z0-9_-]{1,20}");
     private static final String[] COLORS = {"green", "purple", "blue"};
@@ -111,8 +120,8 @@ public class GroupSchemeService {
         }
         String frequency = GroupRecords.text(body, "billingFrequency");
         frequency = frequency == null ? "MONTHLY" : frequency.toUpperCase(Locale.ROOT);
-        if (!"MONTHLY".equals(frequency)) {
-            throw new IllegalArgumentException("Only MONTHLY billing is supported");
+        if (!java.util.Set.of("MONTHLY", "QUARTERLY", "SEMI_ANNUAL", "ANNUAL").contains(frequency)) {
+            throw new IllegalArgumentException("Billing frequency must be MONTHLY, QUARTERLY, SEMI_ANNUAL or ANNUAL.");
         }
         Long sameName = em.createQuery("select count(s) from GroupScheme s where lower(s.name) = :name", Long.class)
                 .setParameter("name", name.toLowerCase(Locale.ROOT))
@@ -194,7 +203,7 @@ public class GroupSchemeService {
         audit.record(user.getUsername(), "Scheme deleted", "Scheme", ref, "No contractual or financial activity");
         // Its SchemeActivated was published, so downstream consumers hear that it has gone.
         records.publish(com.nsure.integration.Events.SCHEME_CLOSED, ref, Map.of("schemeRef", ref, "closedOn",
-                LocalDate.now().toString(), "reason", "Deleted before any contractual or financial activity"),
+                com.nsure.common.BusinessTime.today().toString(), "reason", "Deleted before any contractual or financial activity"),
                 user.getUsername());
     }
 
@@ -286,6 +295,7 @@ public class GroupSchemeService {
         }
         BenefitCategory category = new BenefitCategory(scheme, code);
         define(category, body, user.getUsername());
+        checkAgainstProduct(category);
         em.persist(category);
         // Version 1 applies from the scheme's inception (GL02: categories carry dated versions).
         em.persist(category.snapshot(scheme.getInceptionDate(), "Category added", null, user.getUsername()));
@@ -307,16 +317,142 @@ public class GroupSchemeService {
         }
         LocalDate effective = amendmentDate(scheme, category, body, user);
         Map<String, Object> impact = categoryImpact(scheme, category, body, effective);
+        if (amendmentApproval) {
+            return requestAmendment(scheme, category, body, effective, impact, user.getUsername());
+        }
+        return applyAmendment(scheme, category, body, effective, impact, user.getUsername());
+    }
+
+    /**
+     * NS-GL02-002: the amendment waits, validated against the product (AT-GL02-01) and with its impact, until a
+     * different person approves it; until then the category's terms are unchanged.
+     */
+    private GroupViews.CategoryView requestAmendment(GroupScheme scheme, BenefitCategory category, JsonNode body,
+            LocalDate effective, Map<String, Object> impact, String actor) {
+        BenefitCategory probe = new BenefitCategory(scheme, category.getCode());
+        ObjectNode merged = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
+        merged.setAll((ObjectNode) body.deepCopy());
+        if (!merged.hasNonNull("name")) {
+            merged.put("name", category.getName());
+        }
+        define(probe, merged, actor);
+        checkAgainstProduct(probe);
+        Integer pending = jdbc.queryForObject("select count(*) from grp_category_amendment where scheme_ref = ?"
+                + " and category_code = ? and status = 'PENDING'", Integer.class, scheme.getRef(), category.getCode());
+        if (pending != null && pending > 0) {
+            throw new ConflictException("Category " + category.getCode() + " already has an amendment waiting for"
+                    + " approval.");
+        }
+        @SuppressWarnings("unchecked")
+        List<String> notes = (List<String>) impact.get("notes");
+        String json;
+        try {
+            json = JSON.writeValueAsString(body);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+        String summary = String.join(" ", notes);
+        jdbc.update("insert into grp_category_amendment (scheme_ref, category_code, body, effective_date, impact_notes,"
+                        + " reason, status, requested_by, requested_at) values (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)",
+                scheme.getRef(), category.getCode(), json, effective,
+                summary.length() <= 2000 ? summary : summary.substring(0, 1997) + "...",
+                GroupRecords.text(body, "reason"), actor, java.time.LocalDateTime.now());
+        audit.record(actor, "Category amendment requested", "Scheme", scheme.getRef(), category.getCode()
+                + " from " + effective + ": " + summary);
+        Long active = em.createQuery("select count(m) from SchemeMember m where m.category = :category"
+                        + " and m.status in :statuses", Long.class)
+                .setParameter("category", category).setParameter("statuses", SchemeMember.ON_COVER).getSingleResult();
+        return GroupRecords.categoryView(category, active.intValue());
+    }
+
+    /** NS-GL02-002: the amendments waiting for (or given) approval on a scheme, newest first. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> categoryAmendments(String schemeRef) {
+        security.authenticatedUser().validateHasPermissionTo("READ_SCHEME");
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (Map<String, Object> r : jdbc.queryForList("select * from grp_category_amendment where scheme_ref = ?"
+                + " order by id desc", schemeRef)) {
+            Map<String, Object> v = new java.util.LinkedHashMap<>();
+            for (String c : List.of("id", "category_code", "body", "effective_date", "impact_notes", "reason", "status",
+                    "requested_by", "requested_at", "decided_by", "decided_at", "decision_note")) {
+                Object value = r.containsKey(c) ? r.get(c) : r.get(c.toUpperCase(Locale.ROOT));
+                StringBuilder key = new StringBuilder();
+                for (String part : c.split("_")) {
+                    key.append(key.length() == 0 ? part : Character.toUpperCase(part.charAt(0)) + part.substring(1));
+                }
+                v.put(key.toString(), value instanceof java.sql.Timestamp t ? t.toLocalDateTime()
+                        : value instanceof java.sql.Date d ? d.toLocalDate() : value);
+            }
+            out.add(v);
+        }
+        return out;
+    }
+
+    /** {note}: a person other than the requester approves (applies) or rejects a category amendment. */
+    @Transactional
+    public Map<String, Object> decideCategoryAmendment(String schemeRef, long id, boolean approve, JsonNode decision) {
+        AppUser user = security.authenticatedUser();
+        user.validateHasPermissionTo("MANAGE_SCHEME");
+        List<Map<String, Object>> rows = jdbc.queryForList("select * from grp_category_amendment where id = ? and"
+                + " scheme_ref = ?", id, schemeRef);
+        if (rows.isEmpty()) {
+            throw new NotFoundException("Amendment " + id + " not found on scheme " + schemeRef);
+        }
+        Map<String, Object> row = rows.get(0);
+        java.util.function.Function<String, Object> col = c -> row.containsKey(c) ? row.get(c)
+                : row.get(c.toUpperCase(Locale.ROOT));
+        if (!"PENDING".equals(col.apply("status"))) {
+            throw new ConflictException("Amendment " + id + " is already " + String.valueOf(col.apply("status"))
+                    .toLowerCase(Locale.ROOT) + ".");
+        }
+        if (user.getUsername().equalsIgnoreCase(String.valueOf(col.apply("requested_by")))) {
+            throw new com.nsure.security.exception.NoAuthorizationException("You requested this amendment, so someone"
+                    + " else must approve it.");
+        }
+        String note = decision == null ? null : GroupRecords.text(decision, "note");
+        if (note == null || note.length() < 3) {
+            throw new IllegalArgumentException("Give a note for the decision.");
+        }
+        GroupScheme scheme = records.lockedScheme(schemeRef);
+        if (approve) {
+            String code = String.valueOf(col.apply("category_code"));
+            BenefitCategory category = findCategory(scheme, code);
+            if (category == null) {
+                throw new NotFoundException("Category " + code + " not found on scheme " + schemeRef);
+            }
+            JsonNode body;
+            try {
+                body = JSON.readTree(String.valueOf(col.apply("body")));
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                throw new IllegalStateException(e);
+            }
+            GroupRecords.requireOpen(scheme);
+            LocalDate effective = amendmentDate(scheme, category, body, user);
+            Map<String, Object> impact = categoryImpact(scheme, category, body, effective);
+            applyAmendment(scheme, category, body, effective, impact, user.getUsername());
+        }
+        jdbc.update("update grp_category_amendment set status = ?, decided_by = ?, decided_at = ?, decision_note = ?"
+                + " where id = ?", approve ? "APPLIED" : "REJECTED", user.getUsername(), java.time.LocalDateTime.now(),
+                note, id);
+        audit.record(user.getUsername(), approve ? "Category amendment approved" : "Category amendment rejected",
+                "Scheme", schemeRef, col.apply("category_code") + ": " + note);
+        return categoryAmendments(schemeRef).stream().filter(a -> Long.valueOf(id).equals(((Number) a.get("id"))
+                .longValue())).findFirst().orElseGet(Map::of);
+    }
+
+    private GroupViews.CategoryView applyAmendment(GroupScheme scheme, BenefitCategory category, JsonNode body,
+            LocalDate effective, Map<String, Object> impact, String actor) {
         if (category.getVersions().isEmpty()) {
             // Terms set up before versions were kept become version 1, from the scheme's inception.
             em.persist(category.snapshot(scheme.getInceptionDate(), "Terms before versions were kept", null,
                     category.getUpdatedBy()));
         }
-        define(category, body, user.getUsername());
+        define(category, body, actor);
+        checkAgainstProduct(category);
         @SuppressWarnings("unchecked")
         List<String> notes = (List<String>) impact.get("notes");
         em.persist(category.snapshot(effective, GroupRecords.text(body, "reason"), String.join(" ", notes),
-                user.getUsername()));
+                actor));
         Long active = em.createQuery("select count(m) from SchemeMember m where m.category = :category"
                         + " and m.status in :statuses", Long.class)
                 .setParameter("category", category)
@@ -324,7 +460,7 @@ public class GroupSchemeService {
                 .getSingleResult();
         // The rate applies to future invoices, so the dashboard premium follows it.
         records.refreshTotals(scheme);
-        termsChanged(scheme, category, "AMENDED", user.getUsername());
+        termsChanged(scheme, category, "AMENDED", actor);
         return GroupRecords.categoryView(category, active.intValue());
     }
 
@@ -340,6 +476,11 @@ public class GroupSchemeService {
         data.put("freeCoverLimit", c.getFreeCoverLimit().toPlainString());
         data.put("ratePerMille", c.getRatePerMille().toPlainString());
         records.publish(com.nsure.integration.Events.CATEGORY_TERMS_CHANGED, scheme.getRef(), data, actor);
+    }
+
+    /** NS-GL02-002: the category path is held to the product's maxima, like the benefit-terms path (AT-GL02-01). */
+    private void checkAgainstProduct(BenefitCategory c) {
+        benefitRules.checkCategory(c.getBenefitBasis(), c.getSalaryMultiple(), c.getFixedCover(), c.getMaxCover());
     }
 
     private BenefitCategory findCategory(GroupScheme scheme, String code) {
@@ -437,7 +578,7 @@ public class GroupSchemeService {
      * authority and a reason, and cannot go back before the category's latest version or the scheme's inception.
      */
     private LocalDate amendmentDate(GroupScheme scheme, BenefitCategory category, JsonNode body, AppUser user) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         LocalDate effective = GroupRecords.text(body, "effectiveFrom") == null ? today
                 : GroupRecords.date(body, "effectiveFrom", "Effective date");
         if (effective.isAfter(today)) {
@@ -479,7 +620,7 @@ public class GroupSchemeService {
         if (category == null) {
             throw new NotFoundException("Category " + code + " not found on scheme " + schemeRef);
         }
-        LocalDate effective = GroupRecords.text(body, "effectiveFrom") == null ? LocalDate.now()
+        LocalDate effective = GroupRecords.text(body, "effectiveFrom") == null ? com.nsure.common.BusinessTime.today()
                 : GroupRecords.date(body, "effectiveFrom", "Effective date");
         return categoryImpact(scheme, category, body, effective);
     }
@@ -522,7 +663,7 @@ public class GroupSchemeService {
         Map<String, Object> v = new java.util.LinkedHashMap<>();
         v.put("category", category.getCode());
         v.put("effectiveFrom", effective);
-        v.put("backdated", effective.isBefore(LocalDate.now()));
+        v.put("backdated", effective.isBefore(com.nsure.common.BusinessTime.today()));
         v.put("membersOnCover", members.size());
         v.put("coverInForce", coverNow.setScale(2, java.math.RoundingMode.HALF_UP));
         v.put("coverOnNewFormula", coverNew.setScale(2, java.math.RoundingMode.HALF_UP));
@@ -538,7 +679,7 @@ public class GroupSchemeService {
         if (needEvidence > 0) {
             notes.add(needEvidence + " member(s) would need underwriting evidence for cover above the free-cover limit.");
         }
-        if (effective.isBefore(LocalDate.now())) {
+        if (effective.isBefore(com.nsure.common.BusinessTime.today())) {
             notes.add("Backdated to " + effective + ": joins and salary changes dated from then use the new formula.");
         }
         v.put("notes", notes);
@@ -555,7 +696,7 @@ public class GroupSchemeService {
     public List<Map<String, Object>> cessations(String schemeRef, String asAtText) {
         security.authenticatedUser().validateHasPermissionTo("READ_SCHEME");
         GroupScheme scheme = records.scheme(schemeRef);
-        LocalDate asAt = asAtText == null || asAtText.isBlank() ? LocalDate.now() : LocalDate.parse(asAtText.trim());
+        LocalDate asAt = asAtText == null || asAtText.isBlank() ? com.nsure.common.BusinessTime.today() : LocalDate.parse(asAtText.trim());
         return dueForCessation(scheme, asAt).stream().map(d -> {
             Map<String, Object> v = new java.util.LinkedHashMap<>();
             v.put("memberId", d.member().getId());
@@ -579,8 +720,8 @@ public class GroupSchemeService {
         GroupScheme scheme = records.lockedScheme(schemeRef);
         GroupRecords.requireActive(scheme, "a cessation run");
         String asAtText = GroupRecords.text(body, "asAt");
-        LocalDate asAt = asAtText == null ? LocalDate.now() : GroupRecords.date(body, "asAt", "As-at date");
-        if (asAt.isAfter(LocalDate.now())) {
+        LocalDate asAt = asAtText == null ? com.nsure.common.BusinessTime.today() : GroupRecords.date(body, "asAt", "As-at date");
+        if (asAt.isAfter(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("Cessation runs up to today, not ahead of it.");
         }
         List<Map<String, Object>> done = cessations(schemeRef, asAt.toString());

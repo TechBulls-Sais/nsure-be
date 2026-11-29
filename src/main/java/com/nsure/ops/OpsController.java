@@ -86,6 +86,17 @@ public class OpsController {
         return ops.documents(q, customerRef, ownerRef, documentClass, from, to);
     }
 
+    @GetMapping("/documents/encryption")
+    public Map<String, Object> documentEncryption() {
+        return ops.documentEncryption();
+    }
+
+    /** {reason}: key rotation — every stored document re-sealed under the active key. */
+    @PostMapping("/documents/re-encrypt")
+    public Map<String, Object> reEncryptDocuments(@RequestBody JsonNode body) {
+        return ops.reEncryptDocuments(body);
+    }
+
     @GetMapping("/documents/disposals")
     public List<Map<String, Object>> disposals() {
         return ops.disposals();

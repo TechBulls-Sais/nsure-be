@@ -6,6 +6,7 @@ import com.nsure.common.exception.ConflictException;
 import com.nsure.common.exception.NotFoundException;
 import com.nsure.grouplife.GroupLifeService;
 import com.nsure.portfolio.DocumentIntake;
+import com.nsure.portfolio.DocumentQuarantine;
 import com.nsure.security.domain.AppUser;
 import com.nsure.security.exception.NoAuthorizationException;
 import com.nsure.security.service.PlatformSecurityContext;
@@ -28,6 +29,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * Operations around the transaction modules:
@@ -51,13 +53,15 @@ public class OpsService {
     private final PlatformSecurityContext security;
     private final EvidenceChain audit;
     private final GroupLifeService groupLife;
+    private final DocumentQuarantine quarantine;
 
     public OpsService(JdbcTemplate jdbc, PlatformSecurityContext security, EvidenceChain audit,
-            GroupLifeService groupLife) {
+            GroupLifeService groupLife, DocumentQuarantine quarantine) {
         this.jdbc = jdbc;
         this.security = security;
         this.audit = audit;
         this.groupLife = groupLife;
+        this.quarantine = quarantine;
     }
 
     // ── partner portals ───────────────────────────────────────────────────────────────────────────
@@ -88,7 +92,7 @@ public class OpsService {
                 // The agent's book: policies assigned to them, and policies issued from applications they sold.
                 // AT-SH06-03: access follows the assignment in force today (a future-dated transfer moves it on its
                 // date), and a policy sold by this agent but now assigned to someone else is no longer shown.
-                java.sql.Date today = java.sql.Date.valueOf(java.time.LocalDate.now());
+                java.sql.Date today = java.sql.Date.valueOf(com.nsure.common.BusinessTime.today());
                 out.put("policies", jdbc.query("select p.record_ref, p.customer_name, p.product, p.amount, p.premium,"
                         + " p.status from ins_policy p where p.record_ref in (select a.policy_ref from"
                         + " dist_policy_assignment a join dist_intermediary i on i.id = a.intermediary_id where"
@@ -149,6 +153,41 @@ public class OpsService {
     }
 
     /**
+     * §04-AGENT-BROKER: an agent files evidence asked on an application in their own book. The file waits in
+     * quarantine; it does not count as received until someone other than the agent releases it. Another agent's
+     * application, or a request that is not on it, is the same answer as no such request.
+     */
+    @Transactional
+    public Map<String, Object> uploadApplicationEvidence(String applicationRef, long evidenceId, MultipartFile file) {
+        AppUser user = user("USE_PARTNER_PORTAL");
+        Map<String, Object> link = partnerAccount(user);
+        if (!"AGENT".equals(link.get("portalType"))) {
+            throw new NotFoundException("Application " + applicationRef + " not found");
+        }
+        String scope = (String) link.get("scopeRef");
+        Map<String, Object> row = first("select e.id, e.requirement, e.status, a.customer_name from uw_evidence e"
+                + " join uw_case c on c.record_ref = e.case_ref join ins_application a on a.record_ref = c.application_ref"
+                + " where e.id = ? and a.record_ref = ? and a.intermediary_code = ?", evidenceId, applicationRef, scope);
+        if (row == null) {
+            throw new NotFoundException("Evidence request not found");
+        }
+        String status = String.valueOf(row.get("status"));
+        if (!"REQUESTED".equals(status)) {
+            throw new ConflictException("This evidence is already " + status.toLowerCase(Locale.ROOT) + ".");
+        }
+        DocumentIntake.Upload upload = DocumentIntake.read(file);
+        var held = quarantine.receiveEvidence(DocumentQuarantine.APPLICATION, evidenceId, applicationRef,
+                String.valueOf(row.get("customerName")), upload, String.valueOf(row.get("requirement")),
+                user.getUsername(), DocumentIntake.PORTAL);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", held.getId());
+        out.put("applicationRef", applicationRef);
+        out.put("evidenceId", evidenceId);
+        out.put("status", held.getStatus());
+        return out;
+    }
+
+    /**
      * The partner a login may act for, checked on every request (AT-SH11-02, AT-SH01-03, NS-SH11-002): the portal link
      * must not have passed its end date, and the partner itself must still be in good standing: an intermediary
      * ACTIVE with a current appointment, a scheme not closed, a lender active. Suspending the partner closes the
@@ -161,7 +200,7 @@ public class OpsService {
             throw new NoAuthorizationException("This login is not linked to an agent, employer or lender.");
         }
         Object until = account.get("validUntil");
-        if (until instanceof LocalDate end && end.isBefore(LocalDate.now())) {
+        if (until instanceof LocalDate end && end.isBefore(com.nsure.common.BusinessTime.today())) {
             throw new NoAuthorizationException("Your portal access ended on " + end + ".");
         }
         String scope = (String) account.get("scopeRef");
@@ -173,7 +212,7 @@ public class OpsService {
                     throw new NoAuthorizationException("Intermediary " + scope + " is "
                             + (i == null ? "not on record" : i.get("status")) + ", so its portal access is closed.");
                 }
-                if (i.get("appointmentExpiry") instanceof LocalDate expiry && expiry.isBefore(LocalDate.now())) {
+                if (i.get("appointmentExpiry") instanceof LocalDate expiry && expiry.isBefore(com.nsure.common.BusinessTime.today())) {
                     throw new NoAuthorizationException("Intermediary " + scope + "'s appointment expired on " + expiry
                             + ", so its portal access is closed.");
                 }
@@ -455,8 +494,13 @@ public class OpsService {
         AppUser user = security.authenticatedUser();
         boolean policies = user.hasPermissionTo("READ_POLICY");
         boolean claims = user.hasPermissionTo("READ_CLAIM");
-        if (!policies && !claims) {
-            throw new NoAuthorizationException("User has no authority to read policy or claim documents");
+        // NS-SH09A-005: group (scheme invoices, member certificates), identity and service-case documents are indexed
+        // too, each only for holders of its owning record's read permission.
+        boolean schemes = user.hasPermissionTo("READ_SCHEME");
+        boolean identity = user.hasPermissionTo("READ_CUSTOMER");
+        boolean cases = user.hasPermissionTo("READ_SERVICE_CASE");
+        if (!policies && !claims && !schemes && !identity && !cases) {
+            throw new NoAuthorizationException("User has no authority to read documents");
         }
         Map<String, Integer> retention = new LinkedHashMap<>();
         jdbc.query("select document_class, retain_years from doc_retention", rs -> {
@@ -503,10 +547,75 @@ public class OpsService {
                 docs.add(d);
             }
         }
+        if (schemes) {
+            for (Map<String, Object> d : jdbc.query("select i.id, i.record_ref, i.billing_period, i.invoice_status,"
+                    + " i.issued_at, s.record_ref as scheme_ref, s.name as scheme_name from grp_invoice i join ins_scheme s"
+                    + " on s.id = i.scheme_id", ROW)) {
+                Map<String, Object> v = new LinkedHashMap<>();
+                v.put("id", d.get("id"));
+                v.put("docKey", "I:" + d.get("recordRef"));
+                v.put("documentClass", "Scheme invoice");
+                v.put("ownerKind", "SCHEME");
+                v.put("documentType", "Invoice " + d.get("billingPeriod"));
+                v.put("fileName", d.get("recordRef") + ".pdf");
+                v.put("status", "CURRENT");
+                v.put("uploadedAt", d.get("issuedAt"));
+                v.put("ownerRef", d.get("schemeRef"));
+                v.put("customerName", d.get("schemeName"));
+                v.put("generatedOnDemand", true);
+                v.put("contentMatch", false);
+                docs.add(v);
+            }
+            for (Map<String, Object> d : jdbc.query("select m.id, m.member_key, m.first_name, m.last_name, m.party_ref,"
+                    + " m.member_status, m.join_date, s.record_ref as scheme_ref from grp_member m join ins_scheme s"
+                    + " on s.id = m.scheme_id where m.member_status <> 'CEASED'", ROW)) {
+                Map<String, Object> v = new LinkedHashMap<>();
+                v.put("id", d.get("id"));
+                v.put("docKey", "M:" + d.get("schemeRef") + ":" + d.get("memberKey"));
+                v.put("documentClass", "Member certificate");
+                v.put("ownerKind", "MEMBER");
+                v.put("documentType", "Certificate of cover");
+                v.put("fileName", d.get("schemeRef") + "-" + d.get("memberKey") + "-certificate.pdf");
+                v.put("status", "CURRENT");
+                v.put("uploadedAt", d.get("joinDate") == null ? null : ((java.time.LocalDate) d.get("joinDate")).atStartOfDay());
+                v.put("ownerRef", d.get("schemeRef") + "/" + d.get("memberKey"));
+                v.put("customerRef", d.get("partyRef"));
+                v.put("customerName", d.get("firstName") + " " + d.get("lastName"));
+                v.put("schemeRef", d.get("schemeRef"));
+                v.put("memberKey", d.get("memberKey"));
+                v.put("generatedOnDemand", true);
+                v.put("contentMatch", false);
+                docs.add(v);
+            }
+        }
+        if (identity) {
+            for (Map<String, Object> d : jdbc.query("select d.id, d.document_type, d.file_name, d.status, d.uploaded_at,"
+                    + " d.uploaded_by, d.customer_ref, c.name as customer_name from pty_identity_document d left join"
+                    + " ins_customer c on c.record_ref = d.customer_ref", ROW)) {
+                d.put("docKey", "D:" + d.get("id"));
+                d.put("documentClass", "Identity evidence");
+                d.put("ownerKind", "IDENTITY");
+                d.put("ownerRef", d.get("customerRef"));
+                d.put("contentMatch", false);
+                docs.add(d);
+            }
+        }
+        if (cases) {
+            for (Map<String, Object> d : jdbc.query("select d.id, d.document_type, d.file_name, d.uploaded_at,"
+                    + " d.uploaded_by, d.case_ref as owner_ref, s.customer_ref from svc_case_document d join svc_case s"
+                    + " on s.record_ref = d.case_ref", ROW)) {
+                d.put("docKey", "K:" + d.get("id"));
+                d.put("documentClass", "Service case evidence");
+                d.put("ownerKind", "CASE");
+                d.put("status", "CURRENT");
+                d.put("contentMatch", false);
+                docs.add(d);
+            }
+        }
         String party = blankToNull(customerRef);
         String owner = blankToNull(ownerRef);
         String docClass = blankToNull(documentClass);
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> d : docs) {
             boolean details = (d.get("fileName") + " " + d.get("documentType") + " " + d.get("ownerRef") + " "
@@ -656,6 +765,9 @@ public class OpsService {
         if (approve) {
             Map<String, Object> doc = disposable(key);
             String table = key.startsWith("P:") ? "ins_policy_document" : "ins_claim_document";
+            // §09-DOCUMENT: disposal is a move of the document lifecycle (Current or Superseded to Disposed).
+            com.nsure.portfolio.DocumentLifecycles.DOCUMENT.check(key, (String) doc.get("status"),
+                    com.nsure.portfolio.DocumentLifecycles.DISPOSED);
             documentFiles.dispose((String) doc.get("storagePath"));
             jdbc.update("update " + table + " set status = 'DISPOSED', search_text = null where id = ?", doc.get("id"));
         }
@@ -701,7 +813,7 @@ public class OpsService {
         Integer years = jdbc.queryForObject("select retain_years from doc_retention where document_class = ?",
                 Integer.class, docClass);
         LocalDate retainUntil = ((LocalDateTime) doc.get("uploadedAt")).toLocalDate().plusYears(years == null ? 7 : years);
-        if (!retainUntil.isBefore(LocalDate.now())) {
+        if (!retainUntil.isBefore(com.nsure.common.BusinessTime.today())) {
             throw new ConflictException(doc.get("fileName") + " must be kept until " + retainUntil + ".");
         }
         return doc;
@@ -790,6 +902,38 @@ public class OpsService {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    /** NS-SH09A-006 / NS-SH11-004: whether stored documents are encrypted at rest, and under which key. */
+    public Map<String, Object> documentEncryption() {
+        user("MANAGE_CONFIG");
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("encrypting", documentFiles.encrypting());
+        out.put("activeKeyId", documentFiles.activeKeyId());
+        out.put("algorithm", documentFiles.encrypting() ? "AES-256-GCM" : "none (plain files)");
+        return out;
+    }
+
+    /** Key rotation: re-seals every stored document under the active key, with a reason, recorded as audit evidence. */
+    public Map<String, Object> reEncryptDocuments(JsonNode body) {
+        AppUser user = user("MANAGE_CONFIG");
+        String reason = required(body, "reason");
+        if (reason.length() < 10) {
+            throw new IllegalArgumentException("Give the reason for the key rotation (at least 10 characters).");
+        }
+        int rewritten = documentFiles.reEncrypt();
+        audit.record(user.getUsername(), "Document store re-encrypted", "DocumentStore", documentFiles.activeKeyId(),
+                rewritten + " file(s) re-sealed under key " + documentFiles.activeKeyId() + ": " + reason);
+        Map<String, Object> out = documentEncryptionView();
+        out.put("rewritten", rewritten);
+        return out;
+    }
+
+    private Map<String, Object> documentEncryptionView() {
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("encrypting", documentFiles.encrypting());
+        out.put("activeKeyId", documentFiles.activeKeyId());
+        return out;
+    }
+
     private AppUser user(String permission) {
         AppUser user = security.authenticatedUser();
         user.validateHasPermissionTo(permission);
@@ -807,7 +951,7 @@ public class OpsService {
     private static String required(JsonNode body, String field) {
         String v = textOr(body, field, null);
         if (v == null) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return v;
     }

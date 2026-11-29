@@ -12,6 +12,8 @@ import com.nsure.security.service.PlatformSecurityContext;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
@@ -33,6 +35,8 @@ public class StatementReconciliation {
     static final String STATEMENT = "STATEMENT";
     static final String SYSTEM = "SYSTEM";
     private static final int MAX_LINES = 2000;
+    /** §11-BATCH-CONTRACT: the statement file schema a manifest may name. */
+    static final String STATEMENT_SCHEMA = "statement-1";
 
     private final EntityManager em;
     private final PlatformSecurityContext security;
@@ -68,8 +72,18 @@ public class StatementReconciliation {
         if (lines.size() > MAX_LINES) {
             throw new IllegalArgumentException("A statement can have at most " + MAX_LINES + " lines.");
         }
+        // §11-BATCH-CONTRACT: a manifest is checked, and a repeat of the same external id refused, before any line
+        // is staged. A statement without a manifest is unchanged.
+        Manifest manifest = manifest(provider, body, lines);
+        if (manifest != null && manifest.duplicate() != null) {
+            return view(manifest.duplicate(), true);
+        }
         Statement statement = new Statement(references.next("STM-", 6, () -> 0L), provider, from, to,
                 user.getUsername());
+        if (manifest != null) {
+            statement.manifest(manifest.schema(), manifest.source(), manifest.externalId(), manifest.checksum(),
+                    manifest.controlTotal());
+        }
         em.persist(statement);
 
         Set<String> seen = new HashSet<>();
@@ -83,7 +97,7 @@ public class StatementReconciliation {
                 throw new IllegalArgumentException("Line " + lineNo + " has no reference.");
             }
             BigDecimal amount = amount(line, lineNo);
-            String currency = text(line, "currency") == null ? "BWP" : text(line, "currency").toUpperCase(Locale.ROOT);
+            String currency = text(line, "currency") == null ? com.nsure.common.InsurerCurrency.code() : text(line, "currency").toUpperCase(Locale.ROOT);
             LocalDate valueDate = date(line, "valueDate", to);
             if (!seen.add(ref)) {
                 em.persist(new ReconItem(statement, STATEMENT, lineNo, ref, amount, currency, valueDate,
@@ -124,7 +138,7 @@ public class StatementReconciliation {
             if (inbound != null) {
                 matchedInbound.add(inbound.getId());
                 em.persist(new ReconItem(statement, STATEMENT, lineNo, ref, amount, currency, valueDate,
-                        compare(amount, currency, inbound.getAmount(), "BWP"), "INBOUND_RECEIPT",
+                        compare(amount, currency, inbound.getAmount(), com.nsure.common.InsurerCurrency.code()), "INBOUND_RECEIPT",
                         inbound.getProviderRef(), inbound.getAmount(), user.getUsername()));
                 continue;
             }
@@ -153,7 +167,7 @@ public class StatementReconciliation {
                 .setParameter("from", from.atStartOfDay()).setParameter("to", to.plusDays(1).atStartOfDay())
                 .getResultList()) {
             if (!matchedInbound.contains(m.getId())) {
-                em.persist(new ReconItem(statement, SYSTEM, null, m.getProviderRef(), m.getAmount(), "BWP",
+                em.persist(new ReconItem(statement, SYSTEM, null, m.getProviderRef(), m.getAmount(), com.nsure.common.InsurerCurrency.code(),
                         m.getReceivedAt().toLocalDate(), ReconItem.NOT_ON_STATEMENT, "INBOUND_RECEIPT",
                         m.getProviderRef(), m.getAmount(), user.getUsername()));
             }
@@ -226,13 +240,111 @@ public class StatementReconciliation {
     }
 
     private CollectionsViews.StatementView view(Statement s) {
+        return view(s, false);
+    }
+
+    private CollectionsViews.StatementView view(Statement s, boolean duplicate) {
         List<ReconItem> items = em.createQuery("select i from ReconItem i where i.statement = :s", ReconItem.class)
                 .setParameter("s", s).getResultList();
         long lines = items.stream().filter(i -> STATEMENT.equals(i.getSide())).count();
         long matched = items.stream().filter(i -> ReconItem.MATCHED.equals(i.getStatus())).count();
         long open = items.stream().filter(ReconItem::isOpen).count();
         return new CollectionsViews.StatementView(s.getRef(), s.getProvider(), s.getPeriodFrom(), s.getPeriodTo(),
-                s.getUploadedBy(), s.getUploadedAt(), lines, matched, open, totals(s, items));
+                s.getUploadedBy(), s.getUploadedAt(), lines, matched, open, totals(s, items), s.getExternalBatchId(),
+                s.getChecksum(), duplicate);
+    }
+
+    /**
+     * A statement manifest: schema, source, external id, record count, currency, control total and optional checksum.
+     * A mismatch rejects the whole file. The same external id for the same provider returns the first statement.
+     */
+    private Manifest manifest(String provider, JsonNode body, JsonNode lines) {
+        JsonNode manifest = body.get("manifest");
+        if (manifest == null || !manifest.isObject()) {
+            return null;
+        }
+        List<String> problems = new java.util.ArrayList<>();
+        String schema = text(manifest, "schemaVersion");
+        if (schema == null || !STATEMENT_SCHEMA.equals(schema)) {
+            problems.add("Schema version " + schema + " is not supported (supported: " + STATEMENT_SCHEMA + ")");
+        }
+        String source = text(manifest, "source");
+        if (source == null || source.length() > 80) {
+            problems.add("The manifest names no source");
+        }
+        String external = text(manifest, "externalBatchId");
+        if (external == null || external.length() > 80) {
+            problems.add("The manifest has no external batch id");
+        }
+        BigDecimal actual = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        StringBuilder canonical = new StringBuilder();
+        int n = 0;
+        for (JsonNode line : lines) {
+            n++;
+            String ref = text(line, "reference");
+            BigDecimal amount = amount(line, n);
+            String currency = text(line, "currency") == null ? com.nsure.common.InsurerCurrency.code() : text(line, "currency").toUpperCase(Locale.ROOT);
+            String valueDate = text(line, "valueDate") == null ? "" : text(line, "valueDate");
+            if (n > 1) {
+                canonical.append('\n');
+            }
+            canonical.append(ref == null ? "" : ref).append('|').append(amount.toPlainString()).append('|')
+                    .append(currency).append('|').append(valueDate);
+            actual = actual.add(amount);
+        }
+        Integer declared = manifest.hasNonNull("recordCount") && manifest.get("recordCount").canConvertToInt()
+                ? manifest.get("recordCount").asInt() : null;
+        if (declared == null || declared != lines.size()) {
+            problems.add("The manifest declares " + declared + " record(s) but the file holds " + lines.size());
+        }
+        BigDecimal declaredTotal = null;
+        if (manifest.hasNonNull("controlTotal")) {
+            try {
+                declaredTotal = new BigDecimal(manifest.get("controlTotal").asText()).setScale(2, RoundingMode.HALF_UP);
+            } catch (NumberFormatException ex) {
+                problems.add("The control total is not an amount");
+            }
+            if (declaredTotal != null && declaredTotal.compareTo(actual) != 0) {
+                problems.add("The control total " + declaredTotal.toPlainString() + " does not match the lines ("
+                        + actual.toPlainString() + ")");
+            }
+        } else {
+            problems.add("The manifest has no control total");
+        }
+        String currency = text(manifest, "currency");
+        if (currency != null && !com.nsure.common.InsurerCurrency.code().equals(currency.toUpperCase(Locale.ROOT))) {
+            problems.add("Currency " + currency + " is not " + com.nsure.common.InsurerCurrency.code());
+        }
+        String checksum = sha256(canonical.toString());
+        String declaredChecksum = text(manifest, "checksum");
+        if (declaredChecksum != null && !declaredChecksum.equalsIgnoreCase(checksum)) {
+            problems.add("The checksum does not match the file (file SHA-256 " + checksum + ")");
+        }
+        if (!problems.isEmpty()) {
+            throw new IllegalArgumentException(String.join("; ", problems));
+        }
+        Statement existing = em.createQuery("select s from Statement s where s.provider = :provider"
+                        + " and s.externalBatchId = :external", Statement.class)
+                .setParameter("provider", provider).setParameter("external", external)
+                .getResultStream().findFirst().orElse(null);
+        return new Manifest(schema, source, external, checksum, actual, existing);
+    }
+
+    private record Manifest(String schema, String source, String externalId, String checksum, BigDecimal controlTotal,
+            Statement duplicate) {
+    }
+
+    private static String sha256(String text) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                out.append(String.format("%02x", b));
+            }
+            return out.toString();
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     private CollectionsViews.ControlTotals totals(Statement s, List<ReconItem> items) {
@@ -264,7 +376,7 @@ public class StatementReconciliation {
 
     static CollectionsViews.ReconItemView itemView(ReconItem i) {
         long age = i.isOpen() && i.getValueDate() != null
-                ? Math.max(0, ChronoUnit.DAYS.between(i.getValueDate(), LocalDate.now())) : 0;
+                ? Math.max(0, ChronoUnit.DAYS.between(i.getValueDate(), com.nsure.common.BusinessTime.today())) : 0;
         return new CollectionsViews.ReconItemView(i.getId(), i.getStatement().getRef(), i.getSide(), i.getLineNo(),
                 i.getProviderRef(), i.getAmount(), i.getCurrency(), i.getValueDate(), i.getStatus(),
                 i.getMatchedType(), i.getMatchedRef(), i.getExpectedAmount(), i.getOwner(), age, i.getResolvedBy(),

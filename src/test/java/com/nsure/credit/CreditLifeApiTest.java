@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static com.nsure.testsupport.SignIn.signedIn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -84,7 +85,12 @@ class CreditLifeApiTest {
         mockMvc.perform(json(post("/credit/loans"), "credit", loan(older, "LSH-1003", 50000, 36, "REGULAR", "")))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.message").value(containsString("cessation age of 65")));
+        // NS-IL05-002: the exception needs the evidence it rests on.
         mockMvc.perform(json(post("/credit/loans"), "credit", loan(older, "LSH-1003", 50000, 36, "REGULAR", ",\"secured\":true")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("exceptionEvidence"));
+        mockMvc.perform(json(post("/credit/loans"), "credit", loan(older, "LSH-1003", 50000, 36, "REGULAR",
+                        ",\"secured\":true,\"exceptionEvidence\":\"Bond registration B-2026-0099\"")))
                 .andExpect(status().isOk());
     }
 
@@ -291,6 +297,74 @@ class CreditLifeApiTest {
         assertThat(jdbc.queryForObject("select count(*) from crd_refund where loan_ref = ?", Long.class, single[0]))
                 .isEqualTo(1);
         assertThat(events("LoanSettled", single[0])).isEqualTo(1);
+    }
+
+    /** NS-IL05-001/006: a stored repayment schedule, the authoritative balance source and the duplicate-cover rule. */
+    @Test
+    void aLoanKeepsItsRepaymentScheduleAndABorrowerGetsNoDuplicateCoverWhereRefused() throws Exception {
+        String borrower = customer("Onalenna Schedule", 35);
+        String created = mockMvc.perform(json(post("/credit/loans"), "credit", loan(borrower, "LSH-7901", 24000, 24,
+                        "REGULAR", ",\"interestRate\":12,\"balanceSource\":\"AMORTISATION_SCHEDULE\"")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String ref = JsonPath.read(created, "$.ref");
+        mockMvc.perform(get("/credit/loans/" + ref + "/repayment-schedule").with(signedIn("credit", "password")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.balanceSource").value("AMORTISATION_SCHEDULE"))
+                .andExpect(jsonPath("$.instalments.length()").value(24))
+                .andExpect(jsonPath("$.instalments[0].payment").value(1129.76))
+                .andExpect(jsonPath("$.instalments[23].closingBalance").value(0.0));
+        // NS-IL05-004: a lender file's control totals are checked before any row is applied.
+        String rowsJson = "\"rows\":[{\"lenderLoanId\":\"LSH-7901\",\"effectiveDate\":\"" + LocalDate.now()
+                + "\",\"balance\":\"23000.00\"}]";
+        mockMvc.perform(json(post("/credit/lenders/LND-0001/balances"), "credit",
+                        "{\"batchReference\":\"CTRL-1\",\"recordCount\":2,\"controlTotal\":\"23000.00\"," + rowsJson + "}"))
+                .andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(json(post("/credit/lenders/LND-0001/balances"), "credit",
+                        "{\"batchReference\":\"CTRL-1\",\"recordCount\":1,\"controlTotal\":\"23500.00\"," + rowsJson + "}"))
+                .andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(json(post("/credit/lenders/LND-0001/balances"), "credit",
+                        "{\"batchReference\":\"CTRL-1\",\"recordCount\":1,\"controlTotal\":\"23000.00\"," + rowsJson + "}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(json(post("/credit/loans"), "credit", loan(borrower, "LSH-7902", 1000, 12, "REGULAR",
+                        ",\"balanceSource\":\"AMORTISATION_SCHEDULE\"")))
+                .andExpect(status().isBadRequest());
+        try {
+            // NS-IL05-002: a rule change is proposed by one person and applies only once another approves it.
+            mockMvc.perform(json(put("/credit/rule"), "admin", "{\"duplicateCover\":\"REFUSE_SAME_BORROWER\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.duplicateCover").value("ALLOW"))
+                    .andExpect(jsonPath("$.pendingBy").value("admin"));
+            mockMvc.perform(json(post("/credit/rule/decision"), "admin", "{\"approve\":true,\"note\":\"ok\"}"))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(json(post("/credit/rule/decision"), "configurator",
+                            "{\"approve\":true,\"note\":\"Agreed with the lender\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.duplicateCover").value("REFUSE_SAME_BORROWER"))
+                    .andExpect(jsonPath("$.versionNo").value(org.hamcrest.Matchers.greaterThan(1)));
+            mockMvc.perform(json(post("/credit/loans"), "credit", loan(borrower, "LSH-7903", 10000, 12, "REGULAR", "")))
+                    .andExpect(status().isConflict());
+        } finally {
+            mockMvc.perform(json(put("/credit/rule"), "admin", "{\"duplicateCover\":\"ALLOW\"}"))
+                    .andExpect(status().isOk());
+            mockMvc.perform(json(post("/credit/rule/decision"), "configurator", "{\"approve\":true,\"note\":\"Back\"}"))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    /** AT-SH10-01: whoever raised a refund by settling the loan cannot pay it, whatever roles they hold. */
+    @Test
+    void theMakerOfARefundCannotPayIt() throws Exception {
+        String[] active = activeLoan("Kefilwe Maker", "LSH-4501", 120000, 36, "SINGLE", LocalDate.now());
+        mockMvc.perform(json(post("/credit/loans/" + active[0] + "/settlement"), "admin",
+                        "{\"settlementReference\":\"SET-4501\",\"settlementDate\":\"" + LocalDate.now() + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.refund.requestedBy").value("admin"));
+        String refund = jdbc.queryForObject("select record_ref from crd_refund where loan_ref = ?", String.class,
+                active[0]);
+        mockMvc.perform(json(post("/credit/refunds/" + refund + "/payment"), "admin", "{\"paymentReference\":\"EFT-4501\"}"))
+                .andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("select status from crd_refund where record_ref = ?", String.class, refund))
+                .isEqualTo("DUE");
     }
 
     @Test

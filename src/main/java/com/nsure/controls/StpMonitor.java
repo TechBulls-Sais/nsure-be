@@ -72,7 +72,7 @@ public class StpMonitor {
                     "Straight-through processing approved nothing this week",
                     now.lodgedLast7Days() + " claim(s) were lodged in the last 7 days and none was approved "
                             + "straight through, although STP is switched on. Check the ineligibility reasons.",
-                    "stp-zero:" + LocalDate.now(), "system");
+                    "stp-zero:" + com.nsure.common.BusinessTime.today(), "system");
         }
     }
 

@@ -223,7 +223,7 @@ public class ProductTermsMigration {
         return em.createQuery("select v from ProductVersion v where v.product = :p and v.approvalStatus = :a and"
                         + " v.effectiveFrom <= :d order by v.effectiveFrom desc, v.versionNo desc", ProductVersion.class)
                 .setParameter("p", product).setParameter("a", ProductVersion.APPROVED)
-                .setParameter("d", LocalDate.now()).setMaxResults(1).getResultStream().findFirst().orElse(null);
+                .setParameter("d", com.nsure.common.BusinessTime.today()).setMaxResults(1).getResultStream().findFirst().orElse(null);
     }
 
     private MigrationView view(Migration m) {

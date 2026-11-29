@@ -40,12 +40,14 @@ public class PolicyDocumentService {
     private final DocumentFiles files;
     private final DocumentCustody custody;
     private final com.fasterxml.jackson.databind.ObjectMapper mapper;
+    private final DocumentTemplates templates;
 
     public PolicyDocumentService(EntityManager em, PolicyWorkflow policies, WorkflowHistory history,
             PlatformSecurityContext security, PortfolioService portfolio, DocumentFiles files,
-            DocumentCustody custody, com.fasterxml.jackson.databind.ObjectMapper mapper) {
+            DocumentCustody custody, com.fasterxml.jackson.databind.ObjectMapper mapper, DocumentTemplates templates) {
         this.custody = custody;
         this.mapper = mapper;
+        this.templates = templates;
         this.em = em;
         this.policies = policies;
         this.history = history;
@@ -120,9 +122,11 @@ public class PolicyDocumentService {
         }
         InsurancePolicy policy = policies.policy(ref);
         CustomerAccount customer = customerOf(policy);
-        byte[] pdf = PolicySchedulePdf.render(portfolio.policyView(policy), customer, productOf(policy),
+        PortfolioViews.CoverView view = portfolio.policyView(policy);
+        byte[] pdf = PolicySchedulePdf.render(view, customer, productOf(policy),
                 policies.terms(policy), policies.months(policy),
-                staff.getUsername() + " · PREVIEW, NOT ISSUED", wording(policy.getProduct()));
+                staff.getUsername() + " · PREVIEW, NOT ISSUED", wording(policy.getProduct()),
+                scheduleStatement(policy, view).text());
         return new ClaimDocumentService.StoredFile(policy.getRef() + "-schedule-PREVIEW.pdf", "application/pdf",
                 pdf.length, new org.springframework.core.io.ByteArrayResource(pdf));
     }
@@ -311,9 +315,16 @@ public class PolicyDocumentService {
         ProductVersion terms = policies.terms(policy);
         int months = policies.months(policy);
         List<PolicySchedulePdf.Clause> wording = wording(policy.getProduct());
+        DocumentTemplates.PublishedStatement statement = scheduleStatement(policy, view);
         String wordingVersions = String.join(", ", wording.stream().map(c -> c.ref() + " v" + c.version()).toList());
-        byte[] snapshot = snapshot(policy, view, customer, product, terms, months, wording, generatedBy);
-        byte[] pdf = PolicySchedulePdf.render(view, customer, product, terms, months, generatedBy, wording);
+        String bound = wordingVersions;
+        String fromTemplate = statement.source() == null ? "" : "statement " + statement.source();
+        if (!fromTemplate.isEmpty() && (bound + " · " + fromTemplate).length() <= 500) {
+            bound = bound.isBlank() ? fromTemplate : bound + " · " + fromTemplate;
+        }
+        byte[] snapshot = snapshot(policy, view, customer, product, terms, months, wording, generatedBy, statement.source());
+        byte[] pdf = PolicySchedulePdf.render(view, customer, product, terms, months, generatedBy, wording,
+                statement.text());
 
         String fileName = policy.getRef() + "-schedule-" + LocalDateTime.now().format(FILE_STAMP) + ".pdf";
         String storagePath = files.write(policy.getRef(), "pdf", pdf);
@@ -321,7 +332,7 @@ public class PolicyDocumentService {
         PolicyDocument document = new PolicyDocument(policy.getId(), SCHEDULE_TYPE, fileName, "application/pdf",
                 pdf.length, storagePath, generatedBy, PolicySchedulePdf.LAYOUT_VERSION);
         document.seal(DocumentCustody.sha256(pdf));
-        document.generatedFrom(wordingVersions, policy.getRowVersion(), snapshotPath, DocumentCustody.sha256(snapshot));
+        document.generatedFrom(bound, policy.getRowVersion(), snapshotPath, DocumentCustody.sha256(snapshot));
         try {
             em.persist(document);
             em.flush();
@@ -356,29 +367,54 @@ public class PolicyDocumentService {
                 .orElse(null);
     }
 
-    /** The approved, effective wording clauses for the product, in reference order (NS-SH09A-001). */
+    /** The insurer's locale (en-BW): the language and jurisdiction of the wording its schedules use. */
+    @org.springframework.beans.factory.annotation.Value("${nsure.insurer.locale:en-BW}")
+    private String insurerLocale;
+
+    /**
+     * The approved, effective wording clauses for the product in the insurer's jurisdiction and language, in reference
+     * order (NS-SH09A-001).
+     */
     private List<PolicySchedulePdf.Clause> wording(String product) {
+        java.util.Locale locale = java.util.Locale.forLanguageTag(insurerLocale == null ? "en-BW" : insurerLocale);
+        String language = locale.getLanguage().isBlank() ? "en" : locale.getLanguage();
+        String jurisdiction = locale.getCountry().isBlank() ? "BW" : locale.getCountry();
         @SuppressWarnings("unchecked")
         List<Object[]> rows = em.createNativeQuery("select record_ref, version_no, clause_type, title, body from doc_wording"
                         + " where product = ?1 and status = 'APPROVED' and (effective_from is null or effective_from <= ?2)"
-                        + " order by record_ref")
+                        + " and jurisdiction = ?3 and language = ?4 order by record_ref")
                 .setParameter(1, product)
-                .setParameter(2, java.sql.Date.valueOf(java.time.LocalDate.now()))
+                .setParameter(2, java.sql.Date.valueOf(com.nsure.common.BusinessTime.today()))
+                .setParameter(3, jurisdiction)
+                .setParameter(4, language)
                 .getResultList();
         return rows.stream().map(r -> new PolicySchedulePdf.Clause((String) r[0], ((Number) r[1]).intValue(),
                 (String) r[2], (String) r[3], (String) r[4])).toList();
     }
 
     /** The data the schedule is rendered from, as JSON: kept beside the PDF so the issue can be traced and replayed. */
+    private DocumentTemplates.PublishedStatement scheduleStatement(InsurancePolicy policy, PortfolioViews.CoverView view) {
+        Map<String, String> values = new java.util.LinkedHashMap<>();
+        values.put("policyRef", policy.getRef());
+        values.put("customerName", policy.getCustomerName() == null ? "" : policy.getCustomerName());
+        values.put("customerRef", policy.getCustomerRef() == null ? "" : policy.getCustomerRef());
+        values.put("product", policy.getProduct() == null ? "" : policy.getProduct());
+        values.put("status", policy.getStatus() == null ? "" : policy.getStatus());
+        values.put("sumAssured", view.amount() == null ? "" : PdfReport.money(view.amount()));
+        values.put("premium", view.premium() == null ? "" : PdfReport.money(view.premium()));
+        return templates.statement("SCHEDULE", values);
+    }
+
     private byte[] snapshot(InsurancePolicy policy, PortfolioViews.CoverView view, CustomerAccount customer,
             InsuranceProduct product, ProductVersion terms, int months, List<PolicySchedulePdf.Clause> wording,
-            String generatedBy) {
+            String generatedBy, String statementTemplate) {
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("policyRef", policy.getRef());
         data.put("dataVersion", policy.getRowVersion());
         data.put("takenAt", LocalDateTime.now().toString());
         data.put("issuedBy", generatedBy);
         data.put("layoutVersion", PolicySchedulePdf.LAYOUT_VERSION);
+        data.put("statementTemplate", statementTemplate);
         data.put("policy", view);
         if (customer != null) {
             Map<String, Object> c = new java.util.LinkedHashMap<>();

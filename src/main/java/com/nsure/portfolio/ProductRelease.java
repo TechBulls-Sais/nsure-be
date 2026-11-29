@@ -362,7 +362,7 @@ public class ProductRelease {
         for (ProductConfiguration row : em.createQuery("select c from ProductConfiguration c where c.status = :s",
                 ProductConfiguration.class).setParameter("s", SCHEDULED).getResultList()) {
             LocalDate effective = date(row.getEffectiveOn());
-            if (effective != null && !effective.isAfter(LocalDate.now())) {
+            if (effective != null && !effective.isAfter(com.nsure.common.BusinessTime.today())) {
                 CoverTier tier = row.getPublishedTierId() == null ? null : em.find(CoverTier.class, row.getPublishedTierId());
                 if (tier != null) {
                     tier.putOnSale();
@@ -390,7 +390,7 @@ public class ProductRelease {
         config(ref);
         String label = required(text(body, "label"), "label", 120);
         LocalDate dob = parseDate(text(body, "dateOfBirth"), "dateOfBirth");
-        LocalDate pricedOn = text(body, "pricedOn") == null ? LocalDate.now() : parseDate(text(body, "pricedOn"), "pricedOn");
+        LocalDate pricedOn = text(body, "pricedOn") == null ? com.nsure.common.BusinessTime.today() : parseDate(text(body, "pricedOn"), "pricedOn");
         BigDecimal expected = null;
         if (body.hasNonNull("expectedPremium") && !body.get("expectedPremium").asText().isBlank()) {
             try {
@@ -622,7 +622,7 @@ public class ProductRelease {
             return;
         }
         String basis = ProductRules.text(ProductRules.parse(mapper, row.getRules()), "ageBasis");
-        LocalDate day = on == null ? LocalDate.now() : on;
+        LocalDate day = on == null ? com.nsure.common.BusinessTime.today() : on;
         List<String> problems = new ArrayList<>();
         for (RateTableService.LifeToPrice life : lives) {
             if (life.dateOfBirth() == null) {
@@ -909,7 +909,7 @@ public class ProductRelease {
     private void release(ProductConfiguration row, String actor) {
         ObjectNode rules = ProductRules.parse(mapper, row.getRules());
         LocalDate effective = date(row.getEffectiveOn());
-        boolean due = effective == null || !effective.isAfter(LocalDate.now());
+        boolean due = effective == null || !effective.isAfter(com.nsure.common.BusinessTime.today());
         // Demo conversion (D02 open): a month of waiting period counts as 30 days in the contract terms.
         int waitingDays = row.getWaitingMonths() * 30;
         int maxBeneficiaries = ProductRules.intRule(rules, "maxBeneficiaries") == null ? 5
@@ -945,7 +945,7 @@ public class ProductRelease {
         // Contract terms for new business from the effective date (or today); issued policies keep theirs.
         List<ProductVersion> versions = em.createQuery("select v from ProductVersion v where v.product = :p order by"
                 + " v.versionNo desc", ProductVersion.class).setParameter("p", product.getName()).getResultList();
-        LocalDate from = due ? LocalDate.now() : effective;
+        LocalDate from = due ? com.nsure.common.BusinessTime.today() : effective;
         for (ProductVersion v : versions) {
             if (v.isApproved() && v.getEffectiveFrom().isAfter(from)) {
                 from = v.getEffectiveFrom();
@@ -1069,7 +1069,7 @@ public class ProductRelease {
         row.setName(clip(c.path("name").asText(row.getName()), 100));
         row.setCode(clip(c.path("code").asText(row.getCode()), 20));
         row.setDomain(clip(c.path("domain").asText("Individual Life"), 40));
-        row.setCurrency(clip(c.path("currency").asText("BWP"), 8));
+        row.setCurrency(clip(c.path("currency").asText(com.nsure.common.InsurerCurrency.code()), 8));
         row.setDescription(clip(c.path("description").asText(row.getName()), 500));
         row.setEffectiveOn(clip(c.path("effective").asText("2026-10-01"), 20));
         row.setMinAge(c.path("minAge").asInt(18));

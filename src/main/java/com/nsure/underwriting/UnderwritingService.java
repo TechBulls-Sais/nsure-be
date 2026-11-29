@@ -234,7 +234,7 @@ public class UnderwritingService {
             em.flush();
             for (String[] w : wanted) {
                 requestEvidenceRow(c, c.customerName, w[0], Boolean.parseBoolean(w[1]),
-                        LocalDate.now().plusDays(EVIDENCE_DUE_DAYS), RULES_ACTOR);
+                        com.nsure.common.BusinessTime.today().plusDays(EVIDENCE_DUE_DAYS), RULES_ACTOR);
             }
             if (!wanted.isEmpty()) {
                 c.status = EVIDENCE_PENDING;
@@ -274,7 +274,7 @@ public class UnderwritingService {
     public UnderwritingViews.Summary summary() {
         user("READ_UNDERWRITING");
         List<Case> all = em.createQuery("select c from UwCase c", Case.class).getResultList();
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         return new UnderwritingViews.Summary(
                 all.stream().filter(c -> REFERRED.equals(c.status)).count(),
                 all.stream().filter(c -> EVIDENCE_PENDING.equals(c.status)).count(),
@@ -305,7 +305,7 @@ public class UnderwritingService {
 
     private UnderwritingViews.CaseDetail detail(Case c, AppUser user) {
         boolean clinical = user.hasPermissionTo("UNDERWRITE_APPLICATION");
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<UnderwritingViews.EvidenceView> evidence = evidence(c.ref).stream()
                 .map(e -> new UnderwritingViews.EvidenceView(e.id, e.lifeName, e.requirement, e.restricted, e.status,
                         e.dueDate, EV_REQUESTED.equals(e.status) && e.dueDate.isBefore(today), e.requestedBy,
@@ -350,9 +350,9 @@ public class UnderwritingService {
         requireOpen(c);
         String requirement = required(body, "requirement", 150);
         String life = optional(body, "lifeName");
-        LocalDate due = optional(body, "dueDate") == null ? LocalDate.now().plusDays(EVIDENCE_DUE_DAYS)
+        LocalDate due = optional(body, "dueDate") == null ? com.nsure.common.BusinessTime.today().plusDays(EVIDENCE_DUE_DAYS)
                 : LocalDate.parse(optional(body, "dueDate"));
-        if (due.isBefore(LocalDate.now())) {
+        if (due.isBefore(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("The due date cannot be in the past.");
         }
         // NS-IL02-002: evidence is asked of one insured life on the application when the caller names it.
@@ -512,7 +512,7 @@ public class UnderwritingService {
                 throw new IllegalArgumentException("Say the date the application is postponed until.");
             }
             postponeUntil = LocalDate.parse(until);
-            if (!postponeUntil.isAfter(LocalDate.now())) {
+            if (!postponeUntil.isAfter(com.nsure.common.BusinessTime.today())) {
                 throw new IllegalArgumentException("The postponement date must be in the future.");
             }
         }
@@ -562,12 +562,17 @@ public class UnderwritingService {
                 app.setStatus("Declined");
             }
         }
-        addDecision(c, now);
+        String lifeRef = optional(body, "lifeRef");
+        String benefit = optional(body, "benefit");
+        if (lifeRef != null && lifeRef.length() > 20) {
+            throw new IllegalArgumentException("lifeRef is too long.");
+        }
+        addDecision(c, now, lifeRef, benefit);
         // The timeline names the decision, not its clinical reasons (those stay on the underwriting case).
         logApplication(app, "Underwriting decision", before, decision.replace('_', ' ').toLowerCase(Locale.ROOT)
                 + (ACCEPT_WITH_TERMS.equals(decision) ? ", offer v" + c.offerVersion : "") + " (" + c.ref + ")",
                 user.getUsername());
-        publishDecided(c, user.getUsername());
+        publishDecided(c, user.getUsername(), lifeRef, benefit);
         if (ACCEPT_WITH_TERMS.equals(decision)) {
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("caseRef", c.ref);
@@ -802,7 +807,7 @@ public class UnderwritingService {
             return null;
         }
         RuleSet rules = rulesFor(product);
-        int age = Period.between(dateOfBirth, LocalDate.now()).getYears();
+        int age = Period.between(dateOfBirth, com.nsure.common.BusinessTime.today()).getYears();
         if (age < rules.minEntryAge || age > rules.maxEntryAge) {
             return product + " is open to entry ages " + rules.minEntryAge + "–" + rules.maxEntryAge + "; the life"
                     + " insured is " + age + ".";
@@ -937,11 +942,11 @@ public class UnderwritingService {
      */
     @Transactional
     public Map<String, List<String>> reviewDue(String actor) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<String> reopened = new ArrayList<>();
         for (Case c : em.createQuery("select c from UwCase c where c.decision is not null", Case.class).getResultList()) {
             InsuranceApplication app = application(c);
-            if (Set.of("Issued", "Withdrawn", "Declined").contains(app.getStatus())) {
+            if (Set.of("Issued", "Withdrawn", "Declined", "Expired").contains(app.getStatus())) {
                 continue;
             }
             String why = null;
@@ -1033,7 +1038,7 @@ public class UnderwritingService {
     }
 
     private static boolean expired(Case c) {
-        return c.decisionValidUntil != null && c.decisionValidUntil.isBefore(LocalDate.now());
+        return c.decisionValidUntil != null && c.decisionValidUntil.isBefore(com.nsure.common.BusinessTime.today());
     }
 
     // ── rules and authority (NS-IL02-001/004) ─────────────────────────────────────────────────────
@@ -1292,6 +1297,10 @@ public class UnderwritingService {
     }
 
     private void addDecision(Case c, LocalDateTime now) {
+        addDecision(c, now, null, null);
+    }
+
+    private void addDecision(Case c, LocalDateTime now, String lifeRef, String benefit) {
         Integer last = em.createQuery("select max(d.sequenceNo) from UwDecision d where d.caseRef = :ref",
                 Integer.class).setParameter("ref", c.ref).getSingleResult();
         Decision d = new Decision();
@@ -1307,10 +1316,11 @@ public class UnderwritingService {
         d.decidedBy = c.decidedBy;
         d.decidedAt = now;
         // IL02: the life, the benefit and the evidence (each item's id and status, never clinical notes) it rested on.
-        d.lifeRef = c.customerRef;
+        d.lifeRef = lifeRef == null || lifeRef.isBlank() ? c.customerRef : lifeRef.trim();
         InsuranceApplication app = em.createQuery("select a from InsuranceApplication a where a.ref = :ref",
                 InsuranceApplication.class).setParameter("ref", c.applicationRef).getResultStream().findFirst().orElse(null);
-        d.benefit = clip(c.product + (app != null && app.getTier() != null ? " · " + app.getTier() : ""), 200);
+        d.benefit = benefit != null && !benefit.isBlank() ? clip(benefit, 200)
+                : clip(c.product + (app != null && app.getTier() != null ? " · " + app.getTier() : ""), 200);
         d.sumAssured = c.sumAssured;
         List<String> basis = em.createQuery("select e from UwEvidence e where e.caseRef = :ref order by e.id",
                         Evidence.class).setParameter("ref", c.ref).getResultStream()
@@ -1321,10 +1331,20 @@ public class UnderwritingService {
     }
 
     private void publishDecided(Case c, String actor) {
+        publishDecided(c, actor, null, null);
+    }
+
+    private void publishDecided(Case c, String actor, String lifeRef, String benefit) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("caseRef", c.ref);
         data.put("applicationRef", c.applicationRef);
         data.put("customerRef", c.customerRef == null ? "" : c.customerRef);
+        if (lifeRef != null && !lifeRef.isBlank()) {
+            data.put("lifeRef", lifeRef.trim());
+        }
+        if (benefit != null && !benefit.isBlank()) {
+            data.put("benefit", benefit.trim());
+        }
         data.put("product", c.product);
         data.put("decision", c.decision);
         data.put("decidedBy", c.decidedBy);
@@ -1342,7 +1362,7 @@ public class UnderwritingService {
             return main;
         }
         return customer.getDateOfBirth() == null ? null
-                : Period.between(customer.getDateOfBirth(), LocalDate.now()).getYears();
+                : Period.between(customer.getDateOfBirth(), com.nsure.common.BusinessTime.today()).getYears();
     }
 
     private BigDecimal exposureOf(String customerRef) {
@@ -1581,7 +1601,7 @@ public class UnderwritingService {
     private static String required(JsonNode body, String field, int max) {
         String value = optional(body, field);
         if (value == null) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return clip(value, max);
     }

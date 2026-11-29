@@ -81,7 +81,7 @@ public class Instalment {
         this.periodEnd = periodEnd;
         this.dueDate = periodStart;
         this.billedAmount = billedAmount;
-        this.currency = "BWP";
+        this.currency = com.nsure.common.InsurerCurrency.code();
         this.purpose = purpose;
         this.status = DUE;
         this.createdBy = createdBy;

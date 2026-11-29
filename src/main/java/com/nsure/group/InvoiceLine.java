@@ -64,6 +64,7 @@ public class InvoiceLine {
         this.memberKey = member.getMemberKey();
         this.memberName = member.fullName();
         this.categoryCode = member.getCategory().getCode();
+        this.benefitCode = this.categoryCode;
         this.acceptedCover = member.getAcceptedCover();
         this.ratePerMille = ratePerMille;
         this.daysCovered = daysCovered;
@@ -77,8 +78,13 @@ public class InvoiceLine {
             BigDecimal ratePerMille, int daysCovered, int daysInPeriod, BigDecimal premium) {
         this(invoice, member, ratePerMille, daysCovered, daysInPeriod, premium);
         this.categoryCode = categoryCode;
+        this.benefitCode = categoryCode;
         this.acceptedCover = acceptedCover;
     }
+
+    /** The benefit this line charges (the category, until a member carries more than one benefit). */
+    @Column(name = "benefit_code", length = 40)
+    private String benefitCode;
 
     /** What the sponsor has paid against this member's line (member-level allocation, NS-GL05-003). */
     @Column(name = "paid_amount", nullable = false, precision = 15, scale = 2)

@@ -29,11 +29,13 @@ public class EvidenceController {
     static final int MAX_EXPORT = 10000;
 
     public record EvidenceView(long sequenceNo, LocalDateTime occurredAt, String actor, String action,
-            String entityType, String entityRef, String reason, String correlationId, String hash) {
+            String entityType, String entityRef, String reason, String correlationId, String hash, String actorRole,
+            String channel, String beforeState, String afterState, String approvalRef) {
 
         static EvidenceView of(AuditEvidence e) {
             return new EvidenceView(e.getSequenceNo(), e.getOccurredAt(), e.getActor(), e.getAction(),
-                    e.getEntityType(), e.getEntityRef(), e.getReason(), e.getCorrelationId(), e.getHash());
+                    e.getEntityType(), e.getEntityRef(), e.getReason(), e.getCorrelationId(), e.getHash(),
+                    e.getActorRole(), e.getChannel(), e.getBeforeState(), e.getAfterState(), e.getApprovalRef());
         }
     }
 
@@ -71,7 +73,8 @@ public class EvidenceController {
         List<AuditEvidence> rows = chain.search(entityType, entityRef, actor, start(from), end(to), MAX_EXPORT,
                 MAX_EXPORT);
         StringBuilder csv = new StringBuilder(
-                "sequence_no,occurred_at,actor,action,entity_type,entity_ref,reason,correlation_id,hash\r\n");
+                "sequence_no,occurred_at,actor,action,entity_type,entity_ref,reason,correlation_id,hash,actor_role,"
+                        + "channel,before_state,after_state,approval_ref\r\n");
         for (AuditEvidence e : rows) {
             csv.append(e.getSequenceNo()).append(',')
                     .append(cell(String.valueOf(e.getOccurredAt()))).append(',')
@@ -81,7 +84,12 @@ public class EvidenceController {
                     .append(cell(e.getEntityRef())).append(',')
                     .append(cell(e.getReason())).append(',')
                     .append(cell(e.getCorrelationId())).append(',')
-                    .append(cell(e.getHash())).append("\r\n");
+                    .append(cell(e.getHash())).append(',')
+                    .append(cell(e.getActorRole())).append(',')
+                    .append(cell(e.getChannel())).append(',')
+                    .append(cell(e.getBeforeState())).append(',')
+                    .append(cell(e.getAfterState())).append(',')
+                    .append(cell(e.getApprovalRef())).append("\r\n");
         }
         List<String> filters = new ArrayList<>();
         addFilter(filters, "type", entityType);
@@ -91,7 +99,7 @@ public class EvidenceController {
         addFilter(filters, "to", to == null ? null : to.toString());
         chain.record(user.getUsername(), "Exported audit evidence", "Audit evidence", null,
                 rows.size() + " record(s)" + (filters.isEmpty() ? "" : "; " + String.join(", ", filters)));
-        String name = "audit-evidence-" + LocalDate.now() + ".csv";
+        String name = "audit-evidence-" + com.nsure.common.BusinessTime.today() + ".csv";
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(name).build()
                         .toString())
@@ -104,6 +112,29 @@ public class EvidenceController {
     public EvidenceChain.Verification verify() {
         security.authenticatedUser().validateHasPermissionTo("READ_AUDIT");
         return chain.verify();
+    }
+
+    /** NS-SH11-005: the retention rule for audit evidence and what it means for the records held now. */
+    public record RetentionView(int retentionYears, LocalDateTime oldestRecord, LocalDate oldestKeptUntil,
+            boolean appendOnly, String rule) {
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${nsure.audit.retention-years:10}")
+    private int retentionYears;
+
+    /**
+     * NS-SH11-005: audit evidence is kept for {@code nsure.audit.retention-years} (demo 10) from when it was recorded.
+     * Nothing in the application deletes it, before or after; archiving past retention is an approved operations task.
+     */
+    @GetMapping("/retention")
+    public RetentionView retention() {
+        security.authenticatedUser().validateHasPermissionTo("READ_AUDIT");
+        java.util.List<AuditEvidence> oldest = chain.oldest(1);
+        LocalDateTime first = oldest.isEmpty() ? null : oldest.get(0).getOccurredAt();
+        return new RetentionView(retentionYears, first,
+                first == null ? null : first.toLocalDate().plusYears(retentionYears), true,
+                "Kept for " + retentionYears + " years from the day each record was made; never edited or deleted by"
+                        + " the application. Archiving after that is an approved operations task.");
     }
 
     private static LocalDateTime start(LocalDate from) {

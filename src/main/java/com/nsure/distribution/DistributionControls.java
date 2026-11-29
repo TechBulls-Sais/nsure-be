@@ -220,7 +220,7 @@ public class DistributionControls {
         if (clawback < 0 || clawback > 60) {
             throw new IllegalArgumentException("clawbackMonths must be a number of months from 0 to 60.");
         }
-        LocalDate from = LocalDate.now();
+        LocalDate from = com.nsure.common.BusinessTime.today();
         if (body.hasNonNull("effectiveFrom") && !body.get("effectiveFrom").asText().isBlank()) {
             try {
                 from = LocalDate.parse(body.get("effectiveFrom").asText().trim());
@@ -274,7 +274,7 @@ public class DistributionControls {
 
     private DistributionViews.PaymentBatchView view(CommissionPaymentBatch b) {
         List<DistributionViews.BankLine> lines = statements(b).stream().map(s -> {
-            Agreement agreement = CommissionEventHandler.activeAgreement(em, s.getIntermediary(), LocalDate.now())
+            Agreement agreement = CommissionEventHandler.activeAgreement(em, s.getIntermediary(), com.nsure.common.BusinessTime.today())
                     .orElse(null);
             return new DistributionViews.BankLine(s.getRef(), s.getIntermediary().getRef(), s.getIntermediary().getName(),
                     agreement == null ? null : agreement.getBankName(),
@@ -336,7 +336,7 @@ public class DistributionControls {
     private static String required(JsonNode body, String field, int min, int max) {
         String value = body == null || !body.hasNonNull(field) ? "" : body.get(field).asText().trim();
         if (value.length() < min || value.length() > max) {
-            throw new IllegalArgumentException(field + " is required (" + min + " to " + max + " characters).");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required (" + min + " to " + max + " characters).");
         }
         return value;
     }

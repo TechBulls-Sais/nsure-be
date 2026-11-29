@@ -44,7 +44,7 @@ public class BillingService {
         this.outbox = outbox;
         this.references = references;
         this.calendar = calendar;
-        this.currency = currency == null || currency.isBlank() ? "BWP" : currency.trim();
+        this.currency = currency == null || currency.isBlank() ? com.nsure.common.InsurerCurrency.code() : currency.trim();
     }
 
     // ── schedule ─────────────────────────────────────────────────────────────────────────────────
@@ -96,7 +96,7 @@ public class BillingService {
         Instalment instalment = instalmentFor(policy, start, end, purpose, actor);
         BigDecimal outstanding = outstanding(instalment);
         if (amount.signum() <= 0 || amount.compareTo(outstanding) >= 0) {
-            throw new IllegalArgumentException("A part payment must be more than zero and less than the BWP "
+            throw new IllegalArgumentException("A part payment must be more than zero and less than the " + com.nsure.common.InsurerCurrency.code() + " "
                     + outstanding.toPlainString() + " outstanding on " + instalment.getRef() + ".");
         }
         return allocate(instalment, Allocation.SUSPENSE, suspenseRef, amount, actor);
@@ -116,7 +116,7 @@ public class BillingService {
         Instalment instalment = byRef(instalmentRef);
         BigDecimal after = outstanding(instalment).add(amount);
         if (after.signum() < 0) {
-            throw new IllegalArgumentException("That would leave BWP " + after.toPlainString() + " owed on "
+            throw new IllegalArgumentException("That would leave " + com.nsure.common.InsurerCurrency.code() + " " + after.toPlainString() + " owed on "
                     + instalmentRef + "; an adjustment cannot make an instalment owe less than nothing.");
         }
         Adjustment adjustment = new Adjustment(references.next("ADJ-", 6, () -> 0L), instalment, amount, reason, actor);
@@ -161,7 +161,7 @@ public class BillingService {
         }
         BigDecimal room = outstanding(to);
         if (room.compareTo(allocation.getAmount()) < 0) {
-            return "Instalment " + to.getRef() + " has BWP " + room.toPlainString() + " outstanding, less than the BWP "
+            return "Instalment " + to.getRef() + " has " + com.nsure.common.InsurerCurrency.code() + " " + room.toPlainString() + " outstanding, less than the " + com.nsure.common.InsurerCurrency.code() + " "
                     + allocation.getAmount().toPlainString() + " being moved.";
         }
         return null;
@@ -239,13 +239,13 @@ public class BillingService {
                 .setParameter("suspense", InboundMessage.SUSPENSE).setParameter("ref", policyRef)
                 .setParameter("mention", "%\"" + policyRef + "\"%")
                 .getResultStream()
-                .forEach(m -> found.add("Receipt " + m.getProviderRef() + " (BWP " + m.getAmount().toPlainString()
+                .forEach(m -> found.add("Receipt " + m.getProviderRef() + " (" + com.nsure.common.InsurerCurrency.code() + " " + m.getAmount().toPlainString()
                         + ") is in suspense"));
         em.createQuery("select c from CollectionInstruction c where c.policyRef = :ref and c.status in :waiting",
                         CollectionInstruction.class)
                 .setParameter("ref", policyRef).setParameter("waiting", CollectionInstruction.AWAITING_BANK)
                 .getResultStream()
-                .forEach(c -> found.add("Collection " + c.getRef() + " (BWP " + c.getAmount().toPlainString()
+                .forEach(c -> found.add("Collection " + c.getRef() + " (" + com.nsure.common.InsurerCurrency.code() + " " + c.getAmount().toPlainString()
                         + ") is " + c.getStatus().toLowerCase() + " at the bank"));
         return found;
     }
@@ -262,7 +262,7 @@ public class BillingService {
     public CollectionsViews.AccountView account(InsurancePolicy policy, int months) {
         List<Instalment> instalments = em.createQuery("select i from Instalment i where i.policyRef = :ref"
                 + " order by i.periodStart", Instalment.class).setParameter("ref", policy.getRef()).getResultList();
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         LocalDate paidTo = null;
         boolean contiguous = true;
         BigDecimal arrears = BigDecimal.ZERO;
@@ -362,7 +362,7 @@ public class BillingService {
         if (policyRef != null && !policyRef.isBlank()) {
             query.setParameter("policy", policyRef.trim());
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         return query.setMaxResults(Math.max(1, Math.min(limit, 500))).getResultStream().map(row -> {
             Instalment i = (Instalment) row[0];
             BigDecimal allocated = money(row[1]);

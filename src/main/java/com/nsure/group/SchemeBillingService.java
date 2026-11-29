@@ -78,9 +78,23 @@ public class SchemeBillingService {
             return records.invoiceView(existing);
         }
 
+        int months = switch (scheme.getBillingFrequency() == null ? "MONTHLY" : scheme.getBillingFrequency()) {
+            case "QUARTERLY" -> 3;
+            case "SEMI_ANNUAL" -> 6;
+            case "ANNUAL" -> 12;
+            default -> 1;
+        };
         LocalDate start = period.atDay(1);
-        LocalDate end = period.atEndOfMonth();
-        int daysInPeriod = period.lengthOfMonth();
+        LocalDate end = period.plusMonths(months - 1L).atEndOfMonth();
+        Long overlap = em.createQuery("select count(i) from SchemeInvoice i where i.scheme = :scheme"
+                        + " and i.periodStart <= :end and i.periodEnd >= :start", Long.class)
+                .setParameter("scheme", scheme).setParameter("start", start).setParameter("end", end)
+                .getSingleResult();
+        if (overlap != null && overlap > 0) {
+            throw new com.nsure.common.exception.ConflictException("Scheme " + schemeRef
+                    + " already has an invoice covering " + start + " to " + end + ".");
+        }
+        int daysInPeriod = (int) ChronoUnit.DAYS.between(start, end) + 1;
         List<SchemeMember> members = em.createQuery("select m from SchemeMember m join fetch m.category"
                         + " where m.scheme = :scheme and m.joinDate <= :end"
                         + " and (m.exitDate is null or m.exitDate >= :start)"
@@ -126,6 +140,7 @@ public class SchemeBillingService {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("schemeRef", scheme.getRef());
         data.put("schemeName", scheme.getName());
+        data.put("product", "Group Life");
         data.put("invoiceRef", invoice.getRef());
         data.put("period", invoice.getPeriod());
         data.put("policyYear", invoice.getPolicyYear());
@@ -141,7 +156,7 @@ public class SchemeBillingService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> arrears() {
         security.authenticatedUser().validateHasPermissionTo("READ_SCHEME");
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<SchemeInvoice> owed = em.createQuery("select i from SchemeInvoice i join fetch i.scheme"
                         + " where i.outstanding > 0 and i.periodEnd < :today order by i.periodEnd, i.id", SchemeInvoice.class)
                 .setParameter("today", today).getResultList();
@@ -264,5 +279,58 @@ public class SchemeBillingService {
         outbox.publish(Events.SPONSOR_RECEIPT_ALLOCATED, receipt.getRef(), data, user.getUsername());
         em.flush();
         return new GroupViews.ReceiptAllocationView(GroupRecords.receiptView(receipt), records.invoiceView(invoice));
+    }
+
+    /**
+     * NS-GL05-004: members whose invoice line is still unpaid after the period ended. Scheme arrears stay as they are;
+     * this is the member's own share.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> memberArrears() {
+        security.authenticatedUser().validateHasPermissionTo("READ_SCHEME");
+        LocalDate today = com.nsure.common.BusinessTime.today();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (InvoiceLine line : em.createQuery("select l from InvoiceLine l join fetch l.invoice i"
+                        + " where i.periodEnd < :today and l.paidAmount < l.premium order by i.periodEnd, l.memberKey",
+                        InvoiceLine.class).setParameter("today", today).getResultList()) {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("memberId", line.getMemberId());
+            v.put("memberKey", line.getMemberKey());
+            v.put("memberName", line.getMemberName());
+            v.put("invoiceRef", line.getInvoice().getRef());
+            v.put("schemeRef", line.getInvoice().getScheme().getRef());
+            v.put("owed", line.getPremium().subtract(line.getPaidAmount()));
+            v.put("periodEnd", line.getInvoice().getPeriodEnd());
+            out.add(v);
+        }
+        return out;
+    }
+
+    /** Suspends a member who still owes a line. Someone else can reactivate them from the member record. */
+    @Transactional
+    public Map<String, Object> suspendForArrears(Long memberId, JsonNode body) {
+        AppUser user = security.authenticatedUser();
+        user.validateHasPermissionTo("BILL_SCHEME");
+        SchemeMember member = em.find(SchemeMember.class, memberId, LockModeType.PESSIMISTIC_WRITE);
+        if (member == null) {
+            throw new NotFoundException("Member " + memberId + " not found");
+        }
+        LocalDate today = com.nsure.common.BusinessTime.today();
+        boolean owes = em.createQuery("select count(l) from InvoiceLine l join l.invoice i"
+                        + " where l.memberId = :id and i.periodEnd < :today and l.paidAmount < l.premium", Long.class)
+                .setParameter("id", memberId).setParameter("today", today).getSingleResult() > 0;
+        if (!owes) {
+            throw new IllegalArgumentException(member.fullName() + " has no unpaid premium after the billing period.");
+        }
+        if (!SchemeMember.SUSPENDED.equals(member.getStatus())) {
+            member.suspend(com.nsure.common.BusinessTime.today());
+        }
+        String reason = body == null ? "" : body.path("reason").asText("").trim();
+        Map<String, Object> v = new LinkedHashMap<>();
+        v.put("memberId", member.getId());
+        v.put("status", member.getStatus());
+        v.put("reason", reason.isEmpty() ? "Unpaid member premium" : reason);
+        v.put("suspendedBy", user.getUsername());
+        return v;
     }
 }

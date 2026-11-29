@@ -235,7 +235,7 @@ class ClaimDocumentApiTest {
                 .andReturn().getResponse().getContentAsByteArray();
         try (org.apache.pdfbox.pdmodel.PDDocument doc = org.apache.pdfbox.Loader.loadPDF(pdf)) {
             String text = new org.apache.pdfbox.text.PDFTextStripper().getText(doc);
-            assertThat(text).contains("Claim summary", claim, "Refilwe Moagi", "Rejected",
+            assertThat(text).contains("Claim summary", "This claim summary records", claim, "Refilwe Moagi", "Rejected",
                     "Event before cover -> not covered", "Death certificate", "certificate.pdf", "1. The claim",
                     "3. Checks", "The policy was active", "No payment was made, because the claim was rejected",
                     "7. Timeline", "If you disagree with this decision", "Page 1 of");
@@ -398,15 +398,19 @@ class ClaimDocumentApiTest {
         assertThat(JsonPath.<java.util.List<Boolean>>read(found, "$.documents[?(@.ownerRef == '" + claim
                 + "')].contentMatch")).containsOnly(true);
 
-        // Indexed by party, record, class and date.
+        // Indexed by party, record, class and date. The stored day is taken from the document itself, so the
+        // check does not depend on the computer's calendar day differing from the timestamp read back.
+        String storedOn = JsonPath.<java.util.List<String>>read(found, "$.documents[?(@.ownerRef == '" + claim
+                + "')].uploadedAt").get(0).substring(0, 10);
         mockMvc.perform(get("/ops/documents").param("customerRef", customerRef).param("documentClass", "Claim evidence")
-                        .param("from", LocalDate.now().toString()).with(signedIn("assessor", "password")))
+                        .param("from", storedOn).with(signedIn("assessor", "password")))
                 .andExpect(jsonPath("$.documents.length()").value(1))
                 .andExpect(jsonPath("$.documents[0].ownerRef").value(claim))
                 .andExpect(jsonPath("$.documents[0].customerRef").value(customerRef))
                 .andExpect(jsonPath("$.documents[0].classification").value("Confidential"))
                 .andExpect(jsonPath("$.documents[0].retentionPolicy").value("Claim evidence: 7 years from storage"));
-        mockMvc.perform(get("/ops/documents").param("ownerRef", claim).param("to", LocalDate.now().minusDays(1).toString())
+        mockMvc.perform(get("/ops/documents").param("ownerRef", claim)
+                        .param("to", LocalDate.parse(storedOn).minusDays(1).toString())
                         .with(signedIn("assessor", "password")))
                 .andExpect(jsonPath("$.documents.length()").value(0));
 

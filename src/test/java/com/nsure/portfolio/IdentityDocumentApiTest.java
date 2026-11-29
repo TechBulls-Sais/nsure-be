@@ -91,6 +91,23 @@ class IdentityDocumentApiTest {
         mockMvc.perform(get("/portfolio/customers/" + ref + "/identity-documents")
                         .with(signedIn("lorato.upload", "password123")))
                 .andExpect(status().isForbidden());
+
+        // §09-DOCUMENT: a newer Omang supersedes the earlier one, which stays on record with the reason.
+        upload("lorato.upload", "omang-new.pdf", PDF, "Omang").andExpect(status().isOk());
+        String again = mockMvc.perform(get("/portfolio/document-quarantine").with(signedIn("onboarding", "password")))
+                .andReturn().getResponse().getContentAsString();
+        Integer second = ((List<Integer>) JsonPath.read(again, "$[?(@.ownerRef == '" + ref
+                + "' && @.status == 'PENDING')].id")).get(0);
+        mockMvc.perform(post("/portfolio/document-quarantine/" + second + "/release")
+                        .with(signedIn("onboarding", "password")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\":\"Renewed Omang matches the record\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/portfolio/customers/" + ref + "/identity-documents").with(signedIn("onboarding", "password")))
+                .andExpect(jsonPath("$[0].fileName").value("omang-new.pdf"))
+                .andExpect(jsonPath("$[0].state").value("CURRENT"))
+                .andExpect(jsonPath("$[1].id").value(id))
+                .andExpect(jsonPath("$[1].state").value("SUPERSEDED"))
+                .andExpect(jsonPath("$[1].note").value(org.hamcrest.Matchers.containsString("Replaced by a newer Omang")));
     }
 
     @Test

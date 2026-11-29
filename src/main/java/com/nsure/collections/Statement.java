@@ -36,6 +36,22 @@ public class Statement {
     @Column(name = "uploaded_at", nullable = false)
     private LocalDateTime uploadedAt;
 
+    /** §11-BATCH-CONTRACT: present when the statement arrived with a manifest. */
+    @Column(name = "schema_version", length = 40)
+    private String schemaVersion;
+
+    @Column(length = 80)
+    private String source;
+
+    @Column(name = "external_batch_id", length = 80)
+    private String externalBatchId;
+
+    @Column(length = 64)
+    private String checksum;
+
+    @Column(name = "control_total", precision = 18, scale = 2)
+    private java.math.BigDecimal controlTotal;
+
     protected Statement() {
     }
 
@@ -74,5 +90,30 @@ public class Statement {
 
     public LocalDateTime getUploadedAt() {
         return uploadedAt;
+    }
+
+    public String getSchemaVersion() {
+        return schemaVersion;
+    }
+
+    public String getSource() {
+        return source;
+    }
+
+    public String getExternalBatchId() {
+        return externalBatchId;
+    }
+
+    public String getChecksum() {
+        return checksum;
+    }
+
+    void manifest(String schemaVersion, String source, String externalBatchId, String checksum,
+            java.math.BigDecimal controlTotal) {
+        this.schemaVersion = schemaVersion;
+        this.source = source;
+        this.externalBatchId = externalBatchId;
+        this.checksum = checksum;
+        this.controlTotal = controlTotal;
     }
 }

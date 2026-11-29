@@ -1,0 +1,117 @@
+databaseChangeLog:
+  - changeSet:
+      id: 232-remaining-audit-gaps
+      author: nsure
+      comment: >
+        Remaining engineering gaps from the 28 Nov 2026 requirements audit. Organisation parties (NS-SH01-001).
+        Beneficiary party link (NS-IL01-002). Census execution checkpoints (NS-GL04-006). Commission splits
+        (NS-SH06-004). Cover episodes separate from the contract status (NS-IL03-001/006). Claim benefit lines and
+        payees, including an income-protection due date (NS-SH05-003/006). Staff portfolio scope (NS-SH11-002).
+        Per-benefit code on a scheme invoice line (NS-GL05-001).
+      changes:
+        - addColumn:
+            tableName: ins_customer
+            columns:
+              - column:
+                  name: party_kind
+                  type: varchar(20)
+                  defaultValue: PERSON
+                  constraints: {nullable: false}
+        - addColumn:
+            tableName: ins_policy_beneficiary
+            columns:
+              - column: {name: party_ref, type: varchar(20)}
+        - addColumn:
+            tableName: grp_invoice_line
+            columns:
+              - column: {name: benefit_code, type: varchar(40)}
+        - createTable:
+            tableName: grp_census_checkpoint
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: batch_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: phase, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: last_line, type: int, constraints: {nullable: false}}
+              - column: {name: note, type: varchar(300)}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: grp_census_checkpoint
+            indexName: ix_grp_census_checkpoint_batch
+            columns:
+              - column: {name: batch_ref}
+        - createTable:
+            tableName: dist_commission_split
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: intermediary_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: share_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: effective_from, type: date, constraints: {nullable: false}}
+              - column: {name: effective_to, type: date}
+              - column: {name: recorded_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: dist_commission_split
+            indexName: ix_dist_commission_split_policy
+            columns:
+              - column: {name: policy_ref}
+        - createTable:
+            tableName: pol_cover_episode
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: life_ref, type: varchar(20)}
+              - column: {name: benefit_code, type: varchar(40)}
+              - column: {name: cover_status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: contract_status, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: started_on, type: date, constraints: {nullable: false}}
+              - column: {name: ended_on, type: date}
+              - column: {name: reason, type: varchar(200)}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: pol_cover_episode
+            indexName: ix_pol_cover_episode_policy
+            columns:
+              - column: {name: policy_ref}
+        - createTable:
+            tableName: pol_rider
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: rider_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: monthly_premium, type: 'decimal(12,2)', constraints: {nullable: false}}
+              - column: {name: cover_amount, type: 'decimal(19,2)'}
+              - column: {name: effective_from, type: date, constraints: {nullable: false}}
+              - column: {name: endorsement_ref, type: varchar(20)}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - createTable:
+            tableName: clm_benefit_line
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: claim_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: line_no, type: int, constraints: {nullable: false}}
+              - column: {name: benefit, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: amount, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: payee_name, type: varchar(200)}
+              - column: {name: payee_account, type: varchar(80)}
+              - column: {name: due_date, type: date}
+              - column: {name: recorded_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: clm_benefit_line
+            indexName: ix_clm_benefit_line_claim
+            columns:
+              - column: {name: claim_ref}
+        - createTable:
+            tableName: sec_staff_scope
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: username, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: scope_kind, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: scope_ref, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: recorded_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - addUniqueConstraint:
+            tableName: sec_staff_scope
+            columnNames: username, scope_kind, scope_ref
+            constraintName: uk_sec_staff_scope

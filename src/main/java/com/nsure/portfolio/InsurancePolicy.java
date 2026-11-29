@@ -48,6 +48,39 @@ public class InsurancePolicy extends CoverRecord implements TieredCover {
     @Column(name = "terminated_on")
     private LocalDate terminatedOn;
 
+    /** §09-POLICY: the state a pending reinstatement returns to if declined (Active - No Cover or Lapsed). */
+    @Column(name = "reinstate_from", length = 40)
+    private String reinstateFrom;
+
+    /** Who asked to reinstate a lapsed policy; someone else decides it. */
+    @Column(name = "reinstate_requested_by", length = 100)
+    private String reinstateRequestedBy;
+
+    /** §10-ISSUE: the inception date asked for at issue; cover starts on it or on the first premium, whichever is later. */
+    @Column(name = "requested_inception_date")
+    private LocalDate requestedInceptionDate;
+
+    public LocalDate getRequestedInceptionDate() {
+        return requestedInceptionDate;
+    }
+
+    public void setRequestedInceptionDate(LocalDate requestedInceptionDate) {
+        this.requestedInceptionDate = requestedInceptionDate;
+    }
+
+    public String getReinstateFrom() {
+        return reinstateFrom;
+    }
+
+    public String getReinstateRequestedBy() {
+        return reinstateRequestedBy;
+    }
+
+    void reinstatementRequested(String from, String requestedBy) {
+        this.reinstateFrom = from;
+        this.reinstateRequestedBy = requestedBy;
+    }
+
     public String getPayerName() {
         return payerName;
     }

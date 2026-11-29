@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -133,6 +134,10 @@ public class CommissionEventHandler implements DomainEventHandler {
                     + agreement.getVersion() + " of " + intermediary.getName() + " does not cover " + premium.product(),
                     intermediary.getRef());
         }
+        Outcome split = splitAccrual(premium, correlationId);
+        if (split != null) {
+            return split;
+        }
         Optional<CommissionRule> rule = ruleInForce(em, premium.product(), intermediary.getType(), premium.date());
         if (rule.isEmpty()) {
             return new Outcome(null, CommissionException.NO_RULE, "No commission rule for " + premium.product() + " and "
@@ -143,11 +148,11 @@ public class CommissionEventHandler implements DomainEventHandler {
         BigDecimal amount = premium.amount().multiply(rate).divide(HUNDRED, 2, RoundingMode.HALF_UP);
         String trace = rate.toPlainString() + "% " + premium.basis().toLowerCase() + " rate of rule #"
                 + rule.get().getId() + " (" + premium.product() + ", " + intermediary.getType().toLowerCase()
-                + ", from " + rule.get().getEffectiveFrom() + ") × collected premium BWP "
+                + ", from " + rule.get().getEffectiveFrom() + ") × collected premium " + com.nsure.common.InsurerCurrency.code() + " "
                 + premium.amount().toPlainString() + " on " + premium.date()
                 + (premium.receiptRef() == null ? "" : " (receipt " + premium.receiptRef() + ")")
                 + (agreement == null ? "" : " under " + agreement.getRef() + " v" + agreement.getVersion())
-                + " = BWP " + amount.toPlainString();
+                + " = " + com.nsure.common.InsurerCurrency.code() + " " + amount.toPlainString();
         Commission line = Commission.accrual(intermediary, premium.policyRef(), premium.product(), premium.eventId(),
                 premium.amount(), rate, amount)
                 .traced(premium.receiptRef(), rule.get().getId(), premium.basis(), trace, premium.date(),
@@ -261,6 +266,69 @@ public class CommissionEventHandler implements DomainEventHandler {
             data.put("receiptRef", line.getReceiptRef());
         }
         outbox.publish(type, line.getRef(), data, ACTOR, correlationId);
+    }
+
+    /**
+     * NS-SH06-004: when the policy has a split in force, each share is its own accrual. Null when there is no split,
+     * so the single assignee is paid as before.
+     */
+    private Outcome splitAccrual(Premium premium, String correlationId) {
+        List<CommissionSplit> splits = em.createQuery("select s from CommissionSplit s where s.policyRef = :ref"
+                        + " and s.effectiveFrom <= :day and (s.effectiveTo is null or s.effectiveTo >= :day) order by s.id",
+                        CommissionSplit.class)
+                .setParameter("ref", premium.policyRef()).setParameter("day", premium.date()).getResultList();
+        if (splits.isEmpty()) {
+            return null;
+        }
+        record Share(Intermediary intermediary, CommissionRule rule, BigDecimal percent) {
+        }
+        List<Share> shares = new ArrayList<>();
+        for (CommissionSplit split : splits) {
+            Intermediary payee = em.createQuery("select i from Intermediary i where i.ref = :ref", Intermediary.class)
+                    .setParameter("ref", split.getIntermediaryRef()).getResultStream().findFirst().orElse(null);
+            if (payee == null) {
+                return new Outcome(null, CommissionException.NO_ASSIGNMENT, "Split names unknown intermediary "
+                        + split.getIntermediaryRef(), split.getIntermediaryRef());
+            }
+            Agreement agreement = activeAgreement(em, payee, premium.date()).orElse(null);
+            if (agreement != null && !agreement.covers(premium.product())) {
+                return new Outcome(null, CommissionException.NOT_IN_AGREEMENT, "Agreement " + agreement.getRef()
+                        + " of " + payee.getName() + " does not cover " + premium.product(), payee.getRef());
+            }
+            Optional<CommissionRule> rule = ruleInForce(em, premium.product(), payee.getType(), premium.date());
+            if (rule.isEmpty()) {
+                return new Outcome(null, CommissionException.NO_RULE, "No commission rule for " + premium.product()
+                        + " and " + payee.getType().toLowerCase() + "s in force on " + premium.date(), payee.getRef());
+            }
+            shares.add(new Share(payee, rule.get(), split.getSharePercent()));
+        }
+        List<BigDecimal> portions = new ArrayList<>();
+        for (Share share : shares) {
+            BigDecimal rate = Commission.INITIAL.equals(premium.basis()) ? share.rule().getInitialRatePercent()
+                    : share.rule().getRenewalRatePercent();
+            BigDecimal full = premium.amount().multiply(rate).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+            portions.add(full.multiply(share.percent()).divide(HUNDRED, 2, RoundingMode.HALF_UP));
+        }
+        Commission first = null;
+        for (int i = 0; i < shares.size(); i++) {
+            Share share = shares.get(i);
+            BigDecimal rate = Commission.INITIAL.equals(premium.basis()) ? share.rule().getInitialRatePercent()
+                    : share.rule().getRenewalRatePercent();
+            String source = i == 0 ? premium.eventId() : premium.eventId() + "#S" + i;
+            String trace = share.percent().toPlainString() + "% split of " + rate.toPlainString() + "% "
+                    + premium.basis().toLowerCase() + " rate × premium " + premium.amount().toPlainString();
+            Commission line = Commission.accrual(share.intermediary(), premium.policyRef(), premium.product(), source,
+                    premium.amount(), rate, portions.get(i))
+                    .traced(premium.receiptRef(), share.rule().getId(), premium.basis(), trace, premium.date(), null);
+            em.persist(line);
+            em.flush();
+            line.numbered();
+            publish(Events.COMMISSION_ACCRUED, line, portions.get(i), correlationId);
+            if (first == null) {
+                first = line;
+            }
+        }
+        return new Outcome(first, null, null, first.getIntermediary().getRef());
     }
 
     private boolean exists(String sourceEventId) {

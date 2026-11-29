@@ -402,7 +402,7 @@ public class GroupCreditService {
         l.premiumBasis = terms.premiumBasis;
         l.ratePerMille = legacyRate != null ? legacyRate : terms.ratePerMille;
         List<String> refer = new ArrayList<>();
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         if (V2.equals(version)) {
             String idNumber = row.path("borrowerIdNumber").asText("").replaceAll("\\s+", "").toUpperCase(Locale.ROOT);
             if (idNumber.isEmpty()) {
@@ -590,11 +590,11 @@ public class GroupCreditService {
             l.coverAmount = coverAmount;
             l.note = ("Accepted by " + user.getUsername() + ": " + note);
             activate(l, terms, "UW", user.getUsername());
-            event(l, "UW_ACCEPTED", LocalDate.now(), note, "UW", user.getUsername());
+            event(l, "UW_ACCEPTED", com.nsure.common.BusinessTime.today(), note, "UW", user.getUsername());
         } else if ("DECLINE".equals(decision)) {
             l.status = "DECLINED";
             l.note = ("Declined by " + user.getUsername() + ": " + note);
-            event(l, "UW_DECLINED", LocalDate.now(), note, "UW", user.getUsername());
+            event(l, "UW_DECLINED", com.nsure.common.BusinessTime.today(), note, "UW", user.getUsername());
         } else {
             throw new IllegalArgumentException("Decision must be ACCEPT or DECLINE.");
         }
@@ -633,7 +633,7 @@ public class GroupCreditService {
             }
             return parseResult(previous);
         }
-        LocalDate asOf = optional(body, "asOfDate") == null ? LocalDate.now() : LocalDate.parse(optional(body, "asOfDate"));
+        LocalDate asOf = optional(body, "asOfDate") == null ? com.nsure.common.BusinessTime.today() : LocalDate.parse(optional(body, "asOfDate"));
         BigDecimal balanceTotal = BigDecimal.ZERO;
         for (JsonNode r : rows) {
             if (r.hasNonNull("balance")) {
@@ -750,7 +750,7 @@ public class GroupCreditService {
 
     /** Stale or missing balances on active loans become retained exceptions (demo threshold: stale-balance days). */
     private void refreshBalanceExceptions(String schemeRef, LenderAgreement terms) {
-        LocalDate limit = LocalDate.now().minusDays(terms.staleBalanceDays);
+        LocalDate limit = com.nsure.common.BusinessTime.today().minusDays(terms.staleBalanceDays);
         for (CreditLoan l : em.createQuery("select l from GroupCreditLoan l where l.schemeRef = :s and l.status = 'ACTIVE'",
                 CreditLoan.class).setParameter("s", schemeRef).getResultList()) {
             boolean reported = em.createQuery("select count(e) from GroupCreditLoanEvent e where e.loanId = :id"
@@ -994,7 +994,7 @@ public class GroupCreditService {
     public Map<String, Object> settlementPreview(Long id, String settlementDate) {
         user("READ_SCHEME");
         CreditLoan l = loanById(id);
-        LocalDate date = settlementDate == null || settlementDate.isBlank() ? LocalDate.now()
+        LocalDate date = settlementDate == null || settlementDate.isBlank() ? com.nsure.common.BusinessTime.today()
                 : LocalDate.parse(settlementDate.trim());
         long used = monthsUsed(l, date);
         Map<String, Object> v = loanView(l);
@@ -1029,7 +1029,7 @@ public class GroupCreditService {
             throw new ConflictException(l.certificateNo + " is " + l.status.toLowerCase(Locale.ROOT)
                     + "; only a loan on cover can be settled.");
         }
-        LocalDate date = optional(body, "settlementDate") == null ? LocalDate.now()
+        LocalDate date = optional(body, "settlementDate") == null ? com.nsure.common.BusinessTime.today()
                 : LocalDate.parse(optional(body, "settlementDate"));
         close(l, date, "SETTLEMENT", "MANUAL", user.getUsername(), terms(l.schemeRef));
         audit.record(user.getUsername(), "Group credit loan settled", "Scheme", l.schemeRef, l.certificateNo
@@ -1114,7 +1114,7 @@ public class GroupCreditService {
                     "certificateNo", l.certificateNo, "cededPremium", r.reinsuranceReversal.negate().toPlainString(),
                     "amount", r.reinsuranceReversal.negate().toPlainString()), user.getUsername());
         }
-        event(l, "REFUND_APPROVED", LocalDate.now(), r.ref + " " + Money.text(r.refundAmount), r.ref, user.getUsername());
+        event(l, "REFUND_APPROVED", com.nsure.common.BusinessTime.today(), r.ref + " " + Money.text(r.refundAmount), r.ref, user.getUsername());
         return refundView(r);
     }
 
@@ -1138,7 +1138,7 @@ public class GroupCreditService {
         data.put("paymentReference", r.paymentReference);
         data.put("amount", r.refundAmount.toPlainString());
         outbox.publish(Events.GROUP_PREMIUM_REFUNDED, l.certificateNo, data, user.getUsername());
-        event(l, "REFUND_PAID", LocalDate.now(), r.ref + " paid (simulated payout " + r.paymentReference + ")", r.ref,
+        event(l, "REFUND_PAID", com.nsure.common.BusinessTime.today(), r.ref + " paid (simulated payout " + r.paymentReference + ")", r.ref,
                 user.getUsername());
         return refundView(r);
     }
@@ -1219,7 +1219,7 @@ public class GroupCreditService {
             throw new IllegalArgumentException(l.certificateNo + " did not elect " + benefit + " (elected " + elected + ")");
         }
         LocalDate event = LocalDate.parse(required(body, "eventDate"));
-        if (event.isAfter(LocalDate.now())) {
+        if (event.isAfter(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("The event date cannot be in the future.");
         }
         LocalDate end = l.settledOn != null ? l.settledOn : l.coverEndDate;
@@ -1384,7 +1384,7 @@ public class GroupCreditService {
                     c.note = cut("Lender confirmed a balance of " + Money.text(confirmed) + " at the event; "
                             + Money.text(over) + " paid above it is recoverable from the lender.", 500);
                 }
-                event(l, "RECOVERY", LocalDate.now(), c.ref + " recovery " + c.recoveryStatus.toLowerCase(Locale.ROOT)
+                event(l, "RECOVERY", com.nsure.common.BusinessTime.today(), c.ref + " recovery " + c.recoveryStatus.toLowerCase(Locale.ROOT)
                         + " " + Money.text(c.recoveryAmount), c.ref, user.getUsername());
             }
             default -> throw new IllegalArgumentException("Action must be APPROVE, DECLINE, PAY or RECOVER.");
@@ -1617,7 +1617,7 @@ public class GroupCreditService {
         LoanEvent e = new LoanEvent();
         e.loanId = l.id;
         e.type = type;
-        e.effectiveDate = date == null ? LocalDate.now() : date;
+        e.effectiveDate = date == null ? com.nsure.common.BusinessTime.today() : date;
         e.balance = l.balance;
         e.coverAmount = l.coverAmount;
         e.detail = cut(detail, 300);
@@ -1718,7 +1718,7 @@ public class GroupCreditService {
     private static String required(JsonNode body, String field) {
         String v = optional(body, field);
         if (v == null) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return v;
     }
@@ -1735,7 +1735,7 @@ public class GroupCreditService {
         String v = optional(body, field);
         v = v == null ? fallback : v;
         if (v == null) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return cut(v, max);
     }
@@ -1770,7 +1770,7 @@ public class GroupCreditService {
     private static LocalDate date(JsonNode row, String field) {
         String v = row.path(field).asText("").trim();
         if (v.isEmpty()) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         try {
             return LocalDate.parse(v);
@@ -1781,7 +1781,7 @@ public class GroupCreditService {
 
     private static BigDecimal money(JsonNode row, String field) {
         if (!row.hasNonNull(field)) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return Money.of(new BigDecimal(row.get(field).asText()));
     }

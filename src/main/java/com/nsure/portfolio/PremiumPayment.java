@@ -78,7 +78,7 @@ public class PremiumPayment {
         this.periodStart = periodStart;
         this.periodEnd = periodEnd;
         this.amount = policy.getPremium();
-        this.currency = "BWP";
+        this.currency = com.nsure.common.InsurerCurrency.code();
         this.paymentMethod = paymentMethod;
         this.status = "SUCCESSFUL";
         this.receiptRef = receiptRef;

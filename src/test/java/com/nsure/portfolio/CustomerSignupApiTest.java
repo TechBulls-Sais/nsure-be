@@ -111,7 +111,7 @@ class CustomerSignupApiTest {
     void signupNeedsEveryAddCustomerField() throws Exception {
         mockMvc.perform(post("/public/signup/otp").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Neo Kgosi\",\"email\":\"neo@example.com\",\"phone\":\"71555123\"}"))
-                .andExpect(status().isUnprocessableEntity());
+                .andExpect(status().isBadRequest());
     }
 
     @Test

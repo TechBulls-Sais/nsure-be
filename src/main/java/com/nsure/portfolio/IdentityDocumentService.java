@@ -151,7 +151,8 @@ public class IdentityDocumentService {
                         IdentityDocument.class)
                 .setParameter("ref", customerRef).getResultStream()
                 .map(d -> new IdentityDocumentView(d.getId(), d.getDocumentType(), d.getFileName(), d.getContentType(),
-                        d.getSizeBytes(), d.getUploadedBy(), d.getUploadedAt(), d.getSha256(), "CURRENT", ""))
+                        d.getSizeBytes(), d.getUploadedBy(), d.getUploadedAt(), d.getSha256(), d.getStatus(),
+                        d.getSupersededReason() == null ? "" : d.getSupersededReason()))
                 .forEach(out::add);
         return out;
     }

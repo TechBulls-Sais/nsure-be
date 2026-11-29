@@ -92,9 +92,21 @@ nsure:
     sole-checker-bootstrap: ${NSURE_SOLE_CHECKER_BOOTSTRAP:true}
   audit:
     max-payload-chars: 8000
+    # NS-SH11-005: audit evidence is kept this many years from when it was recorded (demo default; insurer policy).
+    retention-years: ${NSURE_AUDIT_RETENTION_YEARS:10}
+  # NS-IL05-004: lender balance files carry recordCount and controlTotal, checked before any row is applied. Optional
+  # until the lender interface agreement makes them mandatory (then set true).
+  credit:
+    require-file-controls: ${NSURE_CREDIT_REQUIRE_FILE_CONTROLS:false}
   # Where claim and policy documents are kept, one folder per reference (data/ is git-ignored).
   documents:
     dir: ${NSURE_DOCUMENTS_DIR:data/documents}
+    # NS-SH09A-006 / NS-SH11-004: AES-256-GCM encryption at rest. Keys are id:base64(32 bytes), comma separated, from
+    # the insurer's secret store; keep retired keys listed until /ops/documents/re-encrypt has moved every file.
+    # Empty (local demo) stores plain files.
+    encryption:
+      keys: ${NSURE_DOCUMENT_KEYS:}
+      active-key: ${NSURE_DOCUMENT_ACTIVE_KEY:}
   # Money modules (SH04, SH06, SH07, SH08). These are DEMO DEFAULTS standing in for insurer decisions D02, D07-D10
   # and D12; change them here (or with the environment) once the insurer approves its own values.
   collections:
@@ -124,10 +136,20 @@ nsure:
     late-events: NEXT_OPEN_PERIOD
     # A soft-closed period takes system postings only, not manual journals.
     soft-close-blocks-manual: true
+  # NS-UX-003: business dates (due dates, ages, event dates, "today" in every rule) are in the insurer's time zone,
+  # not the server clock's; recorded-at timestamps stay on the server clock (UTC in production).
+  business:
+    time-zone: ${NSURE_BUSINESS_TIME_ZONE:${nsure.insurer.timezone}}
+  # §10 command contracts: claim approval and issue must carry If-Match (the version read) and issue an
+  # Idempotency-Key; a request without them is refused 428 PRECONDITION_REQUIRED.
+  api:
+    require-expected-version: ${NSURE_REQUIRE_EXPECTED_VERSION:true}
   # Individual new business (Nsure Life NS-IL01-003/005/006). Every policy is issued from an application the
   # underwriting rules or an underwriter cleared, and a portal purchase answers the product's disclosure questions.
   # (The code defaults allow direct issue and question-less purchases only for legacy data loads and older tests.)
   new-business:
+    # §09-APPLICATION: an open application with no status change for this many days expires (demo default).
+    application-validity-days: ${NSURE_APPLICATION_VALIDITY_DAYS:90}
     direct-issue-enabled: ${NSURE_DIRECT_ISSUE_ENABLED:false}
     portal-disclosures-required: ${NSURE_PORTAL_DISCLOSURES_REQUIRED:true}
 
@@ -135,7 +157,14 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        # NS-NFR-001/007: request and JVM metrics for operations staff (READ_INTEGRATION), beside the public health probe.
+        include: health,metrics
+# NS-API-003: the OpenAPI description of the API, for staff and integrators with READ_INTEGRATION.
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  show-actuator: false
+  writer-with-order-by-keys: true
 # Every log line carries the request's correlation id (NS-API-001), so a support reference finds its trail.
 logging:
   pattern:

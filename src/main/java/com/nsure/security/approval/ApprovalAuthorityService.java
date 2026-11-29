@@ -189,7 +189,7 @@ public class ApprovalAuthorityService {
         limitFor(approver).ifPresent(limit -> {
             if (payout.compareTo(limit) > 0) {
                 throw new NoAuthorizationException("This payout of " + Money.display(payout)
-                        + " exceeds your approval limit of " + Money.display(limit) + ". It needs a more senior approver.");
+                        + " exceeds your approval limit of " + Money.display(limit) + ". It needs a more senior approver: refer it up.");
             }
         });
     }

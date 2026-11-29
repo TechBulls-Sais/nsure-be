@@ -1,0 +1,19 @@
+databaseChangeLog:
+  # §09-FINANCIAL-PERIOD: authorising the reopening of a soft-closed or closed accounting period is its own Finance
+  # authority (REOPEN_PERIOD), no longer borrowed from journal approval. It goes to the roles that held that power
+  # through APPROVE_JOURNAL, so nobody loses or gains it with this change; an insurer can then separate the two.
+  - changeSet:
+      id: 219-reopen-period-permission
+      author: nsure
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO app_permission (permission_group, code, entity_name, action_name, can_maker_checker, function_name)
+              SELECT 'finance', 'REOPEN_PERIOD', 'PERIOD', 'REOPEN', FALSE, 'Authorise reopening a soft-closed or closed accounting period'
+              WHERE NOT EXISTS (SELECT 1 FROM app_permission x WHERE x.code = 'REOPEN_PERIOD');
+
+              INSERT INTO app_role_permission (role_id, permission_id)
+              SELECT DISTINCT rp.role_id, p.id FROM app_role_permission rp
+                JOIN app_permission j ON j.id = rp.permission_id AND j.code = 'APPROVE_JOURNAL'
+                JOIN app_permission p ON p.code = 'REOPEN_PERIOD'
+              WHERE NOT EXISTS (SELECT 1 FROM app_role_permission x WHERE x.role_id = rp.role_id AND x.permission_id = p.id);

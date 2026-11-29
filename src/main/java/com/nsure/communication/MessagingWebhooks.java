@@ -243,7 +243,7 @@ public class MessagingWebhooks {
     private static String required(JsonNode body, String field) {
         String value = text(body, field);
         if (value == null) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return value;
     }

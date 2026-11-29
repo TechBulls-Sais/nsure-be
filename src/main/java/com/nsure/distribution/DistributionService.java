@@ -101,7 +101,7 @@ public class DistributionService {
         String licence = required(body, "licenceNumber", 60);
         requireLicenceFree(licence, null);
         LocalDate expiry = date(body, "appointmentExpiry", true);
-        if (expiry.isBefore(LocalDate.now())) {
+        if (expiry.isBefore(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("The appointment expiry date is already in the past.");
         }
         Intermediary parent = null;
@@ -160,7 +160,7 @@ public class DistributionService {
         List<CommissionRule> rules = em.createQuery("select r from CommissionRule r"
                 + " order by r.product asc, r.intermediaryType asc, r.effectiveFrom desc", CommissionRule.class)
                 .getResultList();
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         Map<String, Long> current = new HashMap<>();
         for (CommissionRule rule : rules) {
             if (!rule.getEffectiveFrom().isAfter(today)) {
@@ -191,7 +191,7 @@ public class DistributionService {
         }
         BigDecimal initial = percent(body, "initialRatePercent");
         BigDecimal renewal = percent(body, "renewalRatePercent");
-        LocalDate from = body.hasNonNull("effectiveFrom") ? date(body, "effectiveFrom", true) : LocalDate.now();
+        LocalDate from = body.hasNonNull("effectiveFrom") ? date(body, "effectiveFrom", true) : com.nsure.common.BusinessTime.today();
         Long clash = em.createQuery("select count(r) from CommissionRule r where r.product = :product"
                         + " and r.intermediaryType = :type and r.effectiveFrom = :from", Long.class)
                 .setParameter("product", product)
@@ -205,7 +205,7 @@ public class DistributionService {
         CommissionRule rule = new CommissionRule(product, type, initial, renewal, from, user.getUsername());
         em.persist(rule);
         em.flush();
-        CommissionRule inForce = CommissionEventHandler.ruleInForce(em, product, type, LocalDate.now()).orElse(null);
+        CommissionRule inForce = CommissionEventHandler.ruleInForce(em, product, type, com.nsure.common.BusinessTime.today()).orElse(null);
         return new DistributionViews.CommissionRuleView(rule.getId(), product, type, initial, renewal, from,
                 inForce != null && inForce.getId().equals(rule.getId()), rule.getCreatedBy(), rule.getCreatedAt());
     }
@@ -242,7 +242,7 @@ public class DistributionService {
                 .findFirst()
                 .orElseThrow(() -> new NotFoundException("Policy " + policyRef + " not found"));
         Intermediary intermediary = intermediary(required(body, "intermediaryRef", 20));
-        LocalDate from = body.hasNonNull("effectiveFrom") ? date(body, "effectiveFrom", true) : LocalDate.now();
+        LocalDate from = body.hasNonNull("effectiveFrom") ? date(body, "effectiveFrom", true) : com.nsure.common.BusinessTime.today();
         if (!Intermediary.ACTIVE.equals(intermediary.getStatus())) {
             throw new IllegalArgumentException(intermediary.getName() + "'s appointment is "
                     + intermediary.getStatus().toLowerCase(Locale.ROOT) + "; no new policies can be assigned.");
@@ -567,7 +567,7 @@ public class DistributionService {
     private static DistributionViews.IntermediaryView view(Intermediary i, long open, BigDecimal balance) {
         Intermediary parent = i.getParent();
         return new DistributionViews.IntermediaryView(i.getRef(), i.getName(), i.getType(), i.getLicenceNumber(),
-                i.getStatus(), i.getStatusReason(), i.getAppointmentExpiry(), i.canTakeBusiness(LocalDate.now()),
+                i.getStatus(), i.getStatusReason(), i.getAppointmentExpiry(), i.canTakeBusiness(com.nsure.common.BusinessTime.today()),
                 parent == null ? null : parent.getRef(), parent == null ? null : parent.getName(), i.getEmail(),
                 i.getMobile(), open, balance, i.getCreatedBy(), i.getCreatedAt(), i.getUpdatedBy(), i.getUpdatedAt());
     }
@@ -606,7 +606,7 @@ public class DistributionService {
     private static String required(JsonNode body, String field, int max) {
         String value = optional(body, field, max);
         if (value == null) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return value;
     }

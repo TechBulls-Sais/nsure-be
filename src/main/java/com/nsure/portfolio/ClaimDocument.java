@@ -81,6 +81,26 @@ public class ClaimDocument {
     @Column(name = "released_by", length = 100)
     private String releasedBy;
 
+    // NS-SH09A-003: a generated summary keeps the frozen data it was rendered from (JSON beside the PDF) and its hash.
+    @Column(name = "snapshot_path", length = 255)
+    private String snapshotPath;
+
+    @Column(name = "snapshot_sha256", length = 64)
+    private String snapshotSha256;
+
+    void frozenFrom(String snapshotPath, String snapshotSha256) {
+        this.snapshotPath = snapshotPath;
+        this.snapshotSha256 = snapshotSha256;
+    }
+
+    public String getSnapshotPath() {
+        return snapshotPath;
+    }
+
+    public String getSnapshotSha256() {
+        return snapshotSha256;
+    }
+
     protected ClaimDocument() {
     }
 
@@ -164,6 +184,7 @@ public class ClaimDocument {
 
     /** Marks this document as replaced by {@code replacementId}, keeping the file and the reason. */
     public void supersede(Long replacementId, String reason) {
+        DocumentLifecycles.DOCUMENT.check(String.valueOf(id), status, DocumentCustody.SUPERSEDED);
         this.status = DocumentCustody.SUPERSEDED;
         this.supersededBy = replacementId;
         this.supersededReason = reason;

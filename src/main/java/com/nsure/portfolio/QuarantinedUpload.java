@@ -121,6 +121,7 @@ public class QuarantinedUpload {
     }
 
     private void decide(String outcome, String by, String reason) {
+        DocumentLifecycles.UPLOAD.check(String.valueOf(id), status, outcome);
         this.status = outcome;
         this.decidedBy = by;
         this.decidedAt = LocalDateTime.now();

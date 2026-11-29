@@ -35,6 +35,8 @@ public record ApiError(
     public static final String METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED";
     public static final String CONFLICT = "CONFLICT";
     public static final String STALE_VERSION = "STALE_VERSION";
+    /** §10: the command needs If-Match or Idempotency-Key and arrived without it (428). */
+    public static final String PRECONDITION_REQUIRED = "PRECONDITION_REQUIRED";
     public static final String ILLEGAL_TRANSITION = "ILLEGAL_TRANSITION";
     public static final String IDEMPOTENCY_CONFLICT = "IDEMPOTENCY_CONFLICT";
     public static final String PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE";

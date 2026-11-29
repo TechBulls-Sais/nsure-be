@@ -132,7 +132,7 @@ public class Subledger {
         if (original.getReversesRef() != null) {
             throw new IllegalArgumentException("A reversal journal cannot itself be reversed; post a new event.");
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         AccountingPeriod period = postingPeriod(today, actor);
         Journal reversal = new Journal(nextRef("JNL-", Journal.class), "REVERSAL:" + original.getRef(),
                 original.getEventType(), original.getSourceRef(), original.getDomain(), original.getEventDate(),
@@ -244,7 +244,7 @@ public class Subledger {
      */
     void preflight(String eventType, java.util.Map<String, ?> data) {
         Object product = data == null ? null : data.get("product");
-        PostingRule rule = ruleInForce(eventType, product == null ? null : product.toString(), LocalDate.now())
+        PostingRule rule = ruleInForce(eventType, product == null ? null : product.toString(), com.nsure.common.BusinessTime.today())
                 .orElse(null);
         if (rule == null || !PostingRule.BLOCK.equals(rule.getFailureMode()) || rule.isNotPosted()) {
             return;

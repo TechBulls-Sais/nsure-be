@@ -123,7 +123,7 @@ public class QuoteService {
             throw new ConflictException(ref + " version " + quote.getVersionNo() + " is already "
                     + quote.getStatus().toLowerCase(java.util.Locale.ROOT) + ".");
         }
-        if (quote.isExpired(LocalDate.now())) {
+        if (quote.isExpired(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException(ref + " expired on " + quote.getValidUntil()
                     + ". Re-quote it, show the customer what changed, and accept the revised offer.");
         }
@@ -159,11 +159,11 @@ public class QuoteService {
         uw.put("premium", premium.toPlainString());
         uw.put("step", "Underwriting offer v" + offerVersion + " on " + caseRef
                 + (loadingPercent == null ? "" : ": loading " + loadingPercent.stripTrailingZeros().toPlainString()
-                + "% on BWP " + Money.text(basePremium)) + " → BWP " + Money.text(premium));
+                + "% on " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(basePremium)) + " → " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(premium));
         trace.put("premium", premium.toPlainString());
         Quote next = new Quote(latest, latest.getVersionNo() + 1, premium, write(trace),
                 sha256(base.getInputsJson() + "|" + base.getRateVersion() + "|" + caseRef + "#" + offerVersion), actor);
-        next.differences("Premium BWP " + Money.text(latest.getPremium()) + " → BWP " + Money.text(premium)
+        next.differences("Premium " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(latest.getPremium()) + " → " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(premium)
                 + " (underwriting offer v" + offerVersion + " on " + caseRef + ")");
         next.accept(actor, clip("Underwriting offer v" + offerVersion + " accepted: " + note, 300));
         em.persist(next);
@@ -184,7 +184,7 @@ public class QuoteService {
         Quote base = priced(ref);
         Quote next = new Quote(latest, latest.getVersionNo() + 1, base.getPremium(), base.getTraceJson(),
                 base.getInputHash(), actor);
-        next.differences("Premium BWP " + Money.text(latest.getPremium()) + " → BWP " + Money.text(base.getPremium())
+        next.differences("Premium " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(latest.getPremium()) + " → " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(base.getPremium())
                 + " (underwriting on " + caseRef + " reopened; its offer terms are withdrawn)");
         next.accept(actor, clip("Price before underwriting terms, reinstated when " + caseRef + " was reopened: "
                 + reason, 300));
@@ -233,7 +233,7 @@ public class QuoteService {
             throw new IllegalArgumentException(ref + " version " + quote.getVersionNo() + " has not been accepted."
                     + " Record the customer's acceptance before issue.");
         }
-        if (quote.isExpired(LocalDate.now())) {
+        if (quote.isExpired(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException(ref + " expired on " + quote.getValidUntil() + " and cannot be issued."
                     + " Re-quote it, show the customer what changed, and record their acceptance of the revised offer.");
         }
@@ -337,7 +337,7 @@ public class QuoteService {
         return new PortfolioViews.QuoteRecordView(q.getRef(), q.getVersionNo(), latest, q.getCustomerRef(),
                 q.getCustomerName(), q.getProduct(), q.getTier(), q.getSumAssured(), q.getPremium(), q.getCurrency(),
                 q.getPricingMethod(), q.getRateVersion(), q.getPricedOn(), q.getValidUntil(),
-                q.isExpired(LocalDate.now()), q.getStatus(), q.getInputHash(), q.getServiceVersion(),
+                q.isExpired(com.nsure.common.BusinessTime.today()), q.getStatus(), q.getInputHash(), q.getServiceVersion(),
                 read(q.getTraceJson()), q.getDifferences(), q.getAcceptedBy(), q.getAcceptedAt(),
                 q.getAcceptanceNote(), q.getApplicationRef(), q.getPolicyRef(), q.getCreatedBy(), q.getCreatedAt());
     }
@@ -356,7 +356,7 @@ public class QuoteService {
 
     private Quote build(String ref, int version, CustomerAccount customer, String product, PricedOffer offer,
             String actor) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         CoverTier tier = offer.tier();
         boolean rated = offer.price().isPresent();
         String rateVersion = rated ? offer.price().get().rateTableVersion()
@@ -399,7 +399,7 @@ public class QuoteService {
             }
         }
         if (benefits.isEmpty()) {
-            benefits.add(tier.getName() + " cover of BWP " + Money.text(Money.of(tier.getCoverAmount())));
+            benefits.add(tier.getName() + " cover of " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(Money.of(tier.getCoverAmount())));
         }
         trace.put("rateVersion", rateVersion);
         trace.put("pricedOn", today.toString());
@@ -413,7 +413,7 @@ public class QuoteService {
             node.put("age", line.age());
             node.put("coverAmount", line.coverAmount().toPlainString());
             node.put("monthlyPremium", line.monthlyPremium().toPlainString());
-            node.put("step", "Age " + line.age() + " on " + today + " → band rate BWP " + Money.text(line.monthlyPremium()));
+            node.put("step", "Age " + line.age() + " on " + today + " → band rate " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(line.monthlyPremium()));
             sum = sum.add(line.monthlyPremium());
         }
         if (rated) {
@@ -437,13 +437,13 @@ public class QuoteService {
     private String differences(Quote before, Quote after) {
         List<String> changes = new ArrayList<>();
         if (before.getPremium().compareTo(after.getPremium()) != 0) {
-            changes.add("Premium BWP " + Money.text(before.getPremium()) + " → BWP " + Money.text(after.getPremium()));
+            changes.add("Premium " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(before.getPremium()) + " → " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(after.getPremium()));
         }
         if (!before.getRateVersion().equals(after.getRateVersion())) {
             changes.add("Rates " + before.getRateVersion() + " → " + after.getRateVersion());
         }
         if (before.getSumAssured().compareTo(after.getSumAssured()) != 0) {
-            changes.add("Cover BWP " + Money.text(before.getSumAssured()) + " → BWP " + Money.text(after.getSumAssured()));
+            changes.add("Cover " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(before.getSumAssured()) + " → " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(after.getSumAssured()));
         }
         JsonNode oldLines = read(before.getTraceJson()).path("lines");
         JsonNode newLines = read(after.getTraceJson()).path("lines");
@@ -457,8 +457,8 @@ public class QuoteService {
                 changes.add(who + " removed");
             } else if (o.path("age").asInt() != n.path("age").asInt()
                     || new BigDecimal(o.path("monthlyPremium").asText()).compareTo(new BigDecimal(n.path("monthlyPremium").asText())) != 0) {
-                changes.add(who + ": age " + o.path("age").asInt() + " → " + n.path("age").asInt() + ", BWP "
-                        + Money.text(new BigDecimal(o.path("monthlyPremium").asText())) + " → BWP "
+                changes.add(who + ": age " + o.path("age").asInt() + " → " + n.path("age").asInt() + ", " + com.nsure.common.InsurerCurrency.code() + " "
+                        + Money.text(new BigDecimal(o.path("monthlyPremium").asText())) + " → " + com.nsure.common.InsurerCurrency.code() + " "
                         + Money.text(new BigDecimal(n.path("monthlyPremium").asText())));
             }
         }

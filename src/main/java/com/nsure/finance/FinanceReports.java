@@ -34,7 +34,7 @@ public class FinanceReports {
     @Transactional(readOnly = true)
     public FinanceViews.AgeingView ageing() {
         security.authenticatedUser().validateHasPermissionTo("READ_FINANCE");
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<FinanceViews.AgedItem> receivables = new ArrayList<>();
         for (Object[] r : rows("select i.record_ref, i.policy_ref, i.due_date, i.billed_amount"
                 + " + coalesce((select sum(a.amount) from bil_adjustment a where a.instalment_id = i.id), 0)"

@@ -4,7 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.nsure.finance.AccountingPeriod;
+import com.nsure.group.SchemeMember;
+import com.nsure.portfolio.ApplicationWorkflow;
 import com.nsure.portfolio.ClaimWorkflow;
+import com.nsure.portfolio.DocumentLifecycles;
 import com.nsure.portfolio.PolicyWorkflow;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,9 +25,14 @@ import org.junit.jupiter.params.provider.MethodSource;
  */
 class LifecycleTablesTest {
 
+    /** Every state machine with a transition table (§09). */
+    static final List<Lifecycle> MACHINES = List.of(PolicyWorkflow.LIFECYCLE, ClaimWorkflow.LIFECYCLE,
+            ApplicationWorkflow.LIFECYCLE, SchemeMember.LIFECYCLE, DocumentLifecycles.UPLOAD, DocumentLifecycles.DOCUMENT,
+            AccountingPeriod.LIFECYCLE);
+
     static Stream<Arguments> allowed() {
         List<Arguments> moves = new ArrayList<>();
-        for (Lifecycle machine : List.of(PolicyWorkflow.LIFECYCLE, ClaimWorkflow.LIFECYCLE)) {
+        for (Lifecycle machine : MACHINES) {
             for (String state : machine.initial()) {
                 moves.add(Arguments.of(machine.aggregate(), "create", null, state));
             }
@@ -38,7 +47,7 @@ class LifecycleTablesTest {
 
     static Stream<Arguments> forbidden() {
         List<Arguments> moves = new ArrayList<>();
-        for (Lifecycle machine : List.of(PolicyWorkflow.LIFECYCLE, ClaimWorkflow.LIFECYCLE)) {
+        for (Lifecycle machine : MACHINES) {
             List<String> states = new ArrayList<>(machine.states());
             for (String to : states) {
                 if (!machine.initial().contains(to)) {
@@ -73,7 +82,7 @@ class LifecycleTablesTest {
 
     @Test
     void terminalPolicyStatesHaveNoWayOut() {
-        for (String end : List.of(PolicyWorkflow.EXPIRED, PolicyWorkflow.CANCELLED, PolicyWorkflow.LAPSED,
+        for (String end : List.of(PolicyWorkflow.EXPIRED, PolicyWorkflow.CANCELLED,
                 PolicyWorkflow.CLAIMED, PolicyWorkflow.TERMINATED)) {
             assertThat(PolicyWorkflow.LIFECYCLE.transitions()).noneMatch(t -> t.from().contains(end));
         }
@@ -91,7 +100,7 @@ class LifecycleTablesTest {
 
     @Test
     void claimPersonActionsMatchWhatTheApiOffers() {
-        assertThat(ClaimWorkflow.allowedActions(ClaimWorkflow.INITIATED)).containsExactly("assess", "reject");
+        assertThat(ClaimWorkflow.allowedActions(ClaimWorkflow.INITIATED)).containsExactly("assess", "request-evidence", "reject");
         assertThat(ClaimWorkflow.allowedActions(ClaimWorkflow.PAYOUT_SENT))
                 .containsExactly("confirm-payout", "payout-failed");
         assertThat(ClaimWorkflow.allowedActions(ClaimWorkflow.PAID)).containsExactly("close");
@@ -102,13 +111,67 @@ class LifecycleTablesTest {
     }
 
     @Test
+    void applicationOutcomesAreTerminalAndIssueNeedsAnOpenApplication() {
+        for (String end : ApplicationWorkflow.TERMINAL) {
+            assertThat(ApplicationWorkflow.LIFECYCLE.transitions()).noneMatch(t -> t.from().contains(end));
+        }
+        // §09-APPLICATION: expiry is the system's alone, from any open state; a draft cannot be issued.
+        for (String open : ApplicationWorkflow.OPEN) {
+            assertThat(ApplicationWorkflow.LIFECYCLE.allows(open, ApplicationWorkflow.EXPIRED)).isTrue();
+        }
+        assertThat(ApplicationWorkflow.LIFECYCLE.find("expire", ApplicationWorkflow.DRAFT).bySystem()).isTrue();
+        assertThat(ApplicationWorkflow.LIFECYCLE.allows(ApplicationWorkflow.DRAFT, ApplicationWorkflow.ISSUED)).isFalse();
+        assertThat(ApplicationWorkflow.LIFECYCLE.allows(ApplicationWorkflow.WITHDRAWN, ApplicationWorkflow.UNDER_REVIEW))
+                .isFalse();
+        assertThatThrownBy(() -> ApplicationWorkflow.requireWithdrawalReason(" "))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void memberCoverEndsOnlyByCessationAndSuspensionRestoresTheEarlierState() {
+        assertThat(SchemeMember.LIFECYCLE.transitions()).noneMatch(t -> t.from().contains(SchemeMember.CEASED));
+        for (String state : List.of(SchemeMember.ACTIVE, SchemeMember.UNDERWRITING_PENDING,
+                SchemeMember.PARTIALLY_ACCEPTED, SchemeMember.COVER_DEFERRED)) {
+            assertThat(SchemeMember.LIFECYCLE.allows(state, SchemeMember.SUSPENDED)).isTrue();
+            assertThat(SchemeMember.LIFECYCLE.allows(SchemeMember.SUSPENDED, state)).isTrue();
+        }
+        // Underwriting decides only pending cover.
+        assertThat(SchemeMember.LIFECYCLE.allows(SchemeMember.ACTIVE, SchemeMember.DECLINED)).isFalse();
+    }
+
+    @Test
+    void documentsAreSupersededOrDisposedNeverRewritten() {
+        assertThat(DocumentLifecycles.UPLOAD.allows(DocumentLifecycles.RELEASED, DocumentLifecycles.REJECTED)).isFalse();
+        assertThat(DocumentLifecycles.DOCUMENT.allows(DocumentLifecycles.SUPERSEDED, DocumentLifecycles.CURRENT))
+                .isFalse();
+        assertThat(DocumentLifecycles.DOCUMENT.allows(DocumentLifecycles.SUPERSEDED, DocumentLifecycles.DISPOSED))
+                .isTrue();
+        assertThat(DocumentLifecycles.DOCUMENT.transitions()).noneMatch(t -> t.from().contains(DocumentLifecycles.DISPOSED));
+    }
+
+    @Test
+    void reopeningAPeriodNeedsItsOwnAuthority() {
+        assertThat(AccountingPeriod.LIFECYCLE.find("reopen", AccountingPeriod.CLOSED).permission())
+                .isEqualTo("REOPEN_PERIOD");
+        assertThat(AccountingPeriod.LIFECYCLE.allows(AccountingPeriod.OPEN, AccountingPeriod.CLOSED)).isFalse();
+    }
+
+    @Test
+    void aClaimWaitingForEvidenceGoesBackToReviewOrIsRejected() {
+        assertThat(ClaimWorkflow.allowedActions(ClaimWorkflow.EVIDENCE_PENDING))
+                .containsExactly("evidence-received", "reject");
+        assertThat(ClaimWorkflow.OPEN_STATES).contains(ClaimWorkflow.EVIDENCE_PENDING);
+        assertThat(ClaimWorkflow.LIFECYCLE.allows(ClaimWorkflow.EVIDENCE_PENDING, ClaimWorkflow.APPROVED)).isFalse();
+    }
+
+    @Test
     void anActionIsDefinedOnceFromAnyState() {
         assertThatThrownBy(() -> Lifecycle.of("Test").system("go", "B", "A").system("go", "C", "A").build())
                 .isInstanceOf(IllegalStateException.class);
     }
 
     private static Lifecycle machine(String aggregate) {
-        return Stream.of(PolicyWorkflow.LIFECYCLE, ClaimWorkflow.LIFECYCLE)
+        return MACHINES.stream()
                 .filter(m -> Objects.equals(m.aggregate(), aggregate)).findFirst().orElseThrow();
     }
 }

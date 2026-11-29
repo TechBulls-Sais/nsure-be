@@ -23,7 +23,7 @@ public final class ReportViews {
         }
 
         public static Metric bwp(String label, BigDecimal value) {
-            return new Metric(label, value == null ? BigDecimal.ZERO : value, "BWP", null, null, null, null, null);
+            return new Metric(label, value == null ? BigDecimal.ZERO : value, com.nsure.common.InsurerCurrency.code(), null, null, null, null, null);
         }
 
         public static Metric percent(String label, BigDecimal value) {
@@ -58,7 +58,9 @@ public final class ReportViews {
             String status, String basis, List<ReconItem> items) {
     }
 
-    public record ReconItem(String eventType, String sourceRef, BigDecimal amount, String state, String reason) {
+    public record ReconItem(String eventType, String sourceRef, BigDecimal amount, String state, String reason,
+            // NS-SH13-004: provisional until the subledger has posted it (queued, failed, held or not routed).
+            boolean provisional) {
     }
 
     /**

@@ -37,8 +37,25 @@ public class EvidenceChain {
 
     /** Evidence waiting for its transaction to commit. */
     public record Pending(LocalDateTime occurredAt, String actor, String action, String entityType, String entityRef,
-            String reason, String correlationId) {
+            String reason, String correlationId, String actorRole, String channel, String beforeState,
+            String afterState, String approvalRef) {
     }
+
+    /**
+     * NS-DAT-004: what a key change moved from and to, and the approval (maker-checker request, delegation, four-eyes
+     * decision) it rests on. Any part may be null.
+     */
+    public record Detail(String before, String after, String approvalRef) {
+
+        public static final Detail NONE = new Detail(null, null, null);
+    }
+
+    /** Channels a change can arrive through. */
+    public static final String STAFF = "STAFF";
+    public static final String PORTAL = "PORTAL";
+    public static final String PARTNER = "PARTNER";
+    public static final String INTEGRATION = "INTEGRATION";
+    public static final String SYSTEM = "SYSTEM";
 
     /** The result of walking the chain. {@code brokenAt} and {@code problem} are null when it is intact. */
     public record Verification(boolean intact, long records, Long brokenAt, String problem, String headHash) {
@@ -62,9 +79,16 @@ public class EvidenceChain {
      * may be null for the signed-in user (or "system" when nobody is).
      */
     public void record(String actor, String action, String entityType, String entityRef, String reason) {
-        Pending pending = new Pending(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS),
-                clip(actor == null || actor.isBlank() ? currentUser() : actor, 100), clip(action, 120),
-                clip(entityType, 60), clip(entityRef, 80), clip(reason, 1000), clip(CorrelationId.current(), 64));
+        record(actor, action, entityType, entityRef, reason, Detail.NONE);
+    }
+
+    /**
+     * As {@link #record(String, String, String, String, String)}, with the state before and after and the approval
+     * the change rests on (NS-DAT-004). The actor's roles and the channel are taken from the request.
+     */
+    public void record(String actor, String action, String entityType, String entityRef, String reason,
+            Detail detail) {
+        Pending pending = pending(actor, action, entityType, entityRef, reason, detail);
         if (TransactionSynchronizationManager.isSynchronizationActive()
                 && TransactionSynchronizationManager.isActualTransactionActive()) {
             batch().pending.add(pending);
@@ -75,10 +99,55 @@ public class EvidenceChain {
 
     /** Records evidence at once in its own transaction, for an act whose own transaction will roll back. */
     public void recordNow(String actor, String action, String entityType, String entityRef, String reason) {
-        Pending pending = new Pending(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS),
-                clip(actor == null || actor.isBlank() ? currentUser() : actor, 100), clip(action, 120),
-                clip(entityType, 60), clip(entityRef, 80), clip(reason, 1000), clip(CorrelationId.current(), 64));
+        Pending pending = pending(actor, action, entityType, entityRef, reason, Detail.NONE);
         separate.executeWithoutResult(status -> append(List.of(pending)));
+    }
+
+    private static Pending pending(String actor, String action, String entityType, String entityRef, String reason,
+            Detail detail) {
+        String who = actor == null || actor.isBlank() ? currentUser() : actor;
+        Detail d = detail == null ? Detail.NONE : detail;
+        return new Pending(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS), clip(who, 100), clip(action, 120),
+                clip(entityType, 60), clip(entityRef, 80), clip(reason, 1000), clip(CorrelationId.current(), 64),
+                clip(rolesOf(who), 200), channel(who), clip(d.before(), 200), clip(d.after(), 200),
+                clip(d.approvalRef(), 80));
+    }
+
+    /** The enabled roles of the signed-in person when they are the actor; "System" for scheduled and system work. */
+    private static String rolesOf(String actor) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof com.nsure.security.domain.AppUser user
+                && user.getUsername() != null && user.getUsername().equalsIgnoreCase(actor)) {
+            if (user.getRoles() == null || user.getRoles().isEmpty()) {
+                return user.isPortalCustomer() ? "Customer" : null;
+            }
+            return String.join(", ", new java.util.TreeSet<>(user.getRoles().stream()
+                    .filter(r -> !r.isDisabled()).map(com.nsure.security.domain.Role::getName).toList()));
+        }
+        return "system".equalsIgnoreCase(actor) ? "System" : null;
+    }
+
+    /** Where the change came from: the staff workspace, the customer portal, a partner portal, an API or the system. */
+    private static String channel(String actor) {
+        if (!(org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()
+                instanceof org.springframework.web.context.request.ServletRequestAttributes attributes)) {
+            return SYSTEM;
+        }
+        String path = attributes.getRequest().getRequestURI();
+        path = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (path.contains("/ops/portal") || path.contains("/partner-portfolio")) {
+            return PARTNER;
+        }
+        if (path.contains("/shop") || path.contains("/customer-portal")
+                || (auth != null && auth.getPrincipal() instanceof com.nsure.security.domain.AppUser user
+                        && user.isPortalCustomer())) {
+            return PORTAL;
+        }
+        if (path.contains("/integration/") || path.contains("/callbacks") || path.contains("/webhooks")) {
+            return INTEGRATION;
+        }
+        return auth == null || "system".equalsIgnoreCase(actor) ? SYSTEM : STAFF;
     }
 
     /** Walks the whole chain from the first record, recomputing every hash and link, then checks the head. */
@@ -120,6 +189,12 @@ public class EvidenceChain {
             }
             return new Verification(true, records, null, null, previous);
         });
+    }
+
+    /** The oldest evidence, oldest first (NS-SH11-005 retention). */
+    public List<AuditEvidence> oldest(int limit) {
+        return separate.execute(status -> em.createQuery("select e from AuditEvidence e order by e.sequenceNo asc",
+                AuditEvidence.class).setMaxResults(Math.max(1, limit)).getResultList());
     }
 
     /** Recent evidence, newest first, optionally for one record or one actor. */
@@ -221,6 +296,12 @@ public class EvidenceChain {
         String content = String.join("\u001f", String.valueOf(e.getSequenceNo()), TIME.format(e.getOccurredAt()),
                 nz(e.getActor()), nz(e.getAction()), nz(e.getEntityType()), nz(e.getEntityRef()), nz(e.getReason()),
                 nz(e.getCorrelationId()), e.getPrevHash());
+        if (e.getActorRole() != null || e.getChannel() != null || e.getBeforeState() != null
+                || e.getAfterState() != null || e.getApprovalRef() != null) {
+            // NS-DAT-004 fields join the hash only when recorded, so evidence written before them still verifies.
+            content = String.join("\u001f", content, "v2", nz(e.getActorRole()), nz(e.getChannel()),
+                    nz(e.getBeforeState()), nz(e.getAfterState()), nz(e.getApprovalRef()));
+        }
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(content.getBytes(StandardCharsets.UTF_8)));

@@ -441,7 +441,7 @@ public class CommunicationService {
         if (WHATSAPP.equals(channel) || SMS.equals(channel)) {
             choice.put("contact", customer.getPhone());
         }
-        choice.put("evidence", "Chosen by the customer in the portal on " + java.time.LocalDate.now());
+        choice.put("evidence", "Chosen by the customer in the portal on " + com.nsure.common.BusinessTime.today());
         return applyPreference(customer, choice, security.authenticatedUser().getUsername(), "PORTAL");
     }
 
@@ -698,6 +698,25 @@ public class CommunicationService {
         return created;
     }
 
+    /** Customer records a portal deep link may open: policies, claims, applications and service cases. */
+    private static final java.util.regex.Pattern LINKABLE = java.util.regex.Pattern.compile("^(POL|CLM|APP|SR|CMP)-[A-Z0-9-]+$");
+
+    /**
+     * NS-SH09B-003, NS-UX-005: a customer's portal link opens the record the message is about ({@code ?open=REF}),
+     * after the customer signs in; the portal shows it only if it is theirs. It carries a reference only, never
+     * evidence or a token, so a forwarded message discloses nothing. Without a linkable record it is the portal home.
+     */
+    static String recordLink(String portalLink, DomainEvent event) {
+        String base = portalLink == null ? "" : portalLink.replaceAll("/+$", "");
+        for (String candidate : java.util.Arrays.asList(event.aggregateRef(), event.text("claimRef"),
+                event.text("policyRef"), event.text("caseRef"), event.text("applicationRef"))) {
+            if (candidate != null && LINKABLE.matcher(candidate.trim()).matches()) {
+                return base + "/?open=" + candidate.trim();
+            }
+        }
+        return portalLink;
+    }
+
     /**
      * Who a message goes to: {@code key} (customer or intermediary reference, UNRESOLVED, or null for nobody), a
      * customer record to route by preference, or an intermediary's contacts; {@code unavailable} suppresses with a reason.
@@ -734,7 +753,7 @@ public class CommunicationService {
             }
             return switch (field) {
                 case MergeFields.CUSTOMER_REF -> customer == null ? "" : customer.getRef();
-                case MergeFields.PORTAL_LINK -> portalLink;
+                case MergeFields.PORTAL_LINK -> recordLink(portalLink, event);
                 case "customerName" -> event.text(field) != null || customer == null ? event.text(field)
                         : customer.getName();
                 default -> event.text(field);
@@ -813,7 +832,7 @@ public class CommunicationService {
                 : row[3] instanceof java.time.LocalDate l ? l : null;
         String unavailable = !"ACTIVE".equals(status) ? "Intermediary " + ref + " is " + status
                 + ", so it is not authorised to receive policy messages."
-                : expiry != null && expiry.isBefore(java.time.LocalDate.now())
+                : expiry != null && expiry.isBefore(com.nsure.common.BusinessTime.today())
                         ? "Intermediary " + ref + "'s appointment expired on " + expiry + "." : null;
         return new Recipient(ref, name, null, (String) row[4], (String) row[5], basis + ": " + ref, unavailable, name);
     }
@@ -924,7 +943,7 @@ public class CommunicationService {
         if (period < 1 || period > 366) {
             throw new IllegalArgumentException("Choose a period of 1 to 366 days.");
         }
-        java.time.LocalDate first = java.time.LocalDate.now().minusDays(period - 1L);
+        java.time.LocalDate first = com.nsure.common.BusinessTime.today().minusDays(period - 1L);
         List<CommunicationMessage> raised = em.createQuery("select m from CommunicationMessage m where m.createdAt >= :from",
                         CommunicationMessage.class)
                 .setParameter("from", first.atStartOfDay()).getResultList();
@@ -942,7 +961,7 @@ public class CommunicationService {
                     handed == 0 ? null : Math.round((delivered + read) * 1000.0 / handed) / 10.0));
         }
         List<CommunicationViews.DayMetrics> byDay = new ArrayList<>();
-        for (java.time.LocalDate day = first; !day.isAfter(java.time.LocalDate.now()); day = day.plusDays(1)) {
+        for (java.time.LocalDate day = first; !day.isAfter(com.nsure.common.BusinessTime.today()); day = day.plusDays(1)) {
             java.time.LocalDate d = day;
             List<CommunicationMessage> that = raised.stream()
                     .filter(m -> m.getCreatedAt().toLocalDate().equals(d)).toList();

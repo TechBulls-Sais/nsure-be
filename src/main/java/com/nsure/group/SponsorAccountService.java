@@ -88,7 +88,7 @@ public class SponsorAccountService {
             throw new IllegalArgumentException("Allocation rule must be OLDEST_FIRST, INVOICES or MEMBERS");
         }
         String received = GroupRecords.text(body, "receivedDate");
-        LocalDate receivedDate = received == null ? LocalDate.now() : GroupRecords.date(body, "receivedDate",
+        LocalDate receivedDate = received == null ? com.nsure.common.BusinessTime.today() : GroupRecords.date(body, "receivedDate",
                 "Received date");
         String note = GroupRecords.text(body, "note");
         SponsorPayment payment = new SponsorPayment(records.nextRef(SponsorPayment.class, "GSP-", 5), scheme,
@@ -418,7 +418,7 @@ public class SponsorAccountService {
                 .setParameter("s", scheme).setParameter("p", SchemeLapse.PROPOSED).getSingleResult() > 0) {
             throw new ConflictException(schemeRef + " already has a lapse awaiting a decision");
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<SchemeInvoice> open = openInvoices(scheme);
         SchemeInvoice oldest = open.isEmpty() ? null : open.get(0);
         if (oldest == null || !"GRACE_EXPIRED".equals(arrearsStage(oldest, today).get("stage"))) {
@@ -476,7 +476,7 @@ public class SponsorAccountService {
             return lapseView(lapse);
         }
         List<SchemeInvoice> open = openInvoices(scheme);
-        if (open.isEmpty() || !"GRACE_EXPIRED".equals(arrearsStage(open.get(0), LocalDate.now()).get("stage"))) {
+        if (open.isEmpty() || !"GRACE_EXPIRED".equals(arrearsStage(open.get(0), com.nsure.common.BusinessTime.today()).get("stage"))) {
             lapse.decide(SchemeLapse.CURED, user.getUsername(), "Arrears paid before the decision. " + note);
             return lapseView(lapse);
         }
@@ -524,7 +524,7 @@ public class SponsorAccountService {
     public Map<String, Object> account(String schemeRef) {
         security.authenticatedUser().validateHasPermissionTo("READ_SCHEME");
         GroupScheme scheme = records.scheme(schemeRef);
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("schemeRef", schemeRef);
         out.put("graceDays", graceDays);
@@ -623,7 +623,7 @@ public class SponsorAccountService {
         v.put("status", e.getStatus());
         v.put("raisedBy", e.getRaisedBy());
         v.put("raisedAt", e.getRaisedAt());
-        v.put("ageDays", ChronoUnit.DAYS.between(e.getRaisedAt().toLocalDate(), LocalDate.now()));
+        v.put("ageDays", ChronoUnit.DAYS.between(e.getRaisedAt().toLocalDate(), com.nsure.common.BusinessTime.today()));
         v.put("resolvedBy", e.getResolvedBy());
         v.put("resolvedAt", e.getResolvedAt());
         v.put("resolutionNote", e.getResolutionNote());

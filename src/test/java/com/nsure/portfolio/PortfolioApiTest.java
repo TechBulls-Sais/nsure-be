@@ -98,7 +98,7 @@ class PortfolioApiTest {
         mockMvc.perform(put("/portfolio/applications/APP-2049")
                         .with(signedIn("admin", "password"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"status\":\"Withdrawn\"}"))
+                        .content("{\"status\":\"Withdrawn\",\"reason\":\"Applicant no longer needs the cover\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("Withdrawn"));
 

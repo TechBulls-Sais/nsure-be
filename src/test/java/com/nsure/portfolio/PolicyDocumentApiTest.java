@@ -58,7 +58,7 @@ class PolicyDocumentApiTest {
             String text = new PDFTextStripper().getText(doc);
             assertThat(text).contains("Policy schedule", policy, "Gosego Ramotswa", "Term Life", "Active",
                     "BWP 250,000", "BWP 180 a month", "gosego@example.com", "Kopano Ramotswa", "Spouse",
-                    "Bank Account ending 4567", "1. Your policy", "2. Your premium", "5. Beneficiaries",
+                    "Bank Account ending 4567", "record of cover", "1. Your policy", "2. Your premium", "5. Beneficiaries",
                     "Important terms", "Page 1 of");
             // Full account numbers are never printed, and a schedule is a contract, not an audit trail.
             assertThat(text).doesNotContain("62004567", "Created by admin");
@@ -250,7 +250,8 @@ class PolicyDocumentApiTest {
         assertThat(note).contains("Layout v3", "WRD-0001 v1", "WRD-0002 v1", "policy data version", "data snapshot SHA-256");
         java.util.Map<String, Object> row = jdbc.queryForMap("select wording_versions, data_version, snapshot_path,"
                 + " snapshot_sha256 from ins_policy_document where id = ?", id);
-        assertThat(row.get("WORDING_VERSIONS")).isEqualTo("WRD-0001 v1, WRD-0002 v1");
+        assertThat((String) row.get("WORDING_VERSIONS")).contains("WRD-0001 v1, WRD-0002 v1")
+                .contains("statement POLICY_SCHEDULE v1");
         assertThat(row.get("DATA_VERSION")).isNotNull();
         assertThat((String) row.get("SNAPSHOT_SHA256")).matches("[0-9a-f]{64}");
         assertThat((String) row.get("SNAPSHOT_PATH")).startsWith(policy + "/").endsWith(".json");
@@ -279,7 +280,7 @@ class PolicyDocumentApiTest {
                 .andExpect(jsonPath("$[0].uploadedAt").value(uploadedAt));
         assertThat(download(policy, id)).isEqualTo(before);
         assertThat(jdbc.queryForObject("select wording_versions from ins_policy_document where id = ?", String.class, id))
-                .isEqualTo("WRD-0001 v1, WRD-0002 v1");
+                .contains("WRD-0001 v1, WRD-0002 v1").contains("statement POLICY_SCHEDULE v1");
 
         // Only a controlled reissue, with a reason, binds the revised clause; the original is kept.
         String reissued = mockMvc.perform(json(post("/portfolio/policies/" + policy + "/documents/" + id + "/reissue"),

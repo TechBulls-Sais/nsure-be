@@ -67,7 +67,7 @@ public class ApplicationCapture {
     @Transactional(propagation = Propagation.MANDATORY)
     public void assignSale(InsuranceApplication app, String policyRef, String actor) {
         if (soldByIntermediary(app)) {
-            distribution.getObject().assignSale(policyRef, app.getIntermediaryCode(), java.time.LocalDate.now(), actor);
+            distribution.getObject().assignSale(policyRef, app.getIntermediaryCode(), com.nsure.common.BusinessTime.today(), actor);
         }
     }
 
@@ -229,7 +229,7 @@ public class ApplicationCapture {
         // NS-IL01-002 / NS-SH06-001 / AT-SH06-02: the intermediary must be appointed, not suspended, lapsed or
         // expired (as configured), and hold an agreement covering the product.
         if (!blank(app.getIntermediaryCode())) {
-            String blocked = sales.problem(app.getIntermediaryCode(), app.getProduct());
+            String blocked = sales.problem(app.getIntermediaryCode(), app.getProduct(), app.getChannel());
             if (blocked != null) {
                 problems.add(blocked);
             }
@@ -303,7 +303,7 @@ public class ApplicationCapture {
             throw new IllegalArgumentException(app.getRef() + " is a draft. Complete and submit it before issue.");
         }
         if (soldByIntermediary(app)) {
-            String why = distribution.getObject().whyCannotSell(app.getIntermediaryCode(), java.time.LocalDate.now());
+            String why = distribution.getObject().whyCannotSell(app.getIntermediaryCode(), com.nsure.common.BusinessTime.today());
             if (why != null) {
                 throw new IllegalArgumentException(app.getRef() + " cannot be issued: " + why);
             }
@@ -351,7 +351,7 @@ public class ApplicationCapture {
                 app.getProposerRef(), app.getPayerRef(), app.getTermYears(), termOptions(app.getProduct()),
                 beneficiaries(app).stream()
                         .map(b -> new PortfolioViews.BeneficiaryView(null, b.fullName(), b.relationship(), b.nationalId(),
-                                b.mobile(), null, null, b.primary()))
+                                b.mobile(), null, null, b.primary(), null, false, b.partyRef()))
                         .toList());
     }
 
@@ -406,6 +406,38 @@ public class ApplicationCapture {
      * scope rows is sold on every channel.
      */
     public String distributionProblem(String product, String channel) {
+        return scopeProblem(product, channel);
+    }
+
+    /** Why a quote for the product through the channel and intermediary may not be given, or null. */
+    public String quoteScopeProblem(String product, String channel, String intermediaryCode) {
+        String scope = channel == null || channel.isBlank() ? null
+                : distributionProblem(product, channel.trim().toUpperCase(java.util.Locale.ROOT));
+        if (scope != null) {
+            return scope;
+        }
+        return intermediaryCode == null || intermediaryCode.isBlank() ? null
+                : sales.problem(intermediaryCode.trim(), product, channel);
+    }
+
+    /**
+     * NS-IL01-001 / NS-SH06-001: a quote that states its channel or intermediary is held to the same distribution scope
+     * and sales authority as the application it leads to, so an out-of-scope quote is refused at quote time and not
+     * only at submission. A quote that states neither is not scoped (staff indicative pricing).
+     */
+    public void requireQuoteScope(String product, com.fasterxml.jackson.databind.JsonNode body) {
+        String channel = body == null || !body.hasNonNull("channel") ? null : body.get("channel").asText();
+        String code = body == null || !body.hasNonNull("intermediaryCode") ? null : body.get("intermediaryCode").asText();
+        if (channel != null && !channel.isBlank() && !CHANNELS.contains(channel.trim().toUpperCase(java.util.Locale.ROOT))) {
+            throw new IllegalArgumentException("Channel must be one of " + String.join(", ", CHANNELS) + ".");
+        }
+        String problem = quoteScopeProblem(product, channel, code);
+        if (problem != null) {
+            throw new IllegalArgumentException(problem);
+        }
+    }
+
+    private String scopeProblem(String product, String channel) {
         List<String> channels = em.createQuery("select d.channel from NbDistributionScope d where d.product = :p",
                 String.class).setParameter("p", product).getResultList();
         if (channels.isEmpty() || channels.contains(channel)) {
@@ -474,7 +506,7 @@ public class ApplicationCapture {
         }
         int max;
         try {
-            max = terms.inForce(app.getProduct(), java.time.LocalDate.now()).getMaxBeneficiaries();
+            max = terms.inForce(app.getProduct(), com.nsure.common.BusinessTime.today()).getMaxBeneficiaries();
         } catch (IllegalStateException ex) {
             max = 5;
         }

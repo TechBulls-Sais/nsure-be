@@ -108,7 +108,7 @@ public class RateVersionService {
             throw new IllegalArgumentException(version.getLabel() + " changes validated golden results. Approve a"
                     + " revised baseline for each before publishing:\n" + String.join("\n", golden));
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         LocalDate effective = effectiveFrom == null ? today : effectiveFrom;
         if (effective.isBefore(today)) {
             throw new IllegalArgumentException("The effective date cannot be in the past.");
@@ -173,7 +173,7 @@ public class RateVersionService {
         for (RateTableVersion version : em.createQuery("select v from RateTableVersion v where v.status = :status"
                         + " and v.effectiveFrom <= :today", RateTableVersion.class)
                 .setParameter("status", RateTableVersion.SCHEDULED)
-                .setParameter("today", LocalDate.now())
+                .setParameter("today", com.nsure.common.BusinessTime.today())
                 .getResultList()) {
             publish(version.getRateTable(), version, version.getEffectiveFrom());
             published.add(version.getLabel());

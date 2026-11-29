@@ -1,0 +1,74 @@
+databaseChangeLog:
+  - changeSet:
+      id: 229-external-id-xref-and-migration
+      author: nsure
+      comment: >
+        NS-DAT-001: a general external / legacy identifier cross-reference (source system + entity type + external id
+        maps to one Nsure reference, never reused). NS-MIG-001: staged legacy data loads — validated rows, a rehearsal
+        count of what would load, a commit by a second person that is idempotent through the cross-reference, and a
+        reconciliation of source rows to loaded, skipped and rejected rows.
+      changes:
+        - createTable:
+            tableName: ref_external_id
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: source_system, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: entity_type, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: external_id, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: entity_ref, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: origin, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: recorded_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - addUniqueConstraint:
+            tableName: ref_external_id
+            columnNames: source_system, entity_type, external_id
+            constraintName: uk_ref_external_id
+        - createIndex:
+            tableName: ref_external_id
+            indexName: ix_ref_external_id_entity
+            columns:
+              - column: {name: entity_ref}
+        - createTable:
+            tableName: mig_batch
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: entity_type, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: source_system, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: external_batch_id, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: row_count, type: int, constraints: {nullable: false}}
+              - column: {name: valid_count, type: int, constraints: {nullable: false}}
+              - column: {name: invalid_count, type: int, constraints: {nullable: false}}
+              - column: {name: already_mapped_count, type: int, constraints: {nullable: false}}
+              - column: {name: loaded_count, type: int}
+              - column: {name: skipped_count, type: int}
+              - column: {name: content_hash, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: staged_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: staged_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: committed_by, type: varchar(100)}
+              - column: {name: committed_at, type: timestamp(6)}
+        - addUniqueConstraint:
+            tableName: mig_batch
+            columnNames: source_system, external_batch_id
+            constraintName: uk_mig_batch_external
+        - createTable:
+            tableName: mig_row
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: batch_id, type: bigint, constraints: {nullable: false}}
+              - column: {name: line_no, type: int, constraints: {nullable: false}}
+              - column: {name: legacy_id, type: varchar(80)}
+              - column: {name: payload, type: varchar(2000), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: error, type: varchar(500)}
+              - column: {name: target_ref, type: varchar(30)}
+        - sql:
+            sql: |
+              INSERT INTO app_permission (permission_group, code, entity_name, action_name, can_maker_checker, function_name)
+              SELECT 'migration', 'MIGRATE_DATA', 'MIGRATION', 'MANAGE', FALSE, 'Stage and commit legacy data loads; map external identifiers'
+              WHERE NOT EXISTS (SELECT 1 FROM app_permission x WHERE x.code = 'MIGRATE_DATA');
+              INSERT INTO app_role_permission (role_id, permission_id)
+              SELECT r.id, p.id FROM app_role r JOIN app_permission p ON p.code = 'MIGRATE_DATA'
+              WHERE r.name = 'Super Admin'
+                AND NOT EXISTS (SELECT 1 FROM app_role_permission x WHERE x.role_id = r.id AND x.permission_id = p.id);

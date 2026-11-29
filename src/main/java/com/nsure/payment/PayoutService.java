@@ -107,7 +107,7 @@ public class PayoutService {
                         () -> numbers.highest("PayoutInstruction", "PI-")),
                 request.sourceType(), request.sourceRef(), request.policyRef(), attempt, request.payeeName(),
                 request.payoutMethod(), request.accountRef(), request.amount(),
-                request.currency() == null ? "BWP" : request.currency(), previous == null ? null : previous.getRef(),
+                request.currency() == null ? com.nsure.common.InsurerCurrency.code() : request.currency(), previous == null ? null : previous.getRef(),
                 approver);
         em.persist(instruction);
         step(instruction, null, PayoutInstruction.CREATED, "Instruction for " + Money.display(instruction.getAmount())

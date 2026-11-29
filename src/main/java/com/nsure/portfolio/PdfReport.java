@@ -276,7 +276,7 @@ final class PdfReport {
 
     static String money(Number amount) {
         Object exact = amount instanceof java.math.BigDecimal decimal ? decimal : amount.doubleValue();
-        return "BWP " + String.format(Locale.ENGLISH, "%,.2f", exact).replace(".00", "");
+        return "" + com.nsure.common.InsurerCurrency.code() + " " + String.format(Locale.ENGLISH, "%,.2f", exact).replace(".00", "");
     }
 
     // ── layout ───────────────────────────────────────────────────────────────────────────────────────

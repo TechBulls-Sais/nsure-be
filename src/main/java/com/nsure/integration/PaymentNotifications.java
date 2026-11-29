@@ -81,7 +81,7 @@ public class PaymentNotifications {
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException("amount must be a number.");
         }
-        String currency = text(body, "currency", "BWP").toUpperCase(Locale.ROOT);
+        String currency = text(body, "currency", com.nsure.common.InsurerCurrency.code()).toUpperCase(Locale.ROOT);
         String method = text(body, "method", "Bank EFT");
         String hash = sha256(String.join("|", provider, providerRef, policyRef, amount.toPlainString(), currency,
                 method));
@@ -158,7 +158,7 @@ public class PaymentNotifications {
         String providerRef = message.getProviderRef();
         String policyRef = message.getBusinessRef();
         BigDecimal amount = message.getAmount();
-        String currency = message.getCurrency() == null ? "BWP" : message.getCurrency();
+        String currency = message.getCurrency() == null ? com.nsure.common.InsurerCurrency.code() : message.getCurrency();
         String method = message.getPaymentMethod() == null ? "Bank EFT" : message.getPaymentMethod();
         String problem = problem(policyRef, amount, currency);
         int periods = 0;
@@ -213,7 +213,7 @@ public class PaymentNotifications {
                         + (paid > 1 ? " for " + paid + " periods, oldest first" : "") + "; confirmed by " + provider
                         + signed);
             } else {
-                String why = "Paid " + paid + " premium(s) of BWP " + premium.toPlainString() + found + "; BWP "
+                String why = "Paid " + paid + " premium(s) of " + com.nsure.common.InsurerCurrency.code() + " " + premium.toPlainString() + found + "; " + com.nsure.common.InsurerCurrency.code() + " "
                         + left.toPlainString() + " left over is held in suspense" + (stopped == null ? "" : ": " + stopped);
                 message.outcome(InboundMessage.SUSPENSE, policyRef, why);
                 message.partlyApplied(applied, why);
@@ -260,8 +260,8 @@ public class PaymentNotifications {
     }
 
     private String problem(String policyRef, BigDecimal amount, String currency) {
-        if (!"BWP".equals(currency)) {
-            return "Currency " + currency + " is not the policy currency BWP";
+        if (!com.nsure.common.InsurerCurrency.code().equals(currency)) {
+            return "Currency " + currency + " is not the policy currency " + com.nsure.common.InsurerCurrency.code();
         }
         InsurancePolicy policy = em.createQuery("select p from InsurancePolicy p where p.ref = :ref",
                         InsurancePolicy.class)
@@ -273,7 +273,7 @@ public class PaymentNotifications {
             return "No policy " + policyRef;
         }
         if (policy.getPremium() == null || policy.getPremium().compareTo(amount) > 0) {
-            return "Amount BWP " + amount.toPlainString() + " does not cover the premium BWP "
+            return "Amount " + com.nsure.common.InsurerCurrency.code() + " " + amount.toPlainString() + " does not cover the premium " + com.nsure.common.InsurerCurrency.code() + " "
                     + (policy.getPremium() == null ? "?" : policy.getPremium().toPlainString());
         }
         return null;
@@ -291,7 +291,7 @@ public class PaymentNotifications {
     private static String required(JsonNode body, String field) {
         String value = text(body, field, null);
         if (value == null) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return value;
     }

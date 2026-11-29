@@ -103,8 +103,8 @@ public class BatchGateway {
             problems.add("The manifest has no salary control total");
         }
         String currency = text(manifest, "currency") == null ? null : text(manifest, "currency").toUpperCase(Locale.ROOT);
-        if (currency != null && !"BWP".equals(currency)) {
-            problems.add("Currency " + currency + " is not the scheme currency BWP");
+        if (currency != null && !com.nsure.common.InsurerCurrency.code().equals(currency)) {
+            problems.add("Currency " + currency + " is not the scheme currency " + com.nsure.common.InsurerCurrency.code());
         }
         String corrects = text(body, "correctsRef");
         if (corrects != null) {

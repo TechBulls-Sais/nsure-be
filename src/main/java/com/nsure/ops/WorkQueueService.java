@@ -167,9 +167,11 @@ public class WorkQueueService {
                     },
                     item -> "Action it in the owning module, then close it with a note", false),
             source("CLAIM", "claims", "select record_ref as ref, customer_name as subject, product as detail, lodged_at"
-                    + " as opened, status, policy_ref as contract_ref from ins_claim where status in ('Initiated',"
+                    + " as opened, status, policy_ref as contract_ref from ins_claim where status in ('Notified', 'Initiated', 'Evidence Pending',"
                     + " 'Under Review')", List.of("ASSESS_CLAIM", "REJECT_CLAIM"),
-                    Map.of("Initiated", "Run the checks and assess", "Under Review", "Complete the assessment")),
+                    Map.of("Notified", "Confirm and register the notification", "Initiated", "Run the checks and assess",
+                            "Under Review", "Complete the assessment",
+                            "Evidence Pending", "Chase the requested evidence")),
             source("CLAIM_DECISION", "claims", "select record_ref as ref, customer_name as subject, product as detail,"
                     + " lodged_at as opened, status, policy_ref as contract_ref, recommended_by as maker from ins_claim"
                     + " where status = 'Recommended'", List.of("APPROVE_CLAIM", "REJECT_CLAIM"),
@@ -375,12 +377,36 @@ public class WorkQueueService {
         }
     }
 
+    /**
+     * NS-SH10-001: the SLA of the definition version in force when the item was opened (the latest version changed
+     * on or before that moment); the current SLA when no earlier version is recorded.
+     */
+    static Integer slaWhenOpened(List<Map<String, Object>> versions, LocalDateTime opened, Integer current) {
+        if (versions == null || opened == null) {
+            return current;
+        }
+        for (Map<String, Object> v : versions) {
+            Object at = v.get("changedAt");
+            LocalDateTime changed = at instanceof LocalDateTime t ? t
+                    : at instanceof java.sql.Timestamp ts ? ts.toLocalDateTime() : null;
+            if (changed != null && !changed.isAfter(opened) && v.get("slaHours") instanceof Number hours) {
+                return hours.intValue();
+            }
+        }
+        return current;
+    }
+
     /** Every open item across the modules, most urgent first: past SLA, then priority, then due time. */
     private List<Item> items() {
         Map<String, Map<String, Object>> definitions = jdbc.query("select * from wf_definition", ROW).stream()
                 .collect(Collectors.toMap(d -> (String) d.get("code"), d -> d));
         Map<String, Object> calendar = jdbc.query("select * from wf_calendar where id = 1", ROW).stream().findFirst()
                 .orElse(null);
+        // NS-SH10-001: every version of each definition, newest first, so an item keeps the SLA that applied when it
+        // was opened even after the definition changes.
+        Map<String, List<Map<String, Object>>> versions = jdbc.query("select code, version_no, sla_hours, changed_at"
+                        + " from wf_definition_version order by code, version_no desc", ROW).stream()
+                .collect(Collectors.groupingBy(v -> (String) v.get("code"), LinkedHashMap::new, Collectors.toList()));
         Map<String, String[]> owners = new LinkedHashMap<>();
         jdbc.query("select item_key, owner, assigned_by from wf_assignment", rs -> {
             owners.put(rs.getString(1), new String[] {rs.getString(2), rs.getString(3)});
@@ -396,9 +422,10 @@ public class WorkQueueService {
                 String ref = String.valueOf(r.get("ref"));
                 String key = source.workflow() + ":" + ref;
                 LocalDateTime opened = (LocalDateTime) r.get("opened");
+                Integer sla = slaWhenOpened(versions.get(source.workflow()), opened, (Integer) d.get("slaHours"));
                 LocalDateTime due = r.get("moduleDue") instanceof LocalDateTime moduleDue ? moduleDue
                         : opened == null || calendar == null ? null
-                        : OpsService.addWorkingHours(opened, (Integer) d.get("slaHours"), calendar);
+                        : OpsService.addWorkingHours(opened, sla, calendar);
                 boolean paused = "PAUSED".equals(r.get("status"));
                 String[] assignment = owners.get(key);
                 String owner = source.ownedInModule() ? (String) r.get("moduleOwner")
@@ -417,7 +444,7 @@ public class WorkQueueService {
                 view.put("priority", priority(r.get("itemPriority"), d.get("priority")));
                 view.put("opened", opened);
                 view.put("ageHours", opened == null ? null : ChronoUnit.HOURS.between(opened, now));
-                view.put("slaHours", d.get("slaHours"));
+                view.put("slaHours", sla);
                 view.put("dueAt", due);
                 view.put("breached", due != null && !paused && now.isAfter(due));
                 view.put("owner", owner);

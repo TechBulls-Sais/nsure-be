@@ -36,6 +36,10 @@ public class FinanceService {
     private final com.nsure.integration.Outbox outbox;
     private final CorporateGl gl;
 
+    /** AT-SH08-03: closing a period with open items needs a second CLOSE_PERIOD holder (on by default). */
+    @org.springframework.beans.factory.annotation.Value("${nsure.finance.close-open-items-two-person:true}")
+    private boolean closeOpenItemsTwoPerson = true;
+
     public FinanceService(EntityManager em, PlatformSecurityContext security, Subledger subledger,
             IntegrationService integration, com.nsure.audit.evidence.EvidenceChain evidence,
             com.nsure.integration.Outbox outbox, CorporateGl gl) {
@@ -212,7 +216,7 @@ public class FinanceService {
         if (reason.length() > 500) {
             throw new IllegalArgumentException("Keep the reason to 500 characters.");
         }
-        LocalDate effective = date(body, "effectiveFrom", LocalDate.now());
+        LocalDate effective = date(body, "effectiveFrom", com.nsure.common.BusinessTime.today());
         List<PostingRule> versions = subledger.ruleVersions(eventType);
         versions.stream().filter(PostingRule::isPending).findFirst().ifPresent(pending -> {
             throw new ConflictException(eventType + " v" + pending.getVersion() + " is awaiting approval."
@@ -233,7 +237,7 @@ public class FinanceService {
         evidence.record(user.getUsername(), "Proposed posting rule", "PostingRule", eventType + " v" + next.getVersion(),
                 (current == null ? "(none)" : "v" + current.getVersion() + " " + current.summary()) + " → "
                         + next.summary() + ", effective " + effective
-                        + (effective.isBefore(LocalDate.now()) ? " (backdated)" : "") + ". " + reason);
+                        + (effective.isBefore(com.nsure.common.BusinessTime.today()) ? " (backdated)" : "") + ". " + reason);
         em.flush();
         return ruleView(next);
     }
@@ -351,6 +355,16 @@ public class FinanceService {
                 if (!open.isEmpty() && (note == null || note.isBlank())) {
                     throw new IllegalArgumentException("Give a reason for closing with open items.");
                 }
+                if (!open.isEmpty() && closeOpenItemsTwoPerson) {
+                    // AT-SH08-03: the disposition of open items is authorised by a second CLOSE_PERIOD holder.
+                    if (period.getCloseRequestedBy() != null) {
+                        throw new ConflictException("Closing " + code + " with open items is already waiting for"
+                                + " authorisation by someone other than " + period.getCloseRequestedBy() + ".");
+                    }
+                    period.requestClose(note.length() <= 500 ? note : note.substring(0, 500), String.join("; ", open),
+                            user.getUsername());
+                    return period(period);
+                }
                 period.moveTo(AccountingPeriod.CLOSED, open.isEmpty() ? note
                         : (note + " · closed with: " + String.join("; ", open)), user.getUsername());
                 Map<String, Object> closed = new java.util.LinkedHashMap<>();
@@ -379,13 +393,53 @@ public class FinanceService {
     }
 
     /**
-     * NS-SH08-005: Finance authority (APPROVE_JOURNAL) reopens a period someone else asked to reopen; or declines.
-     * Late events then post into it with their own date again.
+     * AT-SH08-03: a second CLOSE_PERIOD holder authorises (or declines) closing a period with the open items someone
+     * else acknowledged. The items are listed again as they stand now, so the closing record shows what was accepted.
+     */
+    @Transactional
+    public FinanceViews.PeriodView decideClose(String code, boolean approve) {
+        AppUser user = security.authenticatedUser();
+        user.validateHasPermissionTo("CLOSE_PERIOD");
+        AccountingPeriod period = subledger.period(code, user.getUsername());
+        if (period.getCloseRequestedBy() == null) {
+            throw new ConflictException("Nobody has asked to close " + code + " with open items.");
+        }
+        if (user.getUsername().equalsIgnoreCase(period.getCloseRequestedBy())) {
+            throw new com.nsure.security.exception.NoAuthorizationException("You asked to close " + code
+                    + " with open items; someone else must authorise it.");
+        }
+        String asker = period.getCloseRequestedBy();
+        String reason = period.getCloseReason();
+        period.clearClose();
+        if (!approve) {
+            return period(period);
+        }
+        if (!AccountingPeriod.SOFT_CLOSED.equals(period.getStatus())) {
+            throw new ConflictException("Period " + code + " is " + period.getStatus() + " and cannot be closed.");
+        }
+        List<String> open = closeBlockers(code);
+        period.moveTo(AccountingPeriod.CLOSED, reason + (open.isEmpty() ? "" : " · closed with: " + String.join("; ", open))
+                + " (asked by " + asker + ", authorised by " + user.getUsername() + ")", user.getUsername());
+        evidence.record(user.getUsername(), "Closed accounting period with open items", "AccountingPeriod", code, reason,
+                new com.nsure.audit.evidence.EvidenceChain.Detail(AccountingPeriod.SOFT_CLOSED, AccountingPeriod.CLOSED,
+                        "CLOSE-" + code + " asked by " + asker));
+        Map<String, Object> closed = new java.util.LinkedHashMap<>();
+        closed.put("period", code);
+        closed.put("closedBy", user.getUsername());
+        closed.put("requestedBy", asker);
+        closed.put("openItems", String.join("; ", open));
+        outbox.publish(com.nsure.integration.Events.PERIOD_CLOSED, "PERIOD-" + code, closed, user.getUsername());
+        return period(period);
+    }
+
+    /**
+     * NS-SH08-005, §09-FINANCIAL-PERIOD: the reopen authority (REOPEN_PERIOD) reopens a period someone else asked to
+     * reopen; or declines. Late events then post into it with their own date again.
      */
     @Transactional
     public FinanceViews.PeriodView decideReopen(String code, boolean approve) {
         AppUser user = security.authenticatedUser();
-        user.validateHasPermissionTo("APPROVE_JOURNAL");
+        user.validateHasPermissionTo("REOPEN_PERIOD");
         AccountingPeriod period = subledger.period(code, user.getUsername());
         if (period.getReopenRequestedBy() == null) {
             throw new ConflictException("Nobody has asked to reopen " + code + ".");
@@ -396,11 +450,13 @@ public class FinanceService {
         }
         String reason = period.getReopenReason();
         String asker = period.getReopenRequestedBy();
+        String before = period.getStatus();
         period.clearReopen();
         if (approve) {
             period.moveTo(AccountingPeriod.OPEN, "Reopened: " + reason + " (asked by " + asker + ", authorised by "
                     + user.getUsername() + ")", user.getUsername());
-            evidence.record(user.getUsername(), "Reopened accounting period", "AccountingPeriod", code, reason);
+            evidence.record(user.getUsername(), "Reopened accounting period", "AccountingPeriod", code, reason,
+                    new com.nsure.audit.evidence.EvidenceChain.Detail(before, AccountingPeriod.OPEN, "REOPEN-" + code + " asked by " + asker));
         }
         return period(period);
     }
@@ -583,7 +639,7 @@ public class FinanceService {
             }
         }
         return new CorporateGl.ExportFile(batch.getRef(), batch.getJournalCount(), batch.getLineCount(),
-                batch.getDebitTotal(), batch.getCreditTotal(), "BWP", lines);
+                batch.getDebitTotal(), batch.getCreditTotal(), com.nsure.common.InsurerCurrency.code(), lines);
     }
 
     private void applyAck(GlBatch batch, CorporateGl.Ack ack, String actor) {
@@ -721,7 +777,7 @@ public class FinanceService {
                 .setParameter("p", p.getCode()).getSingleResult();
         return new FinanceViews.PeriodView(p.getCode(), p.getStatus(), p.getNote(), p.getUpdatedBy(),
                 p.getUpdatedAt(), journals, unexported, p.getReopenRequestedBy(), p.getReopenRequestedAt(),
-                p.getReopenReason());
+                p.getReopenReason(), p.getCloseRequestedBy(), p.getCloseRequestedAt(), p.getCloseReason(), p.getCloseItems());
     }
 
     private long count(String jpql) {
@@ -739,7 +795,7 @@ public class FinanceService {
 
     /** Views of one event type's versions (newest first), with each approved version's last day and today's rule. */
     private List<FinanceViews.RuleView> ruleViews(List<PostingRule> versions) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<PostingRule> approved = versions.stream().filter(PostingRule::isApproved).toList();
         Long inForce = approved.stream()
                 .filter(r -> !r.getEffectiveFrom().isAfter(today))
@@ -787,7 +843,7 @@ public class FinanceService {
             throw new IllegalArgumentException("A new version of " + eventType + " cannot start before " + latestApproved
                     + ", when the latest approved version starts.");
         }
-        if (effective.isBefore(LocalDate.now())) {
+        if (effective.isBefore(com.nsure.common.BusinessTime.today())) {
             LocalDate lastPosted = em.createQuery("select max(j.eventDate) from Journal j where j.eventType = :type"
                             + " and j.reversesRef is null", LocalDate.class)
                     .setParameter("type", eventType).getSingleResult();
@@ -821,7 +877,7 @@ public class FinanceService {
     private static String required(JsonNode body, String field) {
         String value = text(body, field, null);
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return value.trim();
     }

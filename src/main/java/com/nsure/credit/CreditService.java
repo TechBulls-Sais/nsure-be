@@ -131,11 +131,74 @@ public class CreditService {
         return ruleView(productRule());
     }
 
-    /** Changes the credit rule; loans already registered keep the premium and benefits they were given. */
+    /**
+     * NS-IL05-002: proposes a change to the credit rule. It is validated now and applied only when someone other than
+     * the proposer approves it ({@link #decideRule}); each approved version is kept. Loans already registered keep the
+     * premium and benefits they were given.
+     */
     @Transactional
     public CreditViews.RuleView updateRule(JsonNode body) {
         AppUser user = user("MANAGE_CREDIT_RULE");
+        Rule current = productRule();
+        if (current.pendingChange != null) {
+            throw new ConflictException("A rule change proposed by " + current.pendingBy + " is waiting for a decision.");
+        }
+        em.detach(current);
+        applyRuleChanges(current, body);
+        Rule managed = productRule();
+        managed.pendingChange = body.toString();
+        managed.pendingBy = user.getUsername();
+        managed.pendingAt = LocalDateTime.now();
+        audit.record(user.getUsername(), "Credit rule change proposed", "Product", managed.product, body.toString());
+        return ruleView(managed);
+    }
+
+    /** NS-IL05-002 {approve, note}: someone other than the proposer applies or rejects the pending rule change. */
+    @Transactional
+    public CreditViews.RuleView decideRule(JsonNode body) {
+        AppUser user = user("MANAGE_CREDIT_RULE");
         Rule r = productRule();
+        if (r.pendingChange == null) {
+            throw new ConflictException("No rule change is waiting for a decision.");
+        }
+        if (user.getUsername().equalsIgnoreCase(r.pendingBy)) {
+            throw new com.nsure.security.exception.NoAuthorizationException("You proposed this rule change, so someone"
+                    + " else decides it.");
+        }
+        String note = required(body, "note", 300);
+        String proposer = r.pendingBy;
+        JsonNode change;
+        try {
+            change = mapper.readTree(r.pendingChange);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException(ex);
+        }
+        r.pendingChange = null;
+        r.pendingBy = null;
+        r.pendingAt = null;
+        if (!body.path("approve").asBoolean(false)) {
+            audit.record(user.getUsername(), "Credit rule change rejected", "Product", r.product, note);
+            return ruleView(r);
+        }
+        applyRuleChanges(r, change);
+        r.versionNo = r.versionNo + 1;
+        r.updatedBy = user.getUsername();
+        r.updatedAt = LocalDateTime.now();
+        CreditRecords.RuleVersion v = new CreditRecords.RuleVersion();
+        v.product = r.product;
+        v.versionNo = r.versionNo;
+        v.changeJson = change.toString();
+        v.proposedBy = proposer;
+        v.approvedBy = user.getUsername();
+        v.approvedAt = r.updatedAt;
+        v.note = note;
+        em.persist(v);
+        audit.record(user.getUsername(), "Credit rule changed", "Product", r.product, "v" + r.versionNo + ": " + note,
+                new com.nsure.audit.evidence.EvidenceChain.Detail("v" + (r.versionNo - 1), "v" + r.versionNo, proposer));
+        return ruleView(r);
+    }
+
+    private void applyRuleChanges(Rule r, JsonNode body) {
         r.minEntryAge = body.path("minEntryAge").asInt(r.minEntryAge);
         r.maxExitAge = body.path("maxExitAge").asInt(r.maxExitAge);
         r.exceptionExitAge = body.path("exceptionExitAge").asInt(r.exceptionExitAge);
@@ -179,6 +242,13 @@ public class CreditService {
         if (optional(body, "surplusPayee") != null) {
             r.surplusPayee = optional(body, "surplusPayee").toUpperCase(Locale.ROOT);
         }
+        if (optional(body, "duplicateCover") != null) {
+            r.duplicateCover = optional(body, "duplicateCover").toUpperCase(Locale.ROOT);
+            if (!Set.of("ALLOW", "REFUSE_SAME_BORROWER").contains(r.duplicateCover)) {
+                throw new com.nsure.common.exception.InvalidFieldException("duplicateCover",
+                        "duplicateCover must be ALLOW or REFUSE_SAME_BORROWER.");
+            }
+        }
         if (r.maxEntryAge < r.minEntryAge || r.maxEntryAge > r.exceptionExitAge || r.pdWaitingMonths < 0
                 || r.tdWaitingMonths < 0 || r.ciWaitingMonths < 0 || r.tdBenefitMonths < 1
                 || r.tdRatePerMille.signum() < 0 || r.ciRatePerMille.signum() < 0 || r.ciBenefitPercent.signum() <= 0
@@ -199,10 +269,6 @@ public class CreditService {
                     + " permanent disability (STANDARD or OPTIONAL) and cover basis (OUTSTANDING_BALANCE or"
                     + " ORIGINAL_PRINCIPAL).");
         }
-        r.updatedBy = user.getUsername();
-        r.updatedAt = LocalDateTime.now();
-        audit.record(user.getUsername(), "Credit rule changed", "Product", r.product, null);
-        return ruleView(r);
     }
 
     // ── loan intake (NS-IL05-001/002/003) ─────────────────────────────────────────────────────────
@@ -255,7 +321,7 @@ public class CreditService {
         }
         boolean secured = body.path("secured").asBoolean(false);
         boolean pensioner = body.path("pensioner").asBoolean(false);
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         int entryAge = Period.between(borrower.getDateOfBirth(), today).getYears();
         int exitAge = Period.between(borrower.getDateOfBirth(), today.plusMonths(term)).getYears();
         int exitLimit = secured || pensioner ? rule.exceptionExitAge : rule.maxExitAge;
@@ -268,6 +334,14 @@ public class CreditService {
             throw new IllegalArgumentException("Cover would run until age " + exitAge + ", past the cessation age of "
                     + exitLimit + (secured || pensioner ? " for secured and pensioner loans." : ". Secured and"
                             + " pensioner loans may run to " + rule.exceptionExitAge + "."));
+        }
+        // NS-IL05-002: cover past the normal cessation age rests on the secured/pensioner exception, which needs the
+        // evidence it was granted on (the security or pension document reference).
+        String exceptionEvidence = optional(body, "exceptionEvidence");
+        if (exitAge > rule.maxExitAge && (exceptionEvidence == null || exceptionEvidence.trim().length() < 5)) {
+            throw new com.nsure.common.exception.InvalidFieldException("exceptionEvidence", "Cover to age " + exitAge
+                    + " relies on the " + (secured ? "secured" : "pensioner") + " exception: give the evidence it rests"
+                    + " on (exceptionEvidence, e.g. the bond or pension document reference).");
         }
         String basis = optional(body, "premiumBasis") == null ? "REGULAR"
                 : optional(body, "premiumBasis").toUpperCase(Locale.ROOT);
@@ -288,7 +362,44 @@ public class CreditService {
         BigDecimal monthly = principal.multiply(rate).divide(THOUSAND, 2, RoundingMode.HALF_UP);
         BigDecimal single = "SINGLE".equals(basis) ? Money.of(monthly.multiply(BigDecimal.valueOf(term))) : null;
 
+        // NS-IL05-006: where the product refuses duplicate cover, a borrower with open credit life cover gets no second
+        // cover unless the new loan refinances the one already covered.
+        if ("REFUSE_SAME_BORROWER".equals(rule.duplicateCover) && optional(body, "refinancedFrom") == null) {
+            em.createQuery("select x.ref from Loan x where x.customerRef = :c and x.status = :open", String.class)
+                    .setParameter("c", borrower.getRef()).setParameter("open", OPEN).getResultStream().findFirst()
+                    .ifPresent(openLoan -> {
+                        throw new ConflictException(borrower.getName() + " already has open credit life cover on loan "
+                                + openLoan + "; the product does not allow a second cover (refinance it instead).");
+                    });
+        }
+        // NS-IL05-001: the interest rate the repayment schedule is worked out on, and the authoritative balance source.
+        BigDecimal interestRate = null;
+        if (optional(body, "interestRate") != null) {
+            try {
+                interestRate = new BigDecimal(optional(body, "interestRate")).setScale(4, RoundingMode.HALF_UP);
+            } catch (NumberFormatException ex) {
+                throw new com.nsure.common.exception.InvalidFieldException("interestRate",
+                        "interestRate is the annual rate in percent, e.g. 18.5.");
+            }
+            if (interestRate.signum() < 0 || interestRate.compareTo(HUNDRED) > 0) {
+                throw new com.nsure.common.exception.InvalidFieldException("interestRate",
+                        "interestRate must be between 0 and 100 percent a year.");
+            }
+        }
+        String balanceSource = optional(body, "balanceSource") == null ? "LENDER_FILE"
+                : optional(body, "balanceSource").toUpperCase(Locale.ROOT);
+        if (!Set.of("LENDER_FILE", "LENDER_API", "AMORTISATION_SCHEDULE").contains(balanceSource)) {
+            throw new com.nsure.common.exception.InvalidFieldException("balanceSource",
+                    "balanceSource must be LENDER_FILE, LENDER_API or AMORTISATION_SCHEDULE.");
+        }
+        if ("AMORTISATION_SCHEDULE".equals(balanceSource) && interestRate == null) {
+            throw new com.nsure.common.exception.InvalidFieldException("interestRate",
+                    "An amortisation schedule as the balance source needs the loan's interest rate.");
+        }
+
         Loan l = new Loan();
+        l.interestRate = interestRate;
+        l.balanceSource = balanceSource;
         l.ref = numbers.next("LN-", 6, () -> 0);
         l.lenderRef = lender.ref;
         l.lenderLoanId = lenderLoanId;
@@ -299,6 +410,7 @@ public class CreditService {
         l.termMonths = term;
         l.secured = secured;
         l.pensioner = pensioner;
+        l.exceptionEvidence = exceptionEvidence == null ? null : exceptionEvidence.trim();
         l.premiumBasis = basis;
         l.monthlyPremium = monthly;
         l.singlePremium = single;
@@ -330,8 +442,11 @@ public class CreditService {
             workflow.policy(l.policyRef).setPremiumFrequency("SINGLE");
         }
         em.persist(l);
+        if (l.interestRate != null) {
+            schedule(l).forEach(em::persist);
+        }
         audit.record(user.getUsername(), "Loan registered", "Loan", l.ref, lender.name + " " + lenderLoanId
-                + " · policy " + l.policyRef);
+                + " · policy " + l.policyRef + " · balance source " + l.balanceSource);
         return l;
     }
 
@@ -349,7 +464,7 @@ public class CreditService {
             }
             throw new ConflictException(ref + " was already disbursed on " + l.disbursementDate + ".");
         }
-        if (date.isAfter(LocalDate.now())) {
+        if (date.isAfter(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("The disbursement date cannot be in the future.");
         }
         l.disbursementDate = date;
@@ -386,6 +501,7 @@ public class CreditService {
         if (rows == null || !rows.isArray() || rows.isEmpty()) {
             throw new IllegalArgumentException("rows must list at least one balance.");
         }
+        requireFileControls(body, rows);
         List<CreditViews.BatchRow> results = new ArrayList<>();
         int applied = 0;
         int duplicates = 0;
@@ -432,7 +548,7 @@ public class CreditService {
             return "DUPLICATE";
         }
         String problem = null;
-        if (effective.isAfter(LocalDate.now())) {
+        if (effective.isAfter(com.nsure.common.BusinessTime.today())) {
             problem = "Balance dated " + effective + " is in the future.";
         } else if (effective.isBefore(l.disbursementDate)) {
             problem = "Balance dated " + effective + " is before disbursement on " + l.disbursementDate + ".";
@@ -498,7 +614,7 @@ public class CreditService {
     public CreditViews.ClaimAssessment assessClaim(String ref, LocalDate eventDate, String cause) {
         user("READ_CREDIT");
         Loan l = loan(ref);
-        return assess(l, policyOf(l), productRule(), eventDate == null ? LocalDate.now() : eventDate,
+        return assess(l, policyOf(l), productRule(), eventDate == null ? com.nsure.common.BusinessTime.today() : eventDate,
                 cause == null || cause.isBlank() ? "DEATH" : cause.trim().toUpperCase(Locale.ROOT));
     }
 
@@ -529,7 +645,9 @@ public class CreditService {
                     .setParameter("lender", lender.ref).setParameter("id", id).getResultStream().findFirst().orElse(null);
             if (l == null) {
                 unknown++;
-                results.add(new CreditViews.BatchRow(id, "UNKNOWN", "No loan " + id + " is registered for " + lender.name));
+                String why = "No loan " + id + " is registered for " + lender.name;
+                notice(lender.ref, id, null, optional(row, "settlementReference"), file, "UNKNOWN", why);
+                results.add(new CreditViews.BatchRow(id, "UNKNOWN", why));
                 continue;
             }
             String reference = required(row, "settlementReference", 80);
@@ -544,9 +662,11 @@ public class CreditService {
                 results.add(new CreditViews.BatchRow(id, "SETTLED", "Closed " + l.ref + " (" + file + ")"));
             } catch (ConflictException ex) {
                 conflicts++;
+                notice(lender.ref, id, l.ref, reference, file, "CONFLICT", ex.getMessage());
                 results.add(new CreditViews.BatchRow(id, "CONFLICT", ex.getMessage()));
             } catch (IllegalArgumentException ex) {
                 conflicts++;
+                notice(lender.ref, id, l.ref, reference, file, "BLOCKED", ex.getMessage());
                 results.add(new CreditViews.BatchRow(id, "BLOCKED", ex.getMessage()));
             }
         }
@@ -751,7 +871,7 @@ public class CreditService {
                     + ("CRITICAL_ILLNESS".equals(cause) ? "." : ": only accidental events are covered."));
         }
         // NS-IL05-005: the balance at the product's valuation date (the event, or the day the claim is notified).
-        LocalDate valuation = "NOTIFICATION_DATE".equals(rule.valuationBasis) ? LocalDate.now() : eventDate;
+        LocalDate valuation = "NOTIFICATION_DATE".equals(rule.valuationBasis) ? com.nsure.common.BusinessTime.today() : eventDate;
         BalanceUpdate at = em.createQuery("select b from LoanBalanceUpdate b where b.loanRef = :ref and b.status = 'APPLIED'"
                         + " and b.effectiveDate <= :d order by b.effectiveDate desc, b.id desc", BalanceUpdate.class)
                 .setParameter("ref", l.ref).setParameter("d", valuation).setMaxResults(1).getResultStream().findFirst()
@@ -834,7 +954,7 @@ public class CreditService {
      */
     @Transactional
     public List<String> endExpiredTerms() {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<String> ended = new ArrayList<>();
         for (Loan l : em.createQuery("select l from Loan l where l.status = :open order by l.id", Loan.class)
                 .setParameter("open", OPEN).getResultList()) {
@@ -868,20 +988,59 @@ public class CreditService {
     public CreditViews.SettlementPreview previewSettlement(String ref, LocalDate date) {
         user("READ_CREDIT");
         Loan l = loan(ref);
-        return settlement(l, policyOf(l), productRule(), date == null ? LocalDate.now() : date);
+        return settlement(l, policyOf(l), productRule(), date == null ? com.nsure.common.BusinessTime.today() : date);
     }
 
     /**
      * {settlementReference, settlementDate}: closes the loan and its cover and raises the refund. The same reference
      * sent again returns the first result: one closure and at most one refund (AT-IL05-02).
      */
-    @Transactional(noRollbackFor = CreditManualResolutionException.class)
+    @Transactional(noRollbackFor = {CreditManualResolutionException.class, IllegalArgumentException.class,
+            ConflictException.class})
     public CreditViews.LoanDetail settle(String ref, JsonNode body) {
         AppUser user = user("MANAGE_CREDIT");
         Loan l = loan(ref);
-        closeBySettlement(l, required(body, "settlementReference", 80),
-                LocalDate.parse(required(body, "settlementDate", 10)), user);
+        String reference = required(body, "settlementReference", 80);
+        LocalDate date = LocalDate.parse(required(body, "settlementDate", 10));
+        try {
+            closeBySettlement(l, reference, date, user);
+        } catch (ConflictException ex) {
+            notice(l.lenderRef, l.lenderLoanId, l.ref, reference, null, "CONFLICT", ex.getMessage());
+            throw ex;
+        } catch (IllegalArgumentException ex) {
+            notice(l.lenderRef, l.lenderLoanId, l.ref, reference, null, "BLOCKED", ex.getMessage());
+            throw ex;
+        }
         return detail(l);
+    }
+
+    /** Refused settlement notices, newest first (IL05 workspace). */
+    @Transactional(readOnly = true)
+    public List<CreditViews.SettlementNoticeView> settlementNotices() {
+        user("READ_CREDIT");
+        return em.createQuery("select n from SettlementNotice n order by n.id desc", SettlementNotice.class)
+                .setMaxResults(200).getResultStream()
+                .map(n -> new CreditViews.SettlementNoticeView(n.getRef(), n.getLenderRef(), n.getLenderLoanId(),
+                        n.getLoanRef(), n.getSettlementReference(), n.getFileReference(), n.getOutcome(), n.getReason(),
+                        n.getReceivedAt()))
+                .toList();
+    }
+
+    /** Keeps one notice per lender, loan id, settlement reference and outcome. A repeat of the same file adds nothing. */
+    private void notice(String lenderRef, String lenderLoanId, String loanRef, String settlementReference,
+            String fileReference, String outcome, String reason) {
+        String reference = settlementReference == null ? "" : settlementReference;
+        Long existing = em.createQuery("select count(n) from SettlementNotice n where n.lenderRef = :lender"
+                        + " and n.lenderLoanId = :loan and n.settlementReference = :reference and n.outcome = :outcome",
+                        Long.class)
+                .setParameter("lender", lenderRef).setParameter("loan", lenderLoanId)
+                .setParameter("reference", reference).setParameter("outcome", outcome).getSingleResult();
+        if (existing > 0) {
+            return;
+        }
+        String why = reason == null ? outcome : (reason.length() <= 500 ? reason : reason.substring(0, 500));
+        em.persist(new SettlementNotice(numbers.next("SNT-", 5, () -> numbers.highest("SettlementNotice", "SNT-")),
+                lenderRef, lenderLoanId, loanRef, reference, fileReference, outcome, why));
     }
 
     private void closeBySettlement(Loan l, String reference, LocalDate date, AppUser user) {
@@ -925,6 +1084,7 @@ public class CreditService {
             r.amount = p.refund();
             r.formula = p.formula();
             r.status = "DUE";
+            r.requestedBy = user.getUsername();
             r.createdAt = LocalDateTime.now();
             em.persist(r);
         }
@@ -950,7 +1110,7 @@ public class CreditService {
         AppUser user = user("MANAGE_CREDIT");
         Loan old = loan(ref);
         // NS-IL05-006: the old loan settles on the date the lender gives (today when none is given).
-        LocalDate settledOn = optional(body, "settlementDate") == null ? LocalDate.now()
+        LocalDate settledOn = optional(body, "settlementDate") == null ? com.nsure.common.BusinessTime.today()
                 : LocalDate.parse(optional(body, "settlementDate"));
         closeBySettlement(old, required(body, "settlementReference", 80), settledOn, user);
         ObjectNode next = mapper.createObjectNode();
@@ -962,6 +1122,9 @@ public class CreditService {
         next.put("premiumBasis", optional(body, "premiumBasis") == null ? old.premiumBasis : optional(body, "premiumBasis"));
         next.put("secured", old.secured);
         next.put("pensioner", old.pensioner);
+        if (old.exceptionEvidence != null) {
+            next.put("exceptionEvidence", old.exceptionEvidence);
+        }
         next.put("temporaryDisability", old.temporaryDisability);
         next.put("criticalIllness", old.criticalIllness);
         next.put("permanentDisability", old.permanentDisability);
@@ -976,7 +1139,7 @@ public class CreditService {
             blocked = "the loan has not been disbursed.";
         } else if (date.isBefore(l.disbursementDate)) {
             blocked = "the settlement date is before disbursement on " + l.disbursementDate + ".";
-        } else if (date.isAfter(LocalDate.now())) {
+        } else if (date.isAfter(com.nsure.common.BusinessTime.today())) {
             blocked = "the settlement date is in the future.";
         } else if (l.balanceException != null) {
             // NS-IL05-004: a stale or conflicting balance blocks automatic settlement.
@@ -1031,6 +1194,11 @@ public class CreditService {
                 .orElseThrow(() -> new NotFoundException("Refund " + ref + " not found"));
         if (!"DUE".equals(r.status)) {
             throw new ConflictException(ref + " is already paid.");
+        }
+        if (r.requestedBy != null && r.requestedBy.equalsIgnoreCase(user.getUsername())) {
+            // AT-SH10-01: the maker of a controlled refund never pays it, whatever roles they hold.
+            throw new com.nsure.security.exception.NoAuthorizationException("You raised " + ref
+                    + " when you settled the loan, so someone else must pay it.");
         }
         r.status = "PAID";
         r.paidBy = user.getUsername();
@@ -1100,8 +1268,8 @@ public class CreditService {
                                 b.status, b.note, b.receivedBy, b.receivedAt))
                         .toList(),
                 refund == null ? null : refundView(refund),
-                open ? assess(l, policy, rule, LocalDate.now(), "DEATH") : null,
-                open ? settlement(l, policy, rule, LocalDate.now()) : null);
+                open ? assess(l, policy, rule, com.nsure.common.BusinessTime.today(), "DEATH") : null,
+                open ? settlement(l, policy, rule, com.nsure.common.BusinessTime.today()) : null);
     }
 
     /**
@@ -1142,7 +1310,7 @@ public class CreditService {
         InsurancePolicy policy = policyOf(l);
         LocalDate start = coverStart(l, policy);
         boolean stale = OPEN.equals(l.status) && l.balanceAsOf != null
-                && ChronoUnit.DAYS.between(l.balanceAsOf, LocalDate.now()) > rule.staleBalanceDays;
+                && ChronoUnit.DAYS.between(l.balanceAsOf, com.nsure.common.BusinessTime.today()) > rule.staleBalanceDays;
         Lender lender = em.createQuery("select x from Lender x where x.ref = :ref", Lender.class)
                 .setParameter("ref", l.lenderRef).getResultStream().findFirst().orElse(null);
         return new CreditViews.LoanView(l.ref, l.lenderRef, lender == null ? l.lenderRef : lender.name, l.lenderLoanId,
@@ -1205,18 +1373,117 @@ public class CreditService {
                 .orElseThrow(() -> new NotFoundException("Loan " + ref + " not found"));
     }
 
+    /** NS-IL05-004: whether every lender balance file must carry its control totals (on in installations). */
+    @org.springframework.beans.factory.annotation.Value("${nsure.credit.require-file-controls:false}")
+    private boolean requireFileControls;
+
+    /**
+     * NS-IL05-004: a lender file's controls ({recordCount, controlTotal}: the number of rows and the sum of their
+     * balances) are checked before any row is applied; a mismatch refuses the whole file, nothing is applied.
+     */
+    private void requireFileControls(JsonNode body, JsonNode rows) {
+        boolean given = body.hasNonNull("recordCount") || body.hasNonNull("controlTotal");
+        if (!given) {
+            if (requireFileControls) {
+                throw new com.nsure.common.exception.InvalidFieldException("recordCount",
+                        "A lender file must state its recordCount and controlTotal (the sum of the balances).");
+            }
+            return;
+        }
+        if (body.path("recordCount").asInt(-1) != rows.size()) {
+            throw new IllegalArgumentException("The file says it has " + body.path("recordCount").asText("no")
+                    + " rows but carries " + rows.size() + "; nothing was applied.");
+        }
+        BigDecimal total = BigDecimal.ZERO;
+        for (JsonNode row : rows) {
+            try {
+                total = total.add(new BigDecimal(row.path("balance").asText("0")));
+            } catch (NumberFormatException ex) {
+                throw new IllegalArgumentException("A balance in the file is not a number; nothing was applied.");
+            }
+        }
+        BigDecimal stated;
+        try {
+            stated = new BigDecimal(body.path("controlTotal").asText());
+        } catch (NumberFormatException ex) {
+            throw new com.nsure.common.exception.InvalidFieldException("controlTotal", "controlTotal must be a number.");
+        }
+        if (Money.of(total).compareTo(Money.of(stated)) != 0) {
+            throw new IllegalArgumentException("The balances add up to " + Money.text(total) + " but the file's control"
+                    + " total is " + Money.text(stated) + "; nothing was applied.");
+        }
+    }
+
+    /**
+     * NS-IL05-001: the level-instalment repayment schedule on the loan's principal, term and annual interest rate
+     * (straight-line when the rate is zero); the last instalment takes the rounding so the balance ends at zero.
+     */
+    static List<CreditRecords.Repayment> schedule(Loan l) {
+        List<CreditRecords.Repayment> rows = new java.util.ArrayList<>();
+        BigDecimal monthlyRate = l.interestRate.divide(BigDecimal.valueOf(1200), 10, RoundingMode.HALF_UP);
+        int n = l.termMonths;
+        BigDecimal payment = monthlyRate.signum() == 0
+                ? l.principal.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP)
+                : l.principal.multiply(monthlyRate).divide(BigDecimal.ONE.subtract(
+                        BigDecimal.ONE.add(monthlyRate).pow(-n, java.math.MathContext.DECIMAL64)), 2, RoundingMode.HALF_UP);
+        BigDecimal balance = l.principal;
+        for (int i = 1; i <= n; i++) {
+            BigDecimal interest = balance.multiply(monthlyRate).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal principalPart = i == n ? balance : payment.subtract(interest).min(balance);
+            CreditRecords.Repayment r = new CreditRecords.Repayment();
+            r.loanRef = l.ref;
+            r.instalmentNo = i;
+            r.interest = interest;
+            r.principalPart = principalPart;
+            r.payment = principalPart.add(interest);
+            balance = balance.subtract(principalPart);
+            r.closingBalance = balance;
+            rows.add(r);
+        }
+        return rows;
+    }
+
+    /**
+     * NS-IL05-001: the loan's stored repayment schedule with due dates (a month apart from disbursement, once
+     * disbursed) and its authoritative balance source.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> repaymentSchedule(String ref) {
+        user("READ_CREDIT");
+        Loan l = loan(ref);
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        for (CreditRecords.Repayment r : em.createQuery("select r from CreditRepayment r where r.loanRef = :ref"
+                + " order by r.instalmentNo", CreditRecords.Repayment.class).setParameter("ref", l.ref).getResultList()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("instalmentNo", r.instalmentNo);
+            row.put("dueDate", l.disbursementDate == null ? null : l.disbursementDate.plusMonths(r.instalmentNo));
+            row.put("payment", r.payment);
+            row.put("interest", r.interest);
+            row.put("principal", r.principalPart);
+            row.put("closingBalance", r.closingBalance);
+            rows.add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("loanRef", l.ref);
+        out.put("interestRate", l.interestRate);
+        out.put("balanceSource", l.balanceSource);
+        out.put("instalments", rows);
+        return out;
+    }
+
     private CreditViews.RuleView ruleView(Rule r) {
         return new CreditViews.RuleView(r.id, r.product, r.minEntryAge, r.maxExitAge, r.exceptionExitAge,
                 r.minTermMonths, r.maxTermMonths, r.ratePerMille, r.waitingMonths, r.permanentDisability,
                 r.temporaryDisabilityOffered, r.criticalIllnessOffered, r.coverBasis, r.staleBalanceDays,
                 r.refundDeductionPercent, r.updatedBy, r.updatedAt, r.maxEntryAge, r.pdWaitingMonths,
                 r.tdWaitingMonths, r.ciWaitingMonths, r.tdRatePerMille, r.ciRatePerMille, r.tdBenefitMonths,
-                r.ciBenefitPercent, r.valuationBasis, r.surplusPayee);
+                r.ciBenefitPercent, r.valuationBasis, r.surplusPayee, r.duplicateCover, r.versionNo, r.pendingChange,
+                r.pendingBy);
     }
 
     private CreditViews.RefundView refundView(Refund r) {
         return new CreditViews.RefundView(r.ref, r.loanRef, r.policyRef, r.borrowerName, r.amount, r.formula, r.status,
-                r.createdAt, r.paidBy, r.paidAt, r.paymentReference);
+                r.createdAt, r.paidBy, r.paidAt, r.paymentReference, r.requestedBy);
     }
 
     private AppUser user(String permission) {

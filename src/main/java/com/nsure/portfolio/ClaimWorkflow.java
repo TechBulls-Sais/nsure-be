@@ -70,8 +70,16 @@ public class ClaimWorkflow {
     public static final String PAYOUT_FAILED = "Payout Failed";
     /** §09: a settled claim whose financial and recovery tasks are resolved or retained apart from it. */
     public static final String CLOSED = "Closed";
+    /**
+     * §09-CLAIM EvidencePending: the assessor has asked for evidence the claim cannot be assessed without; the claim
+     * waits, and goes back to Under Review when it arrives. (§09's ApprovalPending is Recommended here, and its
+     * PaymentPending is Payout Sent.)
+     */
+    public static final String EVIDENCE_PENDING = "Evidence Pending";
+    /** §09-CLAIM Notified: a notification recorded but not yet registered (no reserve, checks or decision). */
+    public static final String NOTIFIED = "Notified";
 
-    public static final Set<String> OPEN_STATES = Set.of(INITIATED, UNDER_REVIEW, RECOMMENDED);
+    public static final Set<String> OPEN_STATES = Set.of(NOTIFIED, INITIATED, UNDER_REVIEW, EVIDENCE_PENDING, RECOMMENDED);
     /** The payout settled: Paid, whether or not the claim has since been closed. */
     public static final Set<String> SETTLED = Set.of(PAID, CLOSED);
 
@@ -83,12 +91,17 @@ public class ClaimWorkflow {
 
     /** The claim state machine (§09-CLAIM): person moves with the permission each needs, and system moves. */
     public static final Lifecycle LIFECYCLE = Lifecycle.of("Claim")
-            .initial(INITIATED)
+            .initial(INITIATED, NOTIFIED)
+            .person("register", "CREATE_CLAIM", INITIATED, NOTIFIED)
             .system("auto-approve", APPROVED, INITIATED)
             .system("route-to-review", UNDER_REVIEW, INITIATED)
             .person("assess", "ASSESS_CLAIM", RECOMMENDED, INITIATED, UNDER_REVIEW)
             .person("approve", "APPROVE_CLAIM", APPROVED, RECOMMENDED)
-            .person("reject", "REJECT_CLAIM", REJECTED, INITIATED, UNDER_REVIEW, RECOMMENDED)
+            // NS-SH10-003: beyond the approver's limit, the recommendation is referred up and waits for a senior approver.
+            .person("refer-up", "APPROVE_CLAIM", RECOMMENDED, RECOMMENDED)
+            .person("request-evidence", "ASSESS_CLAIM", EVIDENCE_PENDING, INITIATED, UNDER_REVIEW)
+            .person("evidence-received", "ASSESS_CLAIM", UNDER_REVIEW, EVIDENCE_PENDING)
+            .person("reject", "REJECT_CLAIM", REJECTED, NOTIFIED, INITIATED, UNDER_REVIEW, EVIDENCE_PENDING, RECOMMENDED)
             .person("pay", "SETTLE_CLAIM", PAYOUT_SENT, APPROVED, PAYOUT_FAILED)
             .person("confirm-payout", "SETTLE_CLAIM", PAID, PAYOUT_SENT)
             .person("payout-failed", "SETTLE_CLAIM", PAYOUT_FAILED, PAYOUT_SENT)
@@ -118,6 +131,13 @@ public class ClaimWorkflow {
 
     /** Payout instructions for claims are of this source type. */
     public static final String PAYOUT_SOURCE = "CLAIM";
+
+    private com.nsure.compliance.ComplianceService fraudReferrals;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void fraudReferrals(@org.springframework.context.annotation.Lazy com.nsure.compliance.ComplianceService fraudReferrals) {
+        this.fraudReferrals = fraudReferrals;
+    }
 
     public ClaimWorkflow(EntityManager em, ControlService controls, FourEyesControl fourEyes,
             PolicyWorkflow policies, WorkflowHistory history, Outbox outbox,
@@ -181,6 +201,32 @@ public class ClaimWorkflow {
     /** As {@link #lodge(Lodgement, String)}, recording where the notification came from. */
     @Transactional
     public InsuranceClaim lodge(Lodgement input, String source, String actor) {
+        InsuranceClaim claim = create(input, source, INITIATED, actor);
+        return registerChecks(claim, policies.policy(claim.getPolicyRef()), actor);
+    }
+
+    /**
+     * §09-CLAIM Notified: records a claim notification (from a phone call, email, branch, intermediary, employer or
+     * lender) without registering it: no reserve, no checks, no decision. The claims desk registers it
+     * ({@link #register}) once the notification is confirmed, or rejects it with a reason.
+     */
+    @Transactional
+    public InsuranceClaim notifyClaim(Lodgement input, String source, String actor) {
+        return create(input, source, NOTIFIED, actor);
+    }
+
+    /** Registers a notified claim: the case reserve is set and the five checks and straight-through rules run. */
+    @Transactional
+    public InsuranceClaim register(String ref, AppUser actor) {
+        InsuranceClaim claim = claim(ref);
+        String previous = guard(claim, "register", actor);
+        move(claim, INITIATED);
+        history.record(WorkflowHistory.CLAIM, ref, claim.getCustomerName(), "Registered", previous, INITIATED,
+                "Notification confirmed and registered", actor.getUsername());
+        return registerChecks(claim, policies.policy(claim.getPolicyRef()), actor.getUsername());
+    }
+
+    private InsuranceClaim create(Lodgement input, String source, String initialState, String actor) {
         String channel = source == null || source.isBlank() ? "STAFF" : source.trim().toUpperCase(Locale.ROOT);
         if (!SOURCES.contains(channel)) {
             throw new com.nsure.common.exception.InvalidFieldException("source", "source must be one of "
@@ -215,8 +261,8 @@ public class ClaimWorkflow {
         claim.setNotificationSource(channel);
         coveredLife(claim, policy, input.coveredLife());
         claim.setPremium(BigDecimal.ZERO);
-        move(claim, INITIATED);
-        claim.setRecordDate(LocalDate.now().format(DISPLAY));
+        move(claim, initialState);
+        claim.setRecordDate(com.nsure.common.BusinessTime.today().format(DISPLAY));
         claim.setDisplayOrder(0);
         claim.setLodgedAt(LocalDateTime.now());
         claim.setFourEyesApplied(Boolean.FALSE);
@@ -228,11 +274,17 @@ public class ClaimWorkflow {
         claim.setClaimType(input.claimType() == null || input.claimType().isBlank() ? "Death benefit" : input.claimType().trim());
         payeeFromBeneficiary(claim, policy);
         em.persist(claim);
-        history.record(WorkflowHistory.CLAIM, claim.getRef(), claim.getCustomerName(), "Lodged", null, INITIATED,
+        history.record(WorkflowHistory.CLAIM, claim.getRef(), claim.getCustomerName(),
+                NOTIFIED.equals(initialState) ? "Notified" : "Lodged", null, initialState,
                 "On " + policy.getRef() + " by " + claimant + " (" + relationship + "), event " + event + " · via "
                         + channel.toLowerCase(Locale.ROOT) + (claim.getAmount().compareTo(policy.getAmount()) == 0 ? ""
                         : " · cover on the event date " + Money.display(claim.getAmount()) + " (today "
                                 + Money.display(policy.getAmount()) + ")"), actor);
+        return claim;
+    }
+
+    /** Registration: the case reserve, the five checks, then straight-through approval or review. */
+    private InsuranceClaim registerChecks(InsuranceClaim claim, InsurancePolicy policy, String actor) {
         financials.reserve(claim, claim.getAmount(), "Initial case reserve on lodging", actor);
 
         boolean allPassed = runChecks(claim, policy);
@@ -249,7 +301,9 @@ public class ClaimWorkflow {
         registered.put("eventDate", claim.getEventDate());
         outbox.publish(Events.CLAIM_REGISTERED, claim.getRef(), registered, actor);
         if (stp == null) {
-            claim.verifyPayout(SYSTEM_VERIFIER);
+            if (!claim.isPayoutVerified()) {
+                claim.verifyPayout(SYSTEM_VERIFIER);
+            }
             move(claim, APPROVED);
             claim.setProcessingType(STP);
             ClaimFinancials.Calculation calc = financials.calculation(claim, policy);
@@ -315,8 +369,10 @@ public class ClaimWorkflow {
         }
         boolean needsVerifiedPayout = controls.isEnabled(ControlKey.CLAIM_STP_REQUIRES_VERIFIED_PAYOUT.key())
                 && (product == null || product.isRequiresVerifiedPayout());
-        if (needsVerifiedPayout && !hasPayoutDetails(claim)) {
-            return new StpDecision(STP_NO_VERIFIED_PAYOUT, "No registered beneficiary with payout details to pay");
+        if (needsVerifiedPayout && !claim.isPayoutVerified()) {
+            return new StpDecision(STP_NO_VERIFIED_PAYOUT, hasPayoutDetails(claim)
+                    ? "The registered beneficiary's payout account has not been verified by someone other than who entered it"
+                    : "No registered beneficiary with payout details to pay");
         }
         ClaimFinancials.Limits limits = financials.limits(claim, policy);
         if (claim.getAmount().compareTo(limits.lifeRemaining().min(limits.policyRemaining())) > 0) {
@@ -330,7 +386,7 @@ public class ClaimWorkflow {
                     .setParameter("policy", policy.getRef())
                     .setParameter("id", claim.getId())
                     .setParameter("rejected", REJECTED)
-                    .setParameter("since", LocalDate.now().minusYears(1).toString())
+                    .setParameter("since", com.nsure.common.BusinessTime.today().minusYears(1).toString())
                     .getSingleResult();
             if (recent >= product.getMaxClaimsPerPolicyPerYear()) {
                 return new StpDecision(STP_CLAIM_LIMIT, "Policy " + policy.getRef() + " already has " + recent
@@ -415,8 +471,14 @@ public class ClaimWorkflow {
         if (changed) {
             claim.setPayeeSource("Entered by Assessor");
             claim.clearPayoutVerification();
+            claim.payeeChangedBy(actor.getUsername());
         }
         if (payee.verified()) {
+            // NS-SH01-005: a sensitive payment-detail change is verified by someone other than whoever entered it.
+            if (actor.getUsername().equalsIgnoreCase(claim.getPayeeChangedBy())) {
+                throw new com.nsure.security.exception.NoAuthorizationException("You entered these payout details, so"
+                        + " someone else verifies them against the claim documents.");
+            }
             claim.verifyPayout(actor.getUsername());
         }
         history.record(WorkflowHistory.CLAIM, ref, claim.getCustomerName(), "Payee Updated", claim.getStatus(),
@@ -494,6 +556,13 @@ public class ClaimWorkflow {
             String fourEyesOverrideReason, String evidenceOverrideReason, String decisionReason, String exclusionNote,
             AppUser actor) {
         InsuranceClaim claim = claim(ref);
+        // §10-CLAIM-APPROVE: the approver says which version of the claim they decided on, and always why; the
+        // amount is revalidated below against the server's own benefit calculation, never taken on trust.
+        com.nsure.common.ExpectedVersion.require("Claim " + ref, claim.getRowVersion());
+        if (com.nsure.common.ExpectedVersion.contractsEnforced() && trim(decisionReason).length() < 5) {
+            throw new com.nsure.common.exception.InvalidFieldException("reason",
+                    "Give the reason for approving " + ref + " (at least 5 characters); it is kept with the decision.");
+        }
         String previous = guard(claim, "approve", actor);
         String fourEyesReason = trim(fourEyesOverrideReason);
         if (fourEyesReason.length() > 500) {
@@ -554,6 +623,12 @@ public class ClaimWorkflow {
         }
         claim.setExclusionNote(calc.exclusions() == null ? null : clip(exclusion));
         approvalLimits.assertWithinLimit(actor, payout);
+        // NS-SH11-006: an open fraud referral holds the approval until compliance concludes it.
+        String fraud = fraudReferrals == null ? null : fraudReferrals.openReferralOnClaim(ref);
+        if (fraud != null) {
+            throw new com.nsure.common.exception.ConflictException("Claim " + ref + " is under fraud review (" + fraud
+                    + "); it can be approved only once compliance has concluded the referral.");
+        }
         List<String> missing = financials.missingMandatory(claim);
         String evidenceReason = trim(evidenceOverrideReason);
         if (!missing.isEmpty() && evidenceReason.isEmpty()) {
@@ -569,6 +644,7 @@ public class ClaimWorkflow {
         claim.setPayoutAmount(payout);
         financials.reserve(claim, payout, "Set to the approved payout", actor.getUsername());
         move(claim, APPROVED);
+        claim.referUp(null, null, null);
         claim.resolve(actor.getUsername());
         // NS-TXN-003: the payment instruction is created and approved with the decision, in this transaction.
         PayoutInstruction instruction = payouts.authorise(payoutRequest(claim), actor.getUsername());
@@ -609,6 +685,69 @@ public class ClaimWorkflow {
         return claim;
     }
 
+    /**
+     * NS-SH10-003: an approver whose limit is below the payout refers the recommended claim up ({reason}), instead of
+     * only being refused: the claim records the payout authority it needs, and the work queue shows it to approvers.
+     * The claim stays Recommended; an approver whose limit covers it decides it.
+     */
+    @Transactional
+    public InsuranceClaim referUp(String ref, String reason, AppUser actor) {
+        InsuranceClaim claim = claim(ref);
+        String previous = guard(claim, "refer-up", actor);
+        String text = trim(reason);
+        if (text.length() < 5) {
+            throw new IllegalArgumentException("Say why the claim is referred (at least 5 characters).");
+        }
+        InsurancePolicy policy = policies.policy(claim.getPolicyRef());
+        BigDecimal needed = financials.calculation(claim, policy).mostPayable();
+        java.util.Optional<BigDecimal> own = approvalLimits.limitFor(actor);
+        if (own.isPresent() && needed.compareTo(own.get()) <= 0) {
+            throw new IllegalArgumentException("The payout of " + Money.display(needed) + " is within your own approval"
+                    + " limit; decide the claim yourself.");
+        }
+        claim.referUp(needed, actor.getUsername(), text.length() <= 500 ? text : text.substring(0, 500));
+        history.record(WorkflowHistory.CLAIM, ref, claim.getCustomerName(), "Referred to a higher authority", previous,
+                previous, "Needs approval authority of at least " + Money.display(needed) + ": " + text,
+                actor.getUsername());
+        return claim;
+    }
+
+    /**
+     * §09-CLAIM: the assessor asks for evidence the claim cannot be assessed without ({reason}: what is needed). The
+     * claim waits in Evidence Pending; nothing is decided or reserved differently meanwhile.
+     */
+    @Transactional
+    public InsuranceClaim requestEvidence(String ref, String reason, AppUser actor) {
+        InsuranceClaim claim = claim(ref);
+        String previous = guard(claim, "request-evidence", actor);
+        String text = trim(reason);
+        if (text.length() < 5) {
+            throw new IllegalArgumentException("Say what evidence is needed (at least 5 characters).");
+        }
+        if (text.length() > 500) {
+            throw new IllegalArgumentException("Keep the evidence request to 500 characters.");
+        }
+        move(claim, EVIDENCE_PENDING);
+        history.record(WorkflowHistory.CLAIM, ref, claim.getCustomerName(), "Evidence requested", previous,
+                EVIDENCE_PENDING, text, actor.getUsername());
+        return claim;
+    }
+
+    /** The evidence asked for has arrived ({note}: what was received); the claim goes back to Under Review. */
+    @Transactional
+    public InsuranceClaim evidenceReceived(String ref, String note, AppUser actor) {
+        InsuranceClaim claim = claim(ref);
+        String previous = guard(claim, "evidence-received", actor);
+        String text = trim(note);
+        if (text.length() < 5) {
+            throw new IllegalArgumentException("Say what evidence was received (at least 5 characters).");
+        }
+        move(claim, UNDER_REVIEW);
+        history.record(WorkflowHistory.CLAIM, ref, claim.getCustomerName(), "Evidence received", previous,
+                UNDER_REVIEW, text.length() <= 500 ? text : text.substring(0, 500), actor.getUsername());
+        return claim;
+    }
+
     @Transactional
     public InsuranceClaim reject(String ref, String reason, AppUser actor) {
         InsuranceClaim claim = claim(ref);
@@ -622,6 +761,7 @@ public class ClaimWorkflow {
         }
         claim.setRejectionReason(text);
         move(claim, REJECTED);
+        claim.referUp(null, null, null);
         claim.resolve(actor.getUsername());
         recordDecision(claim, ClaimDecision.REJECTED, text, null, actor.getUsername());
         financials.reserve(claim, BigDecimal.ZERO, "Released: claim rejected", actor.getUsername());
@@ -1008,7 +1148,7 @@ public class ClaimWorkflow {
     private PayoutService.Request payoutRequest(InsuranceClaim claim) {
         return new PayoutService.Request(PAYOUT_SOURCE, claim.getRef(), claim.getPolicyRef(), claim.getPayeeName(),
                 claim.getPayeePayoutMethod(), claim.getPayeeAccountRef(),
-                claim.getPayoutAmount() == null ? claim.getAmount() : claim.getPayoutAmount(), "BWP");
+                claim.getPayoutAmount() == null ? claim.getAmount() : claim.getPayoutAmount(), com.nsure.common.InsurerCurrency.code());
     }
 
     InsuranceClaim claim(String ref) {
@@ -1021,7 +1161,7 @@ public class ClaimWorkflow {
 
     /** The guard order of the demo server's state machine: known action, legal from here, then permission. */
     private String guard(InsuranceClaim claim, String action, AppUser actor) {
-        com.nsure.common.ExpectedVersion.check("Claim " + claim.getRef(), claim.getRowVersion());
+        com.nsure.common.ExpectedVersion.require("Claim " + claim.getRef(), claim.getRowVersion());
         String state = claim.getStatus();
         Lifecycle.Transition transition = LIFECYCLE.find(action, state);
         if (transition == null || transition.bySystem()) {
@@ -1323,6 +1463,13 @@ public class ClaimWorkflow {
                     claim.setPayeePayoutMethod(row.getPayoutMethod());
                     claim.setPayeeAccountRef(row.getAccountRef());
                     claim.setPayeeSource("Registered Beneficiary");
+                    if (row.payoutIndependentlyVerified()) {
+                        claim.verifyPayout(row.getPayoutVerifiedBy());
+                    } else if (!trim(row.getAccountRef()).isEmpty()) {
+                        // Entered by staff and not yet confirmed: the claim must not treat the copy as verified.
+                        claim.clearPayoutVerification();
+                        claim.payeeChangedBy(trim(row.getPayoutEnteredBy()).isEmpty() ? "staff" : row.getPayoutEnteredBy());
+                    }
                 });
     }
 
@@ -1350,7 +1497,7 @@ public class ClaimWorkflow {
             throw new com.nsure.common.exception.InvalidFieldException("eventDate",
                     "Date of the event must be a date like 2026-04-12.");
         }
-        if (date.isAfter(LocalDate.now())) {
+        if (date.isAfter(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("The date of the event cannot be in the future");
         }
         return date;

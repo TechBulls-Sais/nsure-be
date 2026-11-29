@@ -1,0 +1,18 @@
+databaseChangeLog:
+  - changeSet:
+      id: 223-schedule-and-claim-summary-templates
+      author: nsure
+      comment: >
+        NS-SH09A-002: the statement on a policy schedule and on a claim summary comes from a published template.
+        The cover figures, checks and wording stay in the document so a template cannot leave them out.
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO doc_template (code, kind, version_no, title, body, required_fields, max_pages, status, created_by, created_at, approved_by, approved_at)
+              VALUES ('POLICY_SCHEDULE', 'SCHEDULE', 1, 'Policy schedule statement',
+                      'This schedule is the record of cover for {{customerName}} under {{product}} policy {{policyRef}}.\nThe sum assured is {{sumAssured}} and the premium is {{premium}}. Status on {{today}}: {{status}}.\nIssued by {{insurerName}}. The sections below are the cover, the premium, who is covered and the wording that applied on the day of issue.',
+                      'customerName,policyRef', 1, 'APPROVED', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP);
+              INSERT INTO doc_template (code, kind, version_no, title, body, required_fields, max_pages, status, created_by, created_at, approved_by, approved_at)
+              VALUES ('CLAIM_SUMMARY', 'CLAIM_SUMMARY', 1, 'Claim summary statement',
+                      'This claim summary records claim {{claimRef}} on policy {{policyRef}} for {{customerName}}.\nStatus: {{claimStatus}}. Amount: {{amount}}.\nIssued by {{insurerName}} on {{today}}. The sections below are the claim, the checks and the decision.',
+                      'claimRef,policyRef', 1, 'APPROVED', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP);

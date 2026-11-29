@@ -48,6 +48,23 @@ public class AuditEvidence {
     @Column(name = "correlation_id", length = 64)
     private String correlationId;
 
+    // NS-DAT-004: the actor's roles and the channel at the time, the state before and after, and the approval the
+    // change rests on. Evidence recorded before these existed has none; the hash covers them only when present.
+    @Column(name = "actor_role", length = 200)
+    private String actorRole;
+
+    @Column(length = 20)
+    private String channel;
+
+    @Column(name = "before_state", length = 200)
+    private String beforeState;
+
+    @Column(name = "after_state", length = 200)
+    private String afterState;
+
+    @Column(name = "approval_ref", length = 80)
+    private String approvalRef;
+
     @Column(name = "prev_hash", nullable = false, length = 64)
     private String prevHash;
 
@@ -66,6 +83,11 @@ public class AuditEvidence {
         this.entityRef = pending.entityRef();
         this.reason = pending.reason();
         this.correlationId = pending.correlationId();
+        this.actorRole = pending.actorRole();
+        this.channel = pending.channel();
+        this.beforeState = pending.beforeState();
+        this.afterState = pending.afterState();
+        this.approvalRef = pending.approvalRef();
         this.prevHash = prevHash;
         this.hash = EvidenceChain.hash(this);
     }
@@ -104,6 +126,26 @@ public class AuditEvidence {
 
     public String getCorrelationId() {
         return correlationId;
+    }
+
+    public String getActorRole() {
+        return actorRole;
+    }
+
+    public String getChannel() {
+        return channel;
+    }
+
+    public String getBeforeState() {
+        return beforeState;
+    }
+
+    public String getAfterState() {
+        return afterState;
+    }
+
+    public String getApprovalRef() {
+        return approvalRef;
     }
 
     public String getPrevHash() {

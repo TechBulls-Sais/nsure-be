@@ -134,7 +134,7 @@ public class PaymentCallbacks {
         String provider = required(request, "provider");
         String transaction = required(request, "providerTransactionId");
         String amount = required(request, "amount");
-        String currency = text(request, "currency") == null ? "BWP" : text(request, "currency");
+        String currency = text(request, "currency") == null ? com.nsure.common.InsurerCurrency.code() : text(request, "currency");
         if (request.path("providerHolds").asBoolean(true)) {
             providerStatus.simulateReceipt(provider, transaction, amount, currency);
         }

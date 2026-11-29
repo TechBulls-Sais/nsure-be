@@ -1,0 +1,37 @@
+databaseChangeLog:
+  - changeSet:
+      id: 225-job-run-registry
+      author: nsure
+      comment: >
+        NS-OPS-001: every scheduled job run is recorded (run id, business date, trigger, owner, start, end, status,
+        error), and a lock row per job stops two runs of one job overlapping, across nodes too.
+      changes:
+        - createTable:
+            tableName: ops_job_run
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: run_ref, type: varchar(40), constraints: {nullable: false, unique: true}}
+              - column: {name: job_name, type: varchar(120), constraints: {nullable: false}}
+              - column: {name: owner, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: run_trigger, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: as_of, type: date, constraints: {nullable: false}}
+              - column: {name: started_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: finished_at, type: timestamp(6)}
+              - column: {name: duration_ms, type: bigint}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: error_message, type: varchar(1000)}
+              - column: {name: requested_by, type: varchar(100)}
+              - column: {name: reason, type: varchar(500)}
+              - column: {name: node, type: varchar(100)}
+        - createIndex:
+            tableName: ops_job_run
+            indexName: ix_ops_job_run_job
+            columns:
+              - column: {name: job_name}
+              - column: {name: started_at}
+        - createTable:
+            tableName: ops_job_lock
+            columns:
+              - column: {name: job_name, type: varchar(120), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: run_ref, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: locked_at, type: timestamp(6), constraints: {nullable: false}}

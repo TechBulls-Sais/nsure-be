@@ -9,7 +9,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.NumberFormat;
 import java.time.LocalDate;
-import java.time.Period;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -41,6 +40,37 @@ public class RateTableService {
 
     public RateTableService(EntityManager em) {
         this.em = em;
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final Set<String> AGE_BASES = Set.of("LAST_BIRTHDAY", "NEAREST_BIRTHDAY", "NEXT_BIRTHDAY");
+
+    /**
+     * NS-SH03-001: the age basis the tier's active product configuration states (its {@code ageBasis} rule), the same
+     * one entry-age eligibility uses; LAST_BIRTHDAY when the product states none. Rate bands are read on this basis.
+     */
+    @Transactional(readOnly = true)
+    public String ageBasis(CoverTier tier) {
+        if (tier == null || tier.getId() == null) {
+            return "LAST_BIRTHDAY";
+        }
+        List<String> rules = em.createQuery("select c.rules from ProductConfiguration c where c.publishedTierId = :id"
+                        + " and c.status = :active order by c.id desc", String.class)
+                .setParameter("id", tier.getId()).setParameter("active", "Active").setMaxResults(1).getResultList();
+        if (rules.isEmpty() || rules.get(0) == null || rules.get(0).isBlank()) {
+            return "LAST_BIRTHDAY";
+        }
+        try {
+            String basis = JSON.readTree(rules.get(0)).path("ageBasis").asText("").trim().toUpperCase(Locale.ROOT);
+            return AGE_BASES.contains(basis) ? basis : "LAST_BIRTHDAY";
+        } catch (com.fasterxml.jackson.core.JsonProcessingException unreadable) {
+            return "LAST_BIRTHDAY";
+        }
+    }
+
+    /** The label a quote states for the basis, e.g. AGE_LAST_BIRTHDAY. */
+    public String ageBasisLabel(CoverTier tier) {
+        return "AGE_" + ageBasis(tier);
     }
 
     @Transactional(readOnly = true)
@@ -107,7 +137,7 @@ public class RateTableService {
             throw new ConflictException(pending.getLabel() + " is " + pending.getStatus().toLowerCase().replace('_', ' ')
                     + ". Reject or cancel it before starting another change.");
         });
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         int next = versions(table).stream().mapToInt(RateTableVersion::getVersionNo).max().orElse(0) + 1;
         RateTableVersion version;
         if (draft == null) {
@@ -178,10 +208,11 @@ public class RateTableService {
     Optional<PolicyPrice> priceWith(CoverTier tier, List<LifeToPrice> lives, LocalDate onDate,
             Optional<RateTableVersion> version) {
         String plan = tier.getName();
-        LocalDate today = onDate == null ? LocalDate.now() : onDate;
+        LocalDate today = onDate == null ? com.nsure.common.BusinessTime.today() : onDate;
         Map<String, LifeAssuredRule> rules = new LinkedHashMap<>();
         rules(tier).forEach(rule -> rules.put(rule.getRelationship().getRelationshipName(), rule));
         List<RateTableItem> rows = items(version.get());
+        String basis = ageBasis(tier);
         List<String> errors = new ArrayList<>();
         Map<String, Integer> counts = new LinkedHashMap<>();
         List<PricedLife> lines = new ArrayList<>();
@@ -207,7 +238,8 @@ public class RateTableService {
                 errors.add(who + ": date of birth cannot be in the future.");
                 continue;
             }
-            int age = Period.between(life.dateOfBirth(), today).getYears();
+            // NS-SH03-001: the product's configured age basis, never an assumed one.
+            int age = com.nsure.portfolio.ProductRules.age(basis, life.dateOfBirth(), today);
             if ((rule.getMinAge() != null && age < rule.getMinAge()) || (rule.getMaxAge() != null && age > rule.getMaxAge())) {
                 errors.add(who + " is " + age + "; the " + plan + " plan covers " + relationship + " lives aged "
                         + ageRange(rule) + ".");

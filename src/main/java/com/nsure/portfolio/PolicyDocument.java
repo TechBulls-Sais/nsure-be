@@ -165,6 +165,7 @@ public class PolicyDocument {
 
     /** Marks this document as replaced by {@code replacementId}, keeping the file and the reason. */
     public void supersede(Long replacementId, String reason) {
+        DocumentLifecycles.DOCUMENT.check(String.valueOf(id), status, DocumentCustody.SUPERSEDED);
         this.status = DocumentCustody.SUPERSEDED;
         this.supersededBy = replacementId;
         this.supersededReason = reason;

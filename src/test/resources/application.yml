@@ -16,6 +16,19 @@ spring:
           time_zone: UTC
         auto_quote_keyword: true
 nsure:
+  # NS-NFR-010 general budgets are off in tests (RateLimitBudgetTest switches them on); sign-in limits stay on.
+  rate-limit:
+    requests-per-minute: 0
+    writes-per-minute: 0
+  # Business dates follow the machine running the tests, so date assertions hold at any hour.
+  business:
+    time-zone: SYSTEM
+  # NS-GL02-002: most group tests predate second-person category approval; CategoryAmendmentApprovalTest switches it on.
+  group:
+    category-amendment-approval: false
+  # Most tests predate the mandatory §10 command contracts; ApiContractsTest switches them on.
+  api:
+    require-expected-version: false
   documents:
     dir: target/test-documents
   # Tests run the outbox dispatcher explicitly (POST /integration/outbox/dispatch), never on the timer.

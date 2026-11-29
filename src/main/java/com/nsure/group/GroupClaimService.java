@@ -71,7 +71,7 @@ public class GroupClaimService {
             throw new IllegalArgumentException("Scheme " + schemeRef + " does not provide " + benefit + ".");
         }
         LocalDate event = GroupRecords.date(body, "eventDate", "Event date");
-        if (event.isAfter(LocalDate.now())) {
+        if (event.isAfter(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("The event date cannot be in the future.");
         }
         BigDecimal amount = GroupRecords.money(GroupRecords.decimal(body, "amount", "Amount"), "Amount", false);
@@ -136,7 +136,7 @@ public class GroupClaimService {
                 }
                 Map<String, String> terms = terms(claim);
                 approvalRules(claim, terms, body);
-                claim.approve(amount, income, income ? reviewDate(body, LocalDate.now(), months(terms, "REVIEW_MONTHS"))
+                claim.approve(amount, income, income ? reviewDate(body, com.nsure.common.BusinessTime.today(), months(terms, "REVIEW_MONTHS"))
                         : null, note, user.getUsername());
             }
             case "DECLINE" -> {
@@ -163,11 +163,11 @@ public class GroupClaimService {
             case "REVIEW" -> {
                 user.validateHasPermissionTo("ASSESS_CLAIM");
                 expect(claim, GroupClaim.IN_PAYMENT);
-                if (claim.getCessationDate() != null && !LocalDate.now().isBefore(claim.getCessationDate())) {
+                if (claim.getCessationDate() != null && !com.nsure.common.BusinessTime.today().isBefore(claim.getCessationDate())) {
                     throw new IllegalArgumentException("The income benefit reached its cessation date ("
                             + claim.getCessationDate() + "); cease it.");
                 }
-                LocalDate from = claim.getNextReviewDate() == null ? LocalDate.now() : claim.getNextReviewDate();
+                LocalDate from = claim.getNextReviewDate() == null ? com.nsure.common.BusinessTime.today() : claim.getNextReviewDate();
                 claim.reviewed(reviewDate(body, from, months(terms(claim), "REVIEW_MONTHS")),
                         reason(note, "the review outcome"), user.getUsername());
             }
@@ -191,7 +191,7 @@ public class GroupClaimService {
             return from.plusMonths(months == null ? DEFAULT_REVIEW_MONTHS : months);
         }
         LocalDate date = GroupRecords.parseDate(text);
-        if (date == null || !date.isAfter(LocalDate.now())) {
+        if (date == null || !date.isAfter(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("The next review date must be a future date in the format yyyy-MM-dd");
         }
         return date;
@@ -314,8 +314,8 @@ public class GroupClaimService {
                         : member.getDateOfBirth().plusYears(months(terms, "RETIREMENT_AGE"));
                 escalation = number(terms, "ESCALATION_PERCENT");
                 Integer backdating = months(terms, "BACKDATING_MONTHS");
-                if (backdating != null && firstPayment.plusMonths(backdating).isBefore(LocalDate.now())) {
-                    firstPayment = LocalDate.now().minusMonths(backdating);
+                if (backdating != null && firstPayment.plusMonths(backdating).isBefore(com.nsure.common.BusinessTime.today())) {
+                    firstPayment = com.nsure.common.BusinessTime.today().minusMonths(backdating);
                 }
             }
             default -> limit = member.getAcceptedCover();
@@ -337,7 +337,7 @@ public class GroupClaimService {
             LocalDate survival = GroupRecords.text(body, "survivalConfirmedOn") == null ? null
                     : GroupRecords.date(body, "survivalConfirmedOn", "Survival confirmed on");
             LocalDate earliest = claim.getEventDate().plusDays(days);
-            if (survival == null || survival.isBefore(earliest) || survival.isAfter(LocalDate.now())) {
+            if (survival == null || survival.isBefore(earliest) || survival.isAfter(com.nsure.common.BusinessTime.today())) {
                 throw new IllegalArgumentException("A critical-illness claim is approved once survival for " + days
                         + " days after diagnosis is confirmed (on or after " + earliest + "): give survivalConfirmedOn.");
             }
@@ -345,7 +345,7 @@ public class GroupClaimService {
         }
         if ("LUMP_SUM_DISABILITY".equals(claim.getBenefitType())) {
             LocalDate assessed = claim.getEventDate().plusMonths(months(terms, "ASSESSMENT_MONTHS"));
-            if (assessed.isAfter(LocalDate.now())) {
+            if (assessed.isAfter(com.nsure.common.BusinessTime.today())) {
                 throw new IllegalArgumentException("The disability assessment period runs to " + assessed
                         + "; it can be approved after that.");
             }
@@ -362,7 +362,7 @@ public class GroupClaimService {
         BigDecimal amount = claim.getApprovedAmount().min(before);
         m.accelerate(amount);
         claim.accelerated(amount);
-        records.memberChanged(new MemberChange(m, "ACCELERATION", LocalDate.now(), m.getSalary(), before, claim.getRef(),
+        records.memberChanged(new MemberChange(m, "ACCELERATION", com.nsure.common.BusinessTime.today(), m.getSalary(), before, claim.getRef(),
                 "Life cover reduced by critical-illness payment " + claim.getRef(), actor));
         records.refreshTotals(m.getScheme());
     }
@@ -385,15 +385,15 @@ public class GroupClaimService {
                     + " accelerated cover cannot be reinstated.");
         }
         LocalDate paid = claim.getUpdatedAt().toLocalDate();
-        if ("AFTER_12_MONTHS".equals(rule) && paid.plusMonths(12).isAfter(LocalDate.now())) {
+        if ("AFTER_12_MONTHS".equals(rule) && paid.plusMonths(12).isAfter(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("Under the reinstatement rule cover is reinstated from " + paid.plusMonths(12)
                     + ".");
         }
         SchemeMember m = claim.getMember();
         BigDecimal before = m.getAcceptedCover();
         m.reinstate(claim.getAcceleratedAmount());
-        claim.reinstated(LocalDate.now(), note, actor);
-        records.memberChanged(new MemberChange(m, "REINSTATEMENT", LocalDate.now(), m.getSalary(), before, claim.getRef(),
+        claim.reinstated(com.nsure.common.BusinessTime.today(), note, actor);
+        records.memberChanged(new MemberChange(m, "REINSTATEMENT", com.nsure.common.BusinessTime.today(), m.getSalary(), before, claim.getRef(),
                 "Accelerated cover reinstated: " + note, actor));
         records.refreshTotals(m.getScheme());
     }

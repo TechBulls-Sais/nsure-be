@@ -38,7 +38,8 @@ public final class FinanceViews {
 
     public record PeriodView(String code, String status, String note, String updatedBy, LocalDateTime updatedAt,
             long journalCount, long unexportedCount, String reopenRequestedBy, LocalDateTime reopenRequestedAt,
-            String reopenReason) {
+            String reopenReason, String closeRequestedBy, LocalDateTime closeRequestedAt, String closeReason,
+            String closeItems) {
     }
 
     /** One category of open items that stands in the way of closing a period (AT-SH08-03). */

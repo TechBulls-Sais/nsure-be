@@ -82,7 +82,7 @@ public class ReportExports {
             }
             for (ReportViews.Breakdown b : section.breakdowns()) {
                 for (ReportViews.BreakdownRow r : b.rows()) {
-                    rows.add(row(b.title(), r.label(), r.count(), r.amount(), r.amount() == null ? "COUNT" : "BWP",
+                    rows.add(row(b.title(), r.label(), r.count(), r.amount(), r.amount() == null ? "COUNT" : com.nsure.common.InsurerCurrency.code(),
                             null));
                 }
             }

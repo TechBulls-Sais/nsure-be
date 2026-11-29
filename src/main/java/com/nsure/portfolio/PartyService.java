@@ -450,7 +450,7 @@ public class PartyService {
                     + " pty_identity_document where customer_ref = ? order by id desc", String.class, c.getRef());
             reference = docs.isEmpty() ? null : "Identity evidence on file: " + docs.get(0);
         }
-        LocalDate expires = LocalDate.now().plusYears(reviewYears);
+        LocalDate expires = com.nsure.common.BusinessTime.today().plusYears(reviewYears);
         jdbc.update("update pty_kyc set verification_source = ?, verification_reference = ?, verified_by = ?,"
                 + " verified_at = ?, expires_on = ?, review_due_at = ?, updated_at = ? where customer_ref = ?", source,
                 cut(reference, 100), actor, LocalDateTime.now(), expires, expires.minusDays(30).atStartOfDay(),
@@ -542,8 +542,8 @@ public class PartyService {
         LocalDate expiry = expires instanceof java.sql.Date d ? d.toLocalDate() : expires instanceof LocalDate l ? l : null;
         out.put("expiresOn", expiry == null ? "" : expiry.toString());
         out.put("reviewDue", expiry != null && "VERIFIED".equals(c.getKycStatus())
-                && !LocalDate.now().isBefore(expiry.minusDays(30)));
-        out.put("expired", expiry != null && LocalDate.now().isAfter(expiry));
+                && !com.nsure.common.BusinessTime.today().isBefore(expiry.minusDays(30)));
+        out.put("expired", expiry != null && com.nsure.common.BusinessTime.today().isAfter(expiry));
         out.put("documents", jdbc.queryForList("select id, document_type, file_name, uploaded_at from"
                 + " pty_identity_document where customer_ref = ? order by id", c.getRef()).size());
         out.put("verificationSources", SOURCES.stream().sorted().toList());
@@ -592,7 +592,7 @@ public class PartyService {
         if (!country.matches("[A-Z]{2}")) {
             throw new IllegalArgumentException("Country is a two-letter code, e.g. BW.");
         }
-        LocalDate from = date(text(body, "validFrom"), LocalDate.now());
+        LocalDate from = date(text(body, "validFrom"), com.nsure.common.BusinessTime.today());
         String verification = upper(text(body, "verification"));
         verification = verification == null ? "UNVERIFIED" : verification;
         if (!Set.of("UNVERIFIED", "DOCUMENT", "CUSTOMER_DECLARED").contains(verification)) {
@@ -906,7 +906,7 @@ public class PartyService {
         if (!AUTHORITIES.contains(authority)) {
             throw new IllegalArgumentException("Authority must be one of " + String.join(", ", AUTHORITIES) + ".");
         }
-        LocalDate from = date(text(body, "validFrom"), LocalDate.now());
+        LocalDate from = date(text(body, "validFrom"), com.nsure.common.BusinessTime.today());
         LocalDate to = date(text(body, "validTo"), null);
         if (to != null && to.isBefore(from)) {
             throw new IllegalArgumentException("The end date is before the start date.");
@@ -940,7 +940,7 @@ public class PartyService {
         if (reason == null || reason.length() < 5) {
             throw new IllegalArgumentException("Say why the relationship ends (at least 5 characters).");
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         jdbc.update("update pty_relationship set valid_to = ?, ended_by = ?, ended_at = ? where record_ref = ? and"
                 + " (valid_to is null or valid_to > ?)", today.minusDays(1), user.getUsername(), LocalDateTime.now(),
                 relRef, today.minusDays(1));
@@ -956,7 +956,7 @@ public class PartyService {
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> delegatedTo(CustomerAccount me) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> d : recorded("party_ref = ? and role = 'DELEGATE' and valid_from <= ? and (valid_to is"
                 + " null or valid_to >= ?)", me.getRef(), today, today)) {
@@ -993,7 +993,7 @@ public class PartyService {
     }
 
     private List<Map<String, Object>> recorded(String where, Object... args) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         return jdbc.queryForList("select * from pty_relationship where " + where + " order by valid_from desc, id desc",
                 args).stream().map(r -> {
                     Map<String, Object> m = camel(r);

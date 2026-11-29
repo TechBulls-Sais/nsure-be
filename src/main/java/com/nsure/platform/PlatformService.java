@@ -111,28 +111,44 @@ public class PlatformService {
 
     // ── wording library (NS-SH09A-001) ────────────────────────────────────────────────────────────
 
-    @Transactional(readOnly = true)
+    /** The kinds of wording the library holds. */
+    public static final Set<String> CLAUSE_TYPES = Set.of("POLICY_WORDING", "BENEFIT", "EXCLUSION", "CONDITION",
+            "CLAUSE", "ENDORSEMENT", "DISCLOSURE");
+
+    @Transactional
     public List<Map<String, Object>> wordings() {
         user("READ_PRODUCT");
-        return jdbc.query("select * from doc_wording order by record_ref, version_no desc", (rs, n) -> {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("ref", rs.getString("record_ref"));
-            m.put("version", rs.getInt("version_no"));
-            m.put("product", rs.getString("product"));
-            m.put("clauseType", rs.getString("clause_type"));
-            m.put("title", rs.getString("title"));
-            m.put("body", rs.getString("body"));
-            m.put("status", rs.getString("status"));
-            m.put("effectiveFrom", rs.getDate("effective_from") == null ? null : rs.getDate("effective_from").toLocalDate());
-            m.put("createdBy", rs.getString("created_by"));
-            m.put("approvedBy", rs.getString("approved_by"));
-            return m;
-        });
+        promoteDueWordings();
+        return jdbc.query("select * from doc_wording order by record_ref, version_no desc", (rs, n) -> wordingRow(rs));
     }
 
     /**
-     * {ref?, product, clauseType, title, body}: a new clause, or a new version of an existing one. Issued documents
-     * keep the version they were issued with; a new version applies only once approved.
+     * The version of each wording that applied (or applies) on {@code date} to a product, jurisdiction and language:
+     * the approved version with the latest effective date on or before it, whatever has replaced it since. Wording
+     * for every product of the jurisdiction ({@code product} "ALL") applies too.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> applicableWordings(String product, String jurisdiction, String language,
+            LocalDate date) {
+        user("READ_PRODUCT");
+        LocalDate on = date == null ? com.nsure.common.BusinessTime.today() : date;
+        String j = jurisdiction == null || jurisdiction.isBlank() ? "BW" : jurisdiction.trim().toUpperCase(Locale.ROOT);
+        String l = language == null || language.isBlank() ? "en" : language.trim().toLowerCase(Locale.ROOT);
+        List<Map<String, Object>> rows = jdbc.query("select * from doc_wording where status in ('APPROVED', 'SCHEDULED',"
+                        + " 'SUPERSEDED') and approved_by is not null and effective_from <= ? and jurisdiction = ?"
+                        + " and language = ? and (product = 'ALL'" + (product == null || product.isBlank() ? ")" : " or product = ?)")
+                        + " order by record_ref, effective_from desc, version_no desc", (rs, n) -> wordingRow(rs),
+                product == null || product.isBlank() ? new Object[] {java.sql.Date.valueOf(on), j, l}
+                        : new Object[] {java.sql.Date.valueOf(on), j, l, product.trim()});
+        Map<String, Map<String, Object>> latest = new LinkedHashMap<>();
+        rows.forEach(r -> latest.putIfAbsent((String) r.get("ref"), r));
+        return new ArrayList<>(latest.values());
+    }
+
+    /**
+     * {ref?, product, clauseType, title, body, jurisdiction?, language?, effectiveFrom?}: a new clause, or a new
+     * version of an existing one, as a draft. Issued documents keep the version they were issued with; a new version
+     * applies only once approved, from its effective date (today when none is asked for).
      */
     @Transactional
     public Map<String, Object> saveWording(JsonNode body) {
@@ -148,14 +164,31 @@ public class PlatformService {
             if (latest == null) {
                 throw new NotFoundException("Wording " + ref + " not found");
             }
+            Integer drafts = jdbc.queryForObject("select count(*) from doc_wording where record_ref = ? and status = 'DRAFT'",
+                    Integer.class, ref);
+            if (drafts != null && drafts > 0) {
+                throw new ConflictException(ref + " already has a draft waiting for a decision.");
+            }
             version = latest + 1;
+        }
+        String clauseType = required(body, "clauseType").toUpperCase(Locale.ROOT);
+        if (!CLAUSE_TYPES.contains(clauseType)) {
+            throw new com.nsure.common.exception.InvalidFieldException("clauseType", "clauseType must be one of "
+                    + String.join(", ", new java.util.TreeSet<>(CLAUSE_TYPES)) + ".");
+        }
+        LocalDate effective = optionalDate(body, "effectiveFrom");
+        if (effective != null && effective.isBefore(com.nsure.common.BusinessTime.today())) {
+            throw new com.nsure.common.exception.InvalidFieldException("effectiveFrom",
+                    "A wording cannot take effect in the past; issued documents keep the wording they were issued with.");
         }
         String title = required(body, "title");
         String clause = required(body, "body");
         jdbc.update("insert into doc_wording (record_ref, version_no, product, clause_type, title, body, status,"
-                + " created_by, created_at) values (?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?)", ref, version,
-                required(body, "product"), required(body, "clauseType").toUpperCase(Locale.ROOT), title, clause,
-                user.getUsername(), LocalDateTime.now());
+                + " created_by, created_at, jurisdiction, language, requested_effective_from) values (?, ?, ?, ?, ?, ?,"
+                + " 'DRAFT', ?, ?, ?, ?, ?)", ref, version, required(body, "product"), clauseType, title, clause,
+                user.getUsername(), LocalDateTime.now(), code(text(body, "jurisdiction"), "BW", true),
+                code(text(body, "language"), "en", false), effective == null ? null : java.sql.Date.valueOf(effective));
+        audit.record(user.getUsername(), "Wording drafted", "Wording", ref, "v" + version);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ref", ref);
         out.put("version", version);
@@ -167,20 +200,135 @@ public class PlatformService {
     @Transactional
     public Map<String, Object> approveWording(String ref, int version) {
         AppUser user = user("ACTIVATE_PRODUCT");
+        List<Map<String, Object>> draft = jdbc.query("select * from doc_wording where record_ref = ? and version_no = ?"
+                + " and status = 'DRAFT'", (rs, n) -> wordingRow(rs), ref, version);
+        if (draft.isEmpty()) {
+            throw new ConflictException(ref + " v" + version + " is not a draft.");
+        }
+        Map<String, Object> d = draft.get(0);
+        if (user.getUsername().equalsIgnoreCase((String) d.get("createdBy"))) {
+            throw new NoAuthorizationException("You wrote this wording, so someone else must approve it.");
+        }
+        LocalDate today = com.nsure.common.BusinessTime.today();
+        LocalDate asked = (LocalDate) d.get("requestedEffectiveFrom");
+        LocalDate effective = asked == null || asked.isBefore(today) ? today : asked;
+        java.sql.Date latestDate = jdbc.queryForObject("select max(effective_from) from doc_wording where record_ref = ?"
+                + " and status in ('APPROVED', 'SCHEDULED')", java.sql.Date.class, ref);
+        LocalDate latestApproved = latestDate == null ? null : latestDate.toLocalDate();
+        if (latestApproved != null && effective.isBefore(latestApproved)) {
+            throw new IllegalArgumentException(ref + " v" + version + " would take effect on " + effective
+                    + ", before the approved version it follows (" + latestApproved + ").");
+        }
+        String sha = sha256Of((String) d.get("body"));
+        String status = effective.isAfter(today) ? "SCHEDULED" : "APPROVED";
+        if ("APPROVED".equals(status)) {
+            jdbc.update("update doc_wording set status = 'SUPERSEDED' where record_ref = ? and status = 'APPROVED'", ref);
+        }
+        jdbc.update("update doc_wording set status = ?, effective_from = ?, approved_by = ?, approved_at = ?, sha256 = ?"
+                + " where record_ref = ? and version_no = ?", status, java.sql.Date.valueOf(effective), user.getUsername(),
+                LocalDateTime.now(), sha, ref, version);
+        audit.record(user.getUsername(), "Wording approved", "Wording", ref, "v" + version + " effective " + effective
+                + " · sha256 " + sha.substring(0, 12), new EvidenceChain.Detail("DRAFT", status, ref + " v" + version));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ref", ref);
+        out.put("version", version);
+        out.put("status", status);
+        out.put("effectiveFrom", effective);
+        out.put("sha256", sha);
+        return out;
+    }
+
+    /** {reason}: someone other than the author turns a draft down; it stays on record, never used. */
+    @Transactional
+    public Map<String, Object> rejectWording(String ref, int version, JsonNode body) {
+        AppUser user = user("ACTIVATE_PRODUCT");
+        String reason = required(body, "reason");
         List<String> author = jdbc.queryForList("select created_by from doc_wording where record_ref = ? and version_no = ?"
                 + " and status = 'DRAFT'", String.class, ref, version);
         if (author.isEmpty()) {
             throw new ConflictException(ref + " v" + version + " is not a draft.");
         }
         if (user.getUsername().equalsIgnoreCase(author.get(0))) {
-            throw new NoAuthorizationException("You wrote this wording, so someone else must approve it.");
+            throw new NoAuthorizationException("You wrote this wording, so someone else must decide it.");
         }
-        jdbc.update("update doc_wording set status = 'SUPERSEDED' where record_ref = ? and status = 'APPROVED'", ref);
-        jdbc.update("update doc_wording set status = 'APPROVED', effective_from = ?, approved_by = ?, approved_at = ?"
-                + " where record_ref = ? and version_no = ?", LocalDate.now(), user.getUsername(), LocalDateTime.now(),
-                ref, version);
-        audit.record(user.getUsername(), "Wording approved", "Wording", ref, "v" + version);
-        return Map.of("ref", ref, "version", version, "status", "APPROVED");
+        jdbc.update("update doc_wording set status = 'REJECTED', decision_note = ? where record_ref = ? and version_no = ?",
+                reason.length() <= 500 ? reason : reason.substring(0, 500), ref, version);
+        audit.record(user.getUsername(), "Wording rejected", "Wording", ref, "v" + version + ": " + reason,
+                new EvidenceChain.Detail("DRAFT", "REJECTED", null));
+        return Map.of("ref", ref, "version", version, "status", "REJECTED");
+    }
+
+    /**
+     * A scheduled version takes over on its effective date: it becomes the approved one and the version before it is
+     * superseded (kept, with its text, for the documents issued under it). Runs daily and whenever the library is read.
+     */
+    @Transactional
+    @org.springframework.scheduling.annotation.Scheduled(cron = "${nsure.platform.wording-cron:0 5 0 * * *}")
+    public int promoteDueWordings() {
+        List<Map<String, Object>> due = jdbc.queryForList("select record_ref, version_no from doc_wording where status ="
+                + " 'SCHEDULED' and effective_from <= ? order by record_ref, effective_from",
+                java.sql.Date.valueOf(com.nsure.common.BusinessTime.today()));
+        for (Map<String, Object> row : due) {
+            String ref = String.valueOf(row.values().toArray()[0]);
+            int version = ((Number) row.values().toArray()[1]).intValue();
+            jdbc.update("update doc_wording set status = 'SUPERSEDED' where record_ref = ? and status = 'APPROVED'", ref);
+            jdbc.update("update doc_wording set status = 'APPROVED' where record_ref = ? and version_no = ?", ref, version);
+        }
+        return due.size();
+    }
+
+    private static Map<String, Object> wordingRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ref", rs.getString("record_ref"));
+        m.put("version", rs.getInt("version_no"));
+        m.put("product", rs.getString("product"));
+        m.put("clauseType", rs.getString("clause_type"));
+        m.put("title", rs.getString("title"));
+        m.put("body", rs.getString("body"));
+        m.put("status", rs.getString("status"));
+        m.put("effectiveFrom", rs.getDate("effective_from") == null ? null : rs.getDate("effective_from").toLocalDate());
+        m.put("requestedEffectiveFrom", rs.getDate("requested_effective_from") == null ? null
+                : rs.getDate("requested_effective_from").toLocalDate());
+        m.put("jurisdiction", rs.getString("jurisdiction"));
+        m.put("language", rs.getString("language"));
+        m.put("sha256", rs.getString("sha256"));
+        m.put("decisionNote", rs.getString("decision_note"));
+        m.put("createdBy", rs.getString("created_by"));
+        m.put("approvedBy", rs.getString("approved_by"));
+        return m;
+    }
+
+    private static String code(String value, String fallback, boolean upper) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        String v = value.trim();
+        if (!v.matches("[A-Za-z]{2,3}(-[A-Za-z]{2})?")) {
+            throw new com.nsure.common.exception.InvalidFieldException(upper ? "jurisdiction" : "language",
+                    (upper ? "jurisdiction" : "language") + " must be a code such as " + (upper ? "BW" : "en") + ".");
+        }
+        return upper ? v.toUpperCase(Locale.ROOT) : v.toLowerCase(Locale.ROOT);
+    }
+
+    private static LocalDate optionalDate(JsonNode body, String field) {
+        String value = text(body, field);
+        if (value == null) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value);
+        } catch (java.time.format.DateTimeParseException ex) {
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " must be yyyy-MM-dd.");
+        }
+    }
+
+    private static String sha256Of(String text) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(String.valueOf(text).getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     // ── extracts and the metric dictionary (NS-SH08-007, NS-SH13-003/006) ─────────────────────────
@@ -198,6 +346,14 @@ public class PlatformService {
         return dictionary.approve(key, version);
     }
 
+    /**
+     * NS-SH08-007 / NS-SH13-006: the extract templates and their schema versions. A column added or changed is a new
+     * version, so a consumer reading an earlier run knows exactly which layout it holds.
+     */
+    static final Map<String, String> EXTRACT_SCHEMAS = Map.of(
+            "POLICIES", "policies-2", "PREMIUMS", "premiums-1", "CLAIMS", "claims-2", "COMMISSIONS", "commissions-1",
+            "REINSURANCE", "reinsurance-1");
+
     @Transactional(readOnly = true)
     public List<Map<String, Object>> extractRuns() {
         user("READ_REPORT");
@@ -205,10 +361,14 @@ public class PlatformService {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("ref", rs.getString("record_ref"));
             m.put("extractType", rs.getString("extract_type"));
+            m.put("schemaVersion", rs.getString("schema_version"));
             m.put("asOf", rs.getDate("as_of").toLocalDate());
+            m.put("parameters", rs.getString("parameters"));
             m.put("recordCount", rs.getInt("record_count"));
             m.put("controlTotal", rs.getBigDecimal("control_total"));
             m.put("checksum", rs.getString("checksum"));
+            m.put("correctsRef", rs.getString("corrects_ref"));
+            m.put("correctionReason", rs.getString("correction_reason"));
             m.put("runBy", rs.getString("run_by"));
             m.put("runAt", rs.getTimestamp("run_at").toLocalDateTime());
             return m;
@@ -216,23 +376,60 @@ public class PlatformService {
     }
 
     /**
-     * {extractType POLICIES|PREMIUMS|CLAIMS}: produces the extract with its record count, control total and checksum,
-     * and records the run. The rows are the valuation and regulatory dataset; valuation itself stays external.
+     * {extractType POLICIES|PREMIUMS|CLAIMS|COMMISSIONS|REINSURANCE, periodFrom?, periodTo?, correctsRef?,
+     * correctionReason?}: produces the extract with its schema version, run parameters, record count, control total
+     * and checksum, and records the run. A correction names the run it replaces and why; the earlier run stays on
+     * record (NS-SH13-006 lineage). The rows are the valuation and regulatory dataset; valuation itself stays external.
      */
     @Transactional
     public Map<String, Object> extract(JsonNode body) {
         AppUser user = user("READ_REPORT");
         String type = required(body, "extractType").toUpperCase(Locale.ROOT);
+        if (!EXTRACT_SCHEMAS.containsKey(type)) {
+            throw new IllegalArgumentException("extractType must be POLICIES, PREMIUMS, CLAIMS, COMMISSIONS or REINSURANCE.");
+        }
         // NS-SH13-005: an extract holds the rows themselves, so it needs the permission to read those records too,
         // and customer references are masked for anyone who may not read customers.
-        user.validateHasPermissionTo("CLAIMS".equals(type) ? "READ_CLAIM" : "READ_POLICY");
+        user.validateHasPermissionTo(switch (type) {
+            case "CLAIMS" -> "READ_CLAIM";
+            case "COMMISSIONS" -> "READ_DISTRIBUTION";
+            case "REINSURANCE" -> "READ_REINSURANCE";
+            default -> "READ_POLICY";
+        });
         boolean mask = !user.hasPermissionTo("READ_CUSTOMER");
+        LocalDate from = optionalDate(body, "periodFrom");
+        LocalDate to = optionalDate(body, "periodTo");
+        if (from != null && to != null && to.isBefore(from)) {
+            throw new IllegalArgumentException("periodTo is before periodFrom.");
+        }
+        String correctsRef = optional(body, "correctsRef");
+        String correctionReason = optional(body, "correctionReason");
+        if (correctsRef != null) {
+            List<String> earlier = jdbc.queryForList("select extract_type from rpt_extract_run where record_ref = ?",
+                    String.class, correctsRef.trim());
+            if (earlier.isEmpty()) {
+                throw new NotFoundException("Extract " + correctsRef + " not found");
+            }
+            if (!type.equals(earlier.get(0))) {
+                throw new IllegalArgumentException(correctsRef + " is a " + earlier.get(0) + " extract; a correction is"
+                        + " the same extract type.");
+            }
+            if (correctionReason == null || correctionReason.trim().length() < 10) {
+                throw new IllegalArgumentException("Give the reason for the correction (at least 10 characters).");
+            }
+        }
+        java.util.function.Predicate<LocalDate> inPeriod = d -> d == null ? from == null && to == null
+                : (from == null || !d.isBefore(from)) && (to == null || !d.isAfter(to));
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<Map<String, Object>> rows = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
         switch (type) {
             case "POLICIES" -> {
                 for (InsurancePolicy p : em.createQuery("select p from InsurancePolicy p order by p.id",
                         InsurancePolicy.class).getResultList()) {
+                    if (!inPeriod.test(p.getCoverStartDate()) && (from != null || to != null)) {
+                        continue;
+                    }
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("policyRef", p.getRef());
                     r.put("customerRef", mask ? "masked" : p.getCustomerRef());
@@ -244,6 +441,12 @@ public class PlatformService {
                     r.put("monthlyPremium", p.getPremium());
                     r.put("premiumFrequency", p.getPremiumFrequency());
                     r.put("terminationReason", p.getTerminationReason());
+                    // policies-2 actuarial dimensions: the versions priced under, the cohort and the duration in force.
+                    r.put("productVersionId", p.getProductVersionId());
+                    r.put("rateTableVersion", p.getRateTableVersion());
+                    r.put("cohortYear", p.getCoverStartDate() == null ? null : p.getCoverStartDate().getYear());
+                    r.put("durationMonths", p.getCoverStartDate() == null ? null
+                            : java.time.temporal.ChronoUnit.MONTHS.between(p.getCoverStartDate(), today));
                     rows.add(r);
                     total = total.add(p.getAmount() == null ? BigDecimal.ZERO : p.getAmount());
                 }
@@ -252,6 +455,9 @@ public class PlatformService {
                 for (Object[] p : em.createQuery("select p.policyRef, p.periodStart, p.periodEnd, p.amount, p.status,"
                         + " p.paymentMethod, p.receiptRef from PremiumPayment p order by p.id", Object[].class)
                         .getResultList()) {
+                    if (!inPeriod.test((LocalDate) p[1]) && (from != null || to != null)) {
+                        continue;
+                    }
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("policyRef", p[0]);
                     r.put("periodStart", p[1]);
@@ -269,6 +475,10 @@ public class PlatformService {
             case "CLAIMS" -> {
                 for (InsuranceClaim c : em.createQuery("select c from InsuranceClaim c order by c.id",
                         InsuranceClaim.class).getResultList()) {
+                    LocalDate event = claimDate(c.getEventDate());
+                    if (!inPeriod.test(event) && (from != null || to != null)) {
+                        continue;
+                    }
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("claimRef", c.getRef());
                     r.put("policyRef", c.getPolicyRef());
@@ -278,32 +488,114 @@ public class PlatformService {
                     r.put("status", c.getStatus());
                     r.put("claimedAmount", c.getAmount());
                     r.put("paidAmount", c.getPayoutAmount());
+                    // claims-2: the development year (event year) for run-off triangles.
+                    r.put("eventYear", event == null ? null : event.getYear());
                     rows.add(r);
                     total = total.add(c.getPayoutAmount() == null ? BigDecimal.ZERO : c.getPayoutAmount());
                 }
             }
-            default -> throw new IllegalArgumentException("extractType must be POLICIES, PREMIUMS or CLAIMS.");
+            case "COMMISSIONS" -> {
+                // NS-SH08-007: the expense/commission extract — every accrual, reversal and payment line.
+                for (Map<String, Object> c : jdbc.queryForList("select c.record_ref, c.policy_ref, c.product,"
+                        + " i.record_ref intermediary_ref, c.line_kind, c.basis_amount, c.rate_percent, c.amount,"
+                        + " c.status, c.receipt_ref, c.premium_date, c.created_at from dist_commission c"
+                        + " join dist_intermediary i on i.id = c.intermediary_id order by c.id")) {
+                    LocalDate on = c.get("premium_date") instanceof java.sql.Date d ? d.toLocalDate()
+                            : c.get("PREMIUM_DATE") instanceof java.sql.Date d2 ? d2.toLocalDate() : null;
+                    if (!inPeriod.test(on) && (from != null || to != null)) {
+                        continue;
+                    }
+                    Map<String, Object> r = new LinkedHashMap<>();
+                    r.put("commissionRef", column(c, "record_ref"));
+                    r.put("policyRef", column(c, "policy_ref"));
+                    r.put("product", column(c, "product"));
+                    r.put("intermediaryRef", column(c, "intermediary_ref"));
+                    r.put("lineKind", column(c, "line_kind"));
+                    r.put("basisAmount", column(c, "basis_amount"));
+                    r.put("ratePercent", column(c, "rate_percent"));
+                    r.put("amount", column(c, "amount"));
+                    r.put("status", column(c, "status"));
+                    r.put("receiptRef", column(c, "receipt_ref"));
+                    r.put("premiumDate", on);
+                    rows.add(r);
+                    total = total.add(column(c, "amount") == null ? BigDecimal.ZERO : (BigDecimal) column(c, "amount"));
+                }
+            }
+            case "REINSURANCE" -> {
+                // NS-SH08-007: the reinsurance extract — every cession and adjustment with its treaty.
+                for (Map<String, Object> c : jdbc.queryForList("select c.record_ref, t.record_ref treaty_ref, c.policy_ref,"
+                        + " c.product, c.sum_assured, c.ceded_sum, c.premium, c.ceded_premium, c.ceded_share, c.event_date,"
+                        + " c.reason from ri_cession c join ri_treaty t on t.id = c.treaty_id order by c.id")) {
+                    Object rawDate = column(c, "event_date");
+                    LocalDate on = rawDate instanceof java.sql.Date d ? d.toLocalDate() : null;
+                    if (!inPeriod.test(on) && (from != null || to != null)) {
+                        continue;
+                    }
+                    Map<String, Object> r = new LinkedHashMap<>();
+                    r.put("cessionRef", column(c, "record_ref"));
+                    r.put("treatyRef", column(c, "treaty_ref"));
+                    r.put("policyRef", column(c, "policy_ref"));
+                    r.put("product", column(c, "product"));
+                    r.put("sumAssured", column(c, "sum_assured"));
+                    r.put("cededSum", column(c, "ceded_sum"));
+                    r.put("grossPremium", column(c, "premium"));
+                    r.put("cededPremium", column(c, "ceded_premium"));
+                    r.put("cededShare", column(c, "ceded_share"));
+                    r.put("eventDate", on);
+                    r.put("reason", column(c, "reason"));
+                    rows.add(r);
+                    total = total.add(column(c, "ceded_premium") == null ? BigDecimal.ZERO
+                            : (BigDecimal) column(c, "ceded_premium"));
+                }
+            }
+            default -> throw new IllegalStateException(type);
         }
         Integer count = jdbc.queryForObject("select count(*) from rpt_extract_run", Integer.class);
         String ref = String.format("EXT-%05d", (count == null ? 0 : count) + 1);
         String checksum = sha256(rows.toString());
         total = Money.of(total);
+        String schema = EXTRACT_SCHEMAS.get(type);
+        String parameters = "periodFrom=" + (from == null ? "" : from) + ";periodTo=" + (to == null ? "" : to)
+                + ";masked=" + mask;
         jdbc.update("insert into rpt_extract_run (record_ref, extract_type, as_of, record_count, control_total, checksum,"
-                + " run_by, run_at) values (?, ?, ?, ?, ?, ?, ?, ?)", ref, type, LocalDate.now(), rows.size(), total,
-                checksum, user.getUsername(), LocalDateTime.now());
-        audit.record(user.getUsername(), "Data extract produced", "Extract", ref, type + ": " + rows.size()
-                + " records, control total " + total + (mask ? "; customer references masked" : ""));
+                + " run_by, run_at, schema_version, parameters, corrects_ref, correction_reason)"
+                + " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", ref, type, today, rows.size(), total, checksum,
+                user.getUsername(), LocalDateTime.now(), schema, parameters, correctsRef == null ? null : correctsRef.trim(),
+                correctionReason == null ? null : correctionReason.trim());
+        audit.record(user.getUsername(), correctsRef == null ? "Data extract produced" : "Data extract corrected",
+                "Extract", ref, type + " " + schema + ": " + rows.size() + " records, control total " + total
+                        + (correctsRef == null ? "" : "; corrects " + correctsRef + ": " + correctionReason)
+                        + (mask ? "; customer references masked" : ""));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ref", ref);
         out.put("extractType", type);
-        out.put("asOf", LocalDate.now());
+        out.put("schemaVersion", schema);
+        out.put("asOf", today);
+        out.put("parameters", parameters);
         out.put("recordCount", rows.size());
         out.put("controlTotal", total);
         out.put("checksum", checksum);
+        out.put("correctsRef", correctsRef);
         out.put("masked", mask);
         out.put("rows", rows);
         return out;
     }
+
+    /** A claim event date as stored (ISO yyyy-MM-dd), or null when it is not one. */
+    private static LocalDate claimDate(String text) {
+        try {
+            return text == null || text.isBlank() ? null : LocalDate.parse(text.trim().substring(0, Math.min(10, text.trim().length())));
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    /** A column of a JDBC row whatever case the database reports labels in. */
+    private static Object column(Map<String, Object> row, String column) {
+        Object v = row.get(column);
+        return v != null ? v : row.get(column.toUpperCase(Locale.ROOT));
+    }
+
 
     // ── governed assistants (NS-AIG-001..006) ─────────────────────────────────────────────────────
     // No AI model is called anywhere: each assistant is a set of deterministic rules over the record's own data. The
@@ -827,10 +1119,14 @@ public class PlatformService {
         return user;
     }
 
+    private static String optional(JsonNode body, String field) {
+        return text(body, field);
+    }
+
     private static String required(JsonNode body, String field) {
         String v = text(body, field);
         if (v == null) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return v;
     }

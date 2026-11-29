@@ -17,6 +17,33 @@ public class InsuranceApplication extends CoverRecord implements TieredCover {
         return rowVersion;
     }
 
+    /** When the status last changed; an open application idle past its validity expires (§09-APPLICATION). */
+    @Column(name = "status_changed_at")
+    private java.time.LocalDateTime statusChangedAt;
+
+    public java.time.LocalDateTime getStatusChangedAt() {
+        return statusChangedAt;
+    }
+
+    /**
+     * Every status write goes through the application state machine ({@link ApplicationWorkflow#LIFECYCLE}): before
+     * the record is first saved only a creation state may be set; afterwards only a move the table lists.
+     */
+    @Override
+    public void setStatus(String status) {
+        if (getId() == null) {
+            if (!ApplicationWorkflow.LIFECYCLE.initial().contains(status)) {
+                throw new com.nsure.common.lifecycle.IllegalTransitionException("Application", getRef(), null, status);
+            }
+        } else {
+            ApplicationWorkflow.LIFECYCLE.check(getRef(), getStatus(), status);
+        }
+        if (!java.util.Objects.equals(getStatus(), status) || statusChangedAt == null) {
+            statusChangedAt = java.time.LocalDateTime.now();
+        }
+        super.setStatus(status);
+    }
+
     @Column(length = 60)
     private String tier;
 

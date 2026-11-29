@@ -1,0 +1,187 @@
+databaseChangeLog:
+  # AT-SH10-01: an individual credit-life refund records who raised it (settled the loan); they may not pay it.
+  - changeSet:
+      id: 221-credit-refund-requested-by
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: crd_refund
+            columns:
+              - column: {name: requested_by, type: varchar(100)}
+  # NS-SH11-003: a separate Audit Administrator: audit search, evidence export and chain check, access reviews and
+  # emergency-access reviews, and nothing that changes business records or configuration.
+  - changeSet:
+      id: 221-audit-administrator-role
+      author: nsure
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO app_role (name, description, disabled)
+              SELECT 'Audit Administrator', 'Keeps the audit trail: searches and exports audit evidence, checks the evidence chain and runs access and emergency-access reviews. Cannot change business records or configuration.', FALSE
+              WHERE NOT EXISTS (SELECT 1 FROM app_role WHERE name = 'Audit Administrator');
+
+              INSERT INTO app_role_permission (role_id, permission_id)
+              SELECT r.id, p.id FROM app_role r JOIN app_permission p
+                ON p.code IN ('READ_AUDIT', 'REVIEW_ACCESS', 'REVIEW_EMERGENCY_ACCESS')
+              WHERE r.name = 'Audit Administrator'
+                AND NOT EXISTS (SELECT 1 FROM app_role_permission x WHERE x.role_id = r.id AND x.permission_id = p.id);
+  - changeSet:
+      id: 221-audit-administrator-demo-user
+      author: nsure
+      # Demonstration data: production installs run with contexts "!demo" and skip it.
+      context: demo
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO app_user (username, password, enabled)
+              SELECT 'auditadmin', '$2a$10$dXJ3SW6G7P50lGmMkkmwe.20cQQubK3.HZWzG3YB1tlRy.fqvM/BG', TRUE
+              WHERE NOT EXISTS (SELECT 1 FROM app_user x WHERE x.username = 'auditadmin');
+
+              INSERT INTO app_user_role (user_id, role_id)
+              SELECT u.id, r.id FROM app_user u JOIN app_role r ON r.name = 'Audit Administrator'
+              WHERE u.username = 'auditadmin'
+                AND NOT EXISTS (SELECT 1 FROM app_user_role x WHERE x.user_id = u.id AND x.role_id = r.id);
+  # §09-DOCUMENT: identity documents are superseded by a newer copy of the same document, never overwritten.
+  - changeSet:
+      id: 221-identity-document-supersession
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: pty_identity_document
+            columns:
+              - column: {name: status, type: varchar(20), defaultValue: CURRENT, constraints: {nullable: false}}
+              - column: {name: superseded_by, type: bigint}
+              - column: {name: superseded_reason, type: varchar(500)}
+              - column: {name: superseded_at, type: datetime}
+  # NS-SH09A-001: wordings apply to a jurisdiction and a language, take effect from an approved date (a later date is
+  # SCHEDULED until then), keep the hash of the approved text, and can be rejected with a reason.
+  - changeSet:
+      id: 221-wording-applicability
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: doc_wording
+            columns:
+              - column: {name: jurisdiction, type: varchar(10), defaultValue: BW, constraints: {nullable: false}}
+              - column: {name: language, type: varchar(10), defaultValue: en, constraints: {nullable: false}}
+              - column: {name: requested_effective_from, type: date}
+              - column: {name: sha256, type: varchar(64)}
+              - column: {name: decision_note, type: varchar(500)}
+  # §09-POLICY (owner decision 27 Nov 2026): a lapsed policy may be reinstated on request; the policy remembers where
+  # a pending reinstatement came from and who asked, so a refusal returns it there and someone else decides.
+  - changeSet:
+      id: 221-policy-reinstatement-from-lapse
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: ins_policy
+            columns:
+              - column: {name: reinstate_from, type: varchar(40)}
+              - column: {name: reinstate_requested_by, type: varchar(100)}
+  # §10-ISSUE: the inception date asked for at issue; cover starts on it or on the first premium, whichever is later.
+  - changeSet:
+      id: 221-policy-requested-inception
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: ins_policy
+            columns:
+              - column: {name: requested_inception_date, type: date}
+  # NS-SH10-003: a claim beyond its approver's limit is referred up with the authority it needs.
+  - changeSet:
+      id: 221-claim-referral
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: ins_claim
+            columns:
+              - column: {name: referred_limit, type: 'decimal(19,2)'}
+              - column: {name: referred_by, type: varchar(100)}
+              - column: {name: referral_note, type: varchar(500)}
+  # NS-SH01-005: who last changed a claim's payout details by hand; someone else verifies them.
+  - changeSet:
+      id: 221-claim-payee-changed-by
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: ins_claim
+            columns:
+              - column: {name: payee_changed_by, type: varchar(100)}
+  # NS-SH09A-003: a claim summary keeps the frozen data it was rendered from, beside the PDF, with its hash.
+  - changeSet:
+      id: 221-claim-summary-snapshot
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: ins_claim_document
+            columns:
+              - column: {name: snapshot_path, type: varchar(255)}
+              - column: {name: snapshot_sha256, type: varchar(64)}
+  # NS-IL05-001/006: a loan's interest rate, authoritative balance source and stored repayment schedule; the product
+  # rule's duplicate-cover policy (demo default ALLOW).
+  - changeSet:
+      id: 221-credit-schedule-and-duplicates
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: crd_loan
+            columns:
+              - column: {name: interest_rate, type: 'decimal(9,4)'}
+              - column: {name: balance_source, type: varchar(30), defaultValue: LENDER_FILE, constraints: {nullable: false}}
+        - addColumn:
+            tableName: crd_product_rule
+            columns:
+              - column: {name: duplicate_cover, type: varchar(30), defaultValue: ALLOW, constraints: {nullable: false}}
+        - createTable:
+            tableName: crd_repayment
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_crd_repayment}}
+              - column: {name: loan_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: instalment_no, type: int, constraints: {nullable: false}}
+              - column: {name: payment, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: interest, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: principal_part, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: closing_balance, type: 'decimal(19,2)', constraints: {nullable: false}}
+        - createIndex:
+            tableName: crd_repayment
+            indexName: ix_crd_repayment_loan
+            columns:
+              - column: {name: loan_ref}
+  # NS-IL05-002: the evidence a secured or pensioner cessation exception rests on.
+  - changeSet:
+      id: 221-credit-exception-evidence
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: crd_loan
+            columns:
+              - column: {name: exception_evidence, type: varchar(200)}
+  # NS-IL05-002: credit rule changes are proposed by one person and approved by another; each approved version is kept.
+  - changeSet:
+      id: 221-credit-rule-versions
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: crd_product_rule
+            columns:
+              - column: {name: version_no, type: int, defaultValueNumeric: 1, constraints: {nullable: false}}
+              - column: {name: pending_change, type: varchar(4000)}
+              - column: {name: pending_by, type: varchar(100)}
+              - column: {name: pending_at, type: datetime}
+        - createTable:
+            tableName: crd_rule_version
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_crd_rule_version}}
+              - column: {name: product, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: version_no, type: int, constraints: {nullable: false}}
+              - column: {name: change_json, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: proposed_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: approved_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: approved_at, type: datetime, constraints: {nullable: false}}
+              - column: {name: note, type: varchar(300)}
+        - sql:
+            sql: |
+              INSERT INTO app_role_permission (role_id, permission_id)
+              SELECT r.id, p.id FROM app_role r JOIN app_permission p ON p.code = 'MANAGE_CREDIT_RULE'
+              WHERE r.name = 'Product Configurator'
+                AND NOT EXISTS (SELECT 1 FROM app_role_permission x WHERE x.role_id = r.id AND x.permission_id = p.id);

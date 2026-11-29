@@ -95,7 +95,7 @@ public class CareCashService {
     }
 
     /** An insured life of a Care Cash policy, keyed as claims key it (the main insured is PRINCIPAL or LIFE-id). */
-    record Life(String key, String name, LocalDate dateOfBirth, LocalDate waitingStart, String status) {
+    record Life(String key, String name, LocalDate dateOfBirth, LocalDate waitingStart, String status, boolean child) {
     }
 
     private final EntityManager em;
@@ -148,7 +148,7 @@ public class CareCashService {
         user("READ_CLAIM");
         InsurancePolicy p = careCash(policyRef);
         List<CareCashEvent> events = events(policyRef);
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         CareCashRules.Values rules = ruleSets.inForce(today);
         List<Life> insured = lives(p);
         List<Counters> lives = new ArrayList<>();
@@ -328,7 +328,7 @@ public class CareCashService {
         row.lifeName = life.name();
         row.lifetimeDays = lifetime;
         row.yearDays = year;
-        row.asOf = text(body, "asOf") == null ? LocalDate.now() : date(body, "asOf");
+        row.asOf = text(body, "asOf") == null ? com.nsure.common.BusinessTime.today() : date(body, "asOf");
         row.note = note.length() <= 300 ? note : note.substring(0, 300);
         row.recordedBy = user.getUsername();
         row.recordedAt = LocalDateTime.now();
@@ -383,7 +383,7 @@ public class CareCashService {
         // NS-SH05-007 / NS-TXN-003: a persisted payout instruction (unique reference and idempotency key), approved by
         // the payer and handed to the payout rail in this transaction; a failed one is replaced, never reused.
         PayoutInstruction instruction = payouts.authorise(new PayoutService.Request(PAYOUT_SOURCE, e.ref, e.policyRef,
-                payee, method, account, e.amount, "BWP"), user.getUsername());
+                payee, method, account, e.amount, com.nsure.common.InsurerCurrency.code()), user.getUsername());
         payouts.submit(instruction, user.getUsername());
         e.paymentReference = instruction.getRef();
         e.paymentSentBy = user.getUsername();
@@ -518,7 +518,7 @@ public class CareCashService {
         }
         CareCashEvent running = events(e.policyRef).stream().filter(x -> x != e && x.waiverTo != null
                         && Set.of(APPROVED, PAYMENT_SENT, PAYMENT_FAILED, PAID).contains(x.status)
-                        && !x.waiverTo.isBefore(LocalDate.now()))
+                        && !x.waiverTo.isBefore(com.nsure.common.BusinessTime.today()))
                 .findFirst().orElse(null);
         if (running != null) {
             e.trace = e.trace + "\nPremium waiver: not applied again, the premium is already waived until "
@@ -575,7 +575,7 @@ public class CareCashService {
         }
         LocalDate admit = date(body, "admitDate");
         LocalDate discharge = text(body, "dischargeDate") == null ? admit : date(body, "dischargeDate");
-        if (discharge.isBefore(admit) || admit.isAfter(LocalDate.now())) {
+        if (discharge.isBefore(admit) || admit.isAfter(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("Check the dates: discharge cannot be before admission, and the"
                     + " admission cannot be in the future.");
         }
@@ -643,9 +643,11 @@ public class CareCashService {
             }
             LocalDate start = life.waitingStart() == null ? p.getCoverStartDate() : life.waitingStart();
             int entry = start == null ? age : Period.between(life.dateOfBirth(), start).getYears();
-            if (entry < r.i("entryAgeMin") || entry > r.i("entryAgeMax")) {
-                trace.add("Note: entry age " + entry + " is outside " + r.i("entryAgeMin") + "–" + r.i("entryAgeMax")
-                        + "; refer to underwriting.");
+            if (!life.child() && (entry < r.i("entryAgeMin") || entry > r.i("entryAgeMax"))) {
+                // §07: the rule set's entry ages are enforced, not only noted. Children follow the family rules.
+                trace.add("Not payable: " + life.name() + "'s entry age " + entry + " is outside the rule set's "
+                        + r.i("entryAgeMin") + "–" + r.i("entryAgeMax") + "; refer to underwriting to confirm the cover.");
+                return finish(e, trace);
             }
         }
         // Waiting periods run from this life's own waiting start (a life added later waits from when it was added).
@@ -682,8 +684,32 @@ public class CareCashService {
                         + " (once per life).");
             } else {
                 e.amount = Money.of(BigDecimal.valueOf(r.i("accidentalDeathAmount")));
-                trace.add("Accidental death benefit " + Money.display(e.amount) + " ("
-                        + r.s("accidentalDeathLimit").toLowerCase(Locale.ROOT) + " of the day limits; once per life).");
+                if ("AGGREGATE".equals(r.s("accidentalDeathLimit")) && daily.signum() > 0) {
+                    // §07: AGGREGATE counts the benefit against the life's and policy's day limits as daily-benefit
+                    // equivalent days, and pays only what those limits still allow.
+                    int days = e.amount.divide(daily, 0, java.math.RoundingMode.CEILING).intValue();
+                    int lifeLeft = r.i("lifetimeDayLimit") - consumed(earlier, p, life.key())
+                            - reserved(earlier, p, life.key()) - opening(p.getRef(), life.key(), false);
+                    int policyLeft = r.i("policyDayLimit") - consumed(earlier, p, null) - reserved(earlier, p, null)
+                            - openingPolicy(p.getRef());
+                    int allowed = Math.max(0, Math.min(days, Math.min(lifeLeft, policyLeft)));
+                    if (allowed == 0) {
+                        e.amount = Money.of(BigDecimal.ZERO);
+                        trace.add("Not payable: accidental death counts against the day limits (aggregate) and they"
+                                + " are exhausted.");
+                        return finish(e, trace);
+                    }
+                    if (allowed < days) {
+                        e.amount = Money.of(daily.multiply(BigDecimal.valueOf(allowed)));
+                    }
+                    e.paidDays = allowed;
+                    trace.add("Accidental death benefit " + Money.display(e.amount) + " (aggregate with the day limits: "
+                            + allowed + " daily-benefit day(s) of " + days + " counted; " + lifeLeft
+                            + " left for the life, " + policyLeft + " for the policy; once per life).");
+                } else {
+                    trace.add("Accidental death benefit " + Money.display(e.amount) + " (separate from the day limits;"
+                            + " once per life).");
+                }
             }
             return finish(e, trace);
         }
@@ -912,7 +938,7 @@ public class CareCashService {
     }
 
     private boolean inCurrentYear(InsurancePolicy p, LocalDate day, CareCashRules.Values r) {
-        return yearStart(p, day, r).equals(yearStart(p, LocalDate.now(), r));
+        return yearStart(p, day, r).equals(yearStart(p, com.nsure.common.BusinessTime.today(), r));
     }
 
     private int opening(String policyRef, String lifeKey, boolean yearOnly) {
@@ -961,7 +987,7 @@ public class CareCashService {
                 .setParameter("r", p.getCustomerRef() == null ? "" : p.getCustomerRef()).getResultStream().findFirst()
                 .orElse(null);
         String principal = principalKey(p);
-        lives.add(new Life(principal, p.getCustomerName(), dob, p.getCoverStartDate(), "ACTIVE"));
+        lives.add(new Life(principal, p.getCustomerName(), dob, p.getCoverStartDate(), "ACTIVE", false));
         for (PolicyLifeCover l : em.createQuery("select l from PolicyLifeCover l where l.policy = :p order by"
                 + " l.displayOrder", PolicyLifeCover.class).setParameter("p", p).getResultList()) {
             if (l.getRelationship() != null && l.getRelationship().isSelfRelationship()) {
@@ -969,7 +995,7 @@ public class CareCashService {
             }
             lives.add(new Life("LIFE-" + l.getId(), l.getFullName(), l.getDateOfBirth(),
                     l.getWaitingPeriodStart() != null ? l.getWaitingPeriodStart() : l.getEffectiveFrom(),
-                    l.getLifeStatus()));
+                    l.getLifeStatus(), l.getLifeType() != null && l.getLifeType().toLowerCase(Locale.ROOT).contains("child")));
         }
         return lives;
     }

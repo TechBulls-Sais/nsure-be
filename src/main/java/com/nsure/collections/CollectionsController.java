@@ -116,7 +116,7 @@ public class CollectionsController {
     @Scheduled(cron = "${nsure.collections.billing-cron:0 30 1 * * *}")
     public void scheduledBillingRun() {
         try {
-            CollectionsViews.BillingRunView run = collections.billingRun(java.time.LocalDate.now(), "system");
+            CollectionsViews.BillingRunView run = collections.billingRun(com.nsure.common.BusinessTime.today(), "system");
             if (run.issued() > 0) {
                 log.info("billing_run: issued {} instalments", run.issued());
             }

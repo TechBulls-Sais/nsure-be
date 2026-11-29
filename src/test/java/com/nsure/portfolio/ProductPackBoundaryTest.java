@@ -55,14 +55,45 @@ class ProductPackBoundaryTest {
         }
     }
 
+    /**
+     * §06 Funeral (S3), missing from the matrix before: the rate-table priced funeral plan accepts its main insured
+     * only within the plan's life-assured age range to the day, and a missing rate row is refused, never priced from
+     * a nearby band (AT-SH03-02).
+     */
+    @Test
+    void theFuneralPlanQuotesOnlyWithinItsEntryAgesToTheDay() throws Exception {
+        LocalDate today = LocalDate.now();
+        java.util.Map<String, Object> range = jdbc.queryForMap("select min(r.min_age) mn, max(r.max_age) mx"
+                + " from ins_life_assured_rule r join ins_cover_tier t on t.id = r.tier_id join ins_product p"
+                + " on p.id = t.product_id join relationship_type rt on rt.id = r.relationship_type_id"
+                + " where p.name = 'Family Funeral' and t.name = 'Bronze' and rt.is_self_relationship = true");
+        int min = ((Number) range.get("MN")).intValue();
+        int max = ((Number) range.get("MX")).intValue();
+        funeral(today.minusYears(min), true);
+        funeral(today.minusYears(min).plusDays(1), false);
+        funeral(today.minusYears(max + 1).plusDays(1), true);
+        funeral(today.minusYears(max + 1), false);
+    }
+
+    private void funeral(LocalDate born, boolean accepted) throws Exception {
+        String customer = customer(born);
+        var result = mockMvc.perform(json(post("/portfolio/quote"), "admin", "{\"customerRef\":\"" + customer
+                + "\",\"product\":\"Family Funeral\",\"tier\":\"Bronze\"}"));
+        if (accepted) {
+            result.andExpect(status().isOk()).andExpect(jsonPath("$.rated").value(true));
+        } else {
+            result.andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.message").value(containsString("aged")));
+        }
+    }
+
     @Test
     void individualCreditEntryAgesHoldToTheDay() throws Exception {
         LocalDate today = LocalDate.now();
         loan("LSH-B01", today.minusYears(18), "", true);
         loan("LSH-B02", today.minusYears(18).plusDays(1), "", false);
         // Entry stops at 65 even for a secured loan, which may run to 80.
-        loan("LSH-B03", today.minusYears(66).plusDays(1), ",\"secured\":true", true);
-        loan("LSH-B04", today.minusYears(66), ",\"secured\":true", false);
+        loan("LSH-B03", today.minusYears(66).plusDays(1), ",\"secured\":true,\"exceptionEvidence\":\"Bond B-1\"", true);
+        loan("LSH-B04", today.minusYears(66), ",\"secured\":true,\"exceptionEvidence\":\"Bond B-2\"", false);
     }
 
     @Test

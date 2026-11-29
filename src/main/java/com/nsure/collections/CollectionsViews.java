@@ -84,7 +84,7 @@ public final class CollectionsViews {
 
     public record StatementView(String ref, String provider, LocalDate periodFrom, LocalDate periodTo,
             String uploadedBy, LocalDateTime uploadedAt, long lines, long matched, long openExceptions,
-            ControlTotals totals) {
+            ControlTotals totals, String externalBatchId, String checksum, boolean duplicate) {
     }
 
     /**

@@ -53,19 +53,33 @@ public class MakerCheckerService {
         CommandSource pending = loadPending(commandId);
         AppUser checker = security.authenticatedUser();
         policy.validateChecker(checker, pending);
-        CommandResult result = handlers.get(pending.getEntityName(), pending.getActionName())
-                .handle(new CommandRequest(
-                        pending.getActionName(),
-                        pending.getEntityName(),
-                        pending.getResourceId(),
-                        pending.getCommandAsJson(),
-                        pending.getIdempotencyKey(),
-                        false));
-        entityManager.flush();
+        CommandResult result;
+        try {
+            result = handlers.get(pending.getEntityName(), pending.getActionName())
+                    .handle(new CommandRequest(
+                            pending.getActionName(),
+                            pending.getEntityName(),
+                            pending.getResourceId(),
+                            pending.getCommandAsJson(),
+                            pending.getIdempotencyKey(),
+                            false));
+            entityManager.flush();
+        } catch (RuntimeException ex) {
+            // NS-SH10-006: an approved command that fails to execute is never shown as done: its changes roll back,
+            // the request stays pending (approve it again once the cause is fixed), and the failure is kept as
+            // evidence linked to the approval in its own transaction.
+            evidence.recordNow(checker.getUsername(), "Approval execution failed", pending.getEntityName(),
+                    pending.getResourceId() == null ? null : String.valueOf(pending.getResourceId()),
+                    "Command " + pending.getId() + " (" + pending.getPermissionCode() + ") was approved but did not"
+                            + " execute: " + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage())
+                            + ". It stays pending for a retry.");
+            throw ex;
+        }
         pending.markChecked(checker.getId());
         evidence.record(checker.getUsername(), "Approved " + pending.getPermissionCode(), pending.getEntityName(),
                 result.resourceId() == null ? null : String.valueOf(result.resourceId()),
-                "Command " + pending.getId() + ", made by user " + pending.getMakerId());
+                "Command " + pending.getId() + ", made by user " + pending.getMakerId(),
+                new com.nsure.audit.evidence.EvidenceChain.Detail("PENDING_APPROVAL", "APPROVED", "COMMAND-" + pending.getId()));
         pending.setResourceId(result.resourceId());
         pending.setResultJson(result.json());
         // Spec SH10 ApprovalGranted: references only, never the command body (which may hold a password hash).
@@ -88,7 +102,8 @@ public class MakerCheckerService {
         pending.markRejected(checker.getId());
         evidence.record(checker.getUsername(), "Rejected " + pending.getPermissionCode(), pending.getEntityName(),
                 pending.getResourceId() == null ? null : String.valueOf(pending.getResourceId()),
-                "Command " + pending.getId() + ", made by user " + pending.getMakerId());
+                "Command " + pending.getId() + ", made by user " + pending.getMakerId(),
+                new com.nsure.audit.evidence.EvidenceChain.Detail("PENDING_APPROVAL", "REJECTED", "COMMAND-" + pending.getId()));
         pending.setResultJson("{\"rejected\":true}");
         return new CommandOutcome(
                 pending.getId(), pending.getResourceId(), pending.getStatus(), pending.getResultJson(), false);

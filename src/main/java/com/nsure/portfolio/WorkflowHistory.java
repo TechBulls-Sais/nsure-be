@@ -28,7 +28,7 @@ public class WorkflowHistory {
     @Transactional
     public void record(String entityType, String ref, String label, String action,
             String previousState, String newState, String details, String actor) {
-        record(entityType, ref, label, action, previousState, newState, details, actor, java.time.LocalDate.now());
+        record(entityType, ref, label, action, previousState, newState, details, actor, com.nsure.common.BusinessTime.today());
     }
 
     /**
@@ -41,7 +41,8 @@ public class WorkflowHistory {
         em.persist(new WorkflowLog(entityType, ref, label, action, previousState, newState,
                 details == null || details.isBlank() ? null : details, actor, effective));
         // Every decision and status change on a policy, claim or review is also audit evidence (NS-SH11-005).
-        evidence.record(actor, entityType + ": " + action, entityType, ref, details);
+        evidence.record(actor, entityType + ": " + action, entityType, ref, details,
+                new EvidenceChain.Detail(previousState, newState, null));
     }
 
     @Transactional(readOnly = true)

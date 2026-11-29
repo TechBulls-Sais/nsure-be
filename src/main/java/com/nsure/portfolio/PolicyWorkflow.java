@@ -40,6 +40,19 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PolicyWorkflow {
 
+    private com.nsure.reinsurance.FacultativeGate facultative;
+    private CoverEpisodes coverEpisodes;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void facultativeGate(@org.springframework.context.annotation.Lazy com.nsure.reinsurance.FacultativeGate facultative) {
+        this.facultative = facultative;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void coverEpisodes(CoverEpisodes coverEpisodes) {
+        this.coverEpisodes = coverEpisodes;
+    }
+
     public static final String PENDING_PAYMENT = "Pending Payment";
     public static final String ACTIVE = "Active";
     /** §09-POLICY: the premium is overdue and the grace period has not ended; cover continues. */
@@ -74,6 +87,10 @@ public class PolicyWorkflow {
             .move("reinstatement-approved", ACTIVE, REINSTATEMENT_PENDING)
             .move("reinstatement-declined", ACTIVE_NO_COVER, REINSTATEMENT_PENDING)
             .move("lapse", LAPSED, ACTIVE_NO_COVER)
+            // §09-POLICY (owner decision 27 Nov 2026): a lapsed policy may be reinstated, on a reasoned request with a
+            // health declaration, within the reinstatement window, approved by someone else; refused, it stays lapsed.
+            .move("reinstatement-requested", REINSTATEMENT_PENDING, LAPSED)
+            .move("reinstatement-refused", LAPSED, REINSTATEMENT_PENDING)
             .move("cancel", CANCELLED, PENDING_PAYMENT, ACTIVE, GRACE, ACTIVE_NO_COVER)
             .move("claimed", CLAIMED, ACTIVE, GRACE, ACTIVE_NO_COVER)
             .move("terminate", TERMINATED, ACTIVE, GRACE, ACTIVE_NO_COVER, REINSTATEMENT_PENDING)
@@ -141,7 +158,7 @@ public class PolicyWorkflow {
     void startActive(InsurancePolicy policy) {
         LIFECYCLE.check(policy.getRef(), null, ACTIVE);
         policy.setStatus(ACTIVE);
-        setCoverDates(policy, LocalDate.now());
+        setCoverDates(policy, com.nsure.common.BusinessTime.today());
     }
 
     /**
@@ -168,14 +185,21 @@ public class PolicyWorkflow {
                     + ": its payment window has passed and it can no longer be paid. Please buy a new policy.");
         }
         String previous = policy.getStatus();
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         Period period = nextPeriod(policy);
         assertPeriodOpen(policy, period);
         String details;
         boolean reinstatementHeld = false;
         switch (previous) {
             case PENDING_PAYMENT -> {
-                setCoverDates(policy, today);
+                // NS-SH07-002: cover above the treaty capacity starts only once the excess is accepted facultatively.
+                String held = facultative == null ? null : facultative.activationBlocker(policy, today);
+                if (held != null) {
+                    throw new IllegalArgumentException(held); // "paid, not applied": refunded or applied once accepted
+                }
+                // §10-ISSUE: cover starts on the requested inception date when that is later than the first premium.
+                setCoverDates(policy, policy.getRequestedInceptionDate() != null
+                        && policy.getRequestedInceptionDate().isAfter(today) ? policy.getRequestedInceptionDate() : today);
                 move(policy, ACTIVE);
                 policy.setPaymentDueBy(null);
                 policy.setRecordDate(today.format(DISPLAY));
@@ -209,6 +233,9 @@ public class PolicyWorkflow {
                 // NS-IL03-004: a late premium restores cover by itself only where the product's rules allow it.
                 reinstatementHeld = reinstatementNeedsApproval(policy.getProduct());
                 move(policy, reinstatementHeld ? REINSTATEMENT_PENDING : ACTIVE);
+                if (reinstatementHeld) {
+                    policy.reinstatementRequested(ACTIVE_NO_COVER, null);
+                }
                 policy.setNextPremiumDue(next);
                 policy.setGracePeriodEnd(next.plusDays(terms(policy).getGracePeriodDays()));
                 details = "Premium " + bwp(policy.getPremium()) + " by " + paymentMethod + (reinstatementHeld
@@ -233,6 +260,7 @@ public class PolicyWorkflow {
         if (first) {
             Map<String, Object> issued = new LinkedHashMap<>();
             issued.put("policyRef", ref);
+            issued.put("customerRef", policy.getCustomerRef() == null ? "" : policy.getCustomerRef());
             issued.put("customerName", policy.getCustomerName());
             issued.put("product", policy.getProduct());
             issued.put("sumAssured", policy.getAmount());
@@ -245,9 +273,13 @@ public class PolicyWorkflow {
             issued.put("quoteVersion", policy.getQuoteVersion());
             outbox.publish(Events.POLICY_ISSUED, ref, issued, actor);
             freezeInception(policy);
+            if (coverEpisodes != null) {
+                coverEpisodes.opened(policy, "Cover started");
+            }
         }
         Map<String, Object> premium = new LinkedHashMap<>();
         premium.put("policyRef", ref);
+        premium.put("customerRef", policy.getCustomerRef() == null ? "" : policy.getCustomerRef());
         premium.put("customerName", policy.getCustomerName());
         premium.put("product", policy.getProduct());
         premium.put("amount", policy.getPremium().toPlainString());
@@ -267,7 +299,7 @@ public class PolicyWorkflow {
 
     /** The period the next premium pays for. Refuses a policy that can no longer be paid. */
     public Period nextPeriod(InsurancePolicy policy) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         int months = months(policy);
         return switch (policy.getStatus()) {
             case PENDING_PAYMENT -> new Period(today, today.plusMonths(months).minusDays(1), "FIRST_PREMIUM");
@@ -330,9 +362,9 @@ public class PolicyWorkflow {
         }
         int coolingOffDays = productRule(policy.getProduct(), "coolingOffDays", COOLING_OFF_DAYS);
         boolean coolingOff = !PENDING_PAYMENT.equals(previous) && policy.getCoverStartDate() != null
-                && !LocalDate.now().isAfter(policy.getCoverStartDate().plusDays(coolingOffDays));
+                && !com.nsure.common.BusinessTime.today().isAfter(policy.getCoverStartDate().plusDays(coolingOffDays));
         move(policy, CANCELLED);
-        policy.terminated("CANCELLATION", LocalDate.now().plusDays(1));
+        policy.terminated("CANCELLATION", com.nsure.common.BusinessTime.today().plusDays(1));
         policy.setPaymentDueBy(null);
         policy.review(actor, note);
         // Cover runs to the end of the day it is cancelled: the cancellation applies from the next day.
@@ -341,7 +373,7 @@ public class PolicyWorkflow {
                         : (coolingOff ? "Cooling-off cancellation within " + coolingOffDays
                                 + " days of the policy start: premiums refundable unless an insured event occurred · "
                                 : "Cancelled on the policyholder's written request · ") + note, actor,
-                LocalDate.now().plusDays(1));
+                com.nsure.common.BusinessTime.today().plusDays(1));
         outbox.publish(Events.POLICY_CANCELLED, ref, Map.of("policyRef", ref, "customerName",
                 policy.getCustomerName(), "product", policy.getProduct(), "reason", note), actor);
         publishTerminated(policy, "CANCELLATION", note, actor);
@@ -369,7 +401,7 @@ public class PolicyWorkflow {
      */
     @Transactional
     public List<String> lapseOverdue() {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<String> moved = new java.util.ArrayList<>(enterGrace(today));
         List<InsurancePolicy> overdue = em.createQuery(
                         "select p from InsurancePolicy p where p.status in :status and p.gracePeriodEnd is not null"
@@ -393,6 +425,7 @@ public class PolicyWorkflow {
             Map<String, Object> lapsed = new LinkedHashMap<>();
             lapsed.put("policyRef", policy.getRef());
             lapsed.put("customerName", policy.getCustomerName());
+            lapsed.put("customerRef", policy.getCustomerRef());
             lapsed.put("product", policy.getProduct());
             lapsed.put("coverEndedOn", policy.getGracePeriodEnd().plusDays(1).toString());
             outbox.publish(Events.COVER_LAPSED, policy.getRef(), lapsed, WorkflowHistory.SYSTEM);
@@ -475,14 +508,14 @@ public class PolicyWorkflow {
         }
         String previous = policy.getStatus();
         move(policy, CLAIMED);
-        policy.terminated("DEATH", LocalDate.now());
+        policy.terminated("DEATH", com.nsure.common.BusinessTime.today());
         publishTerminated(policy, "DEATH", "Ended by claim " + claim.getRef(), actor);
         // The claim's event ended the cover: nothing after it is covered.
         LocalDate ended;
         try {
             ended = LocalDate.parse(claim.getEventDate().trim()).plusDays(1);
         } catch (RuntimeException unparseable) {
-            ended = LocalDate.now().plusDays(1);
+            ended = com.nsure.common.BusinessTime.today().plusDays(1);
         }
         history.record(WorkflowHistory.POLICY, policy.getRef(), policy.getCustomerName(), "Claimed", previous, CLAIMED,
                 "Ended by claim " + claim.getRef() + " (TC-24)", actor, ended);
@@ -494,7 +527,7 @@ public class PolicyWorkflow {
             return false;
         }
         move(policy, EXPIRED);
-        policy.terminated("EXPIRY", LocalDate.now());
+        policy.terminated("EXPIRY", com.nsure.common.BusinessTime.today());
         history.record(WorkflowHistory.POLICY, policy.getRef(), policy.getCustomerName(), "Expired", PENDING_PAYMENT,
                 EXPIRED, "Not paid by " + policy.getPaymentDueBy().withNano(0), WorkflowHistory.SYSTEM);
         return true;
@@ -584,32 +617,103 @@ public class PolicyWorkflow {
                 .setParameter("product", product).getResultStream().findFirst().orElse(true);
     }
 
-    /** Approves a held reinstatement: cover resumes today with no new waiting period. */
+    /** Months after lapsing within which a lapsed policy may still be reinstated (demo default; §09-POLICY). */
+    @org.springframework.beans.factory.annotation.Value("${nsure.servicing.reinstatement-window-months:12}")
+    private int reinstatementWindowMonths = 12;
+
+    /**
+     * §09-POLICY: asks to reinstate a lapsed policy ({@code reason}, the policyholder's health declaration). Allowed
+     * within the reinstatement window after the lapse; someone other than the requester approves it, and a refusal
+     * leaves the policy lapsed.
+     */
+    @Transactional
+    public InsurancePolicy requestReinstatement(String ref, String reason, boolean healthDeclared, String actor) {
+        InsurancePolicy policy = policy(ref);
+        if (!LAPSED.equals(policy.getStatus())) {
+            throw new IllegalArgumentException("Policy " + ref + " is " + policy.getStatus() + "; only a lapsed policy is"
+                    + " reinstated on request (a premium received while cover is off is handled when it is paid).");
+        }
+        String why = reason == null ? "" : reason.trim();
+        if (why.length() < 10) {
+            throw new com.nsure.common.exception.InvalidFieldException("reason",
+                    "Say why the policy is to be reinstated (at least 10 characters).");
+        }
+        if (!healthDeclared) {
+            throw new IllegalArgumentException("Reinstatement needs the policyholder's declaration that their health has"
+                    + " not changed since the policy lapsed.");
+        }
+        LocalDate lapsedOn = lapsedOn(policy);
+        LocalDate today = com.nsure.common.BusinessTime.today();
+        if (lapsedOn != null && lapsedOn.plusMonths(reinstatementWindowMonths).isBefore(today)) {
+            throw new IllegalArgumentException("Policy " + ref + " lapsed on " + lapsedOn + ", more than "
+                    + reinstatementWindowMonths + " months ago; a new application is needed.");
+        }
+        move(policy, REINSTATEMENT_PENDING);
+        policy.reinstatementRequested(LAPSED, actor);
+        history.record(WorkflowHistory.POLICY, ref, policy.getCustomerName(), "Reinstatement Requested", LAPSED,
+                REINSTATEMENT_PENDING, why + " · health declaration given" + (lapsedOn == null ? "" : " · lapsed " + lapsedOn),
+                actor);
+        return policy;
+    }
+
+    /** The day the policy lapsed, from its history. */
+    private LocalDate lapsedOn(InsurancePolicy policy) {
+        return em.createQuery("select l.effectiveDate from WorkflowLog l where l.entityType = :type and l.entityRef = :ref"
+                        + " and l.newState = :lapsed order by l.id desc", LocalDate.class)
+                .setParameter("type", WorkflowHistory.POLICY).setParameter("ref", policy.getRef())
+                .setParameter("lapsed", LAPSED).setMaxResults(1).getResultStream().findFirst().orElse(null);
+    }
+
+    /**
+     * Approves a held reinstatement: cover resumes today with no new waiting period. A reinstatement asked for on a
+     * lapsed policy is decided by someone other than the person who asked; its next premium falls due today.
+     */
     @Transactional
     public InsurancePolicy approveReinstatement(String ref, String note, String actor) {
         InsurancePolicy policy = policy(ref);
         if (!REINSTATEMENT_PENDING.equals(policy.getStatus())) {
             throw new IllegalArgumentException("Policy " + ref + " has no reinstatement awaiting approval.");
         }
+        requireOtherDecider(policy, actor);
+        boolean fromLapse = LAPSED.equals(policy.getReinstateFrom());
         move(policy, ACTIVE);
+        if (fromLapse) {
+            policy.setNextPremiumDue(com.nsure.common.BusinessTime.today());
+        }
+        policy.reinstatementRequested(null, null);
         history.record(WorkflowHistory.POLICY, ref, policy.getCustomerName(), "Reinstated", REINSTATEMENT_PENDING, ACTIVE,
-                "Reinstatement approved: " + note, actor, LocalDate.now());
+                "Reinstatement approved: " + note + (fromLapse ? " · reinstated from lapse; next premium due today" : ""),
+                actor, com.nsure.common.BusinessTime.today());
         publishReinstated(policy, note, actor);
         return policy;
     }
 
-    /** Declines a held reinstatement: the policy stays in force without cover and the premium is refundable. */
+    /**
+     * Declines a held reinstatement: a late premium's policy stays in force without cover (the premium is refundable);
+     * a lapsed policy stays lapsed.
+     */
     @Transactional
     public InsurancePolicy declineReinstatement(String ref, String note, String actor) {
         InsurancePolicy policy = policy(ref);
         if (!REINSTATEMENT_PENDING.equals(policy.getStatus())) {
             throw new IllegalArgumentException("Policy " + ref + " has no reinstatement awaiting approval.");
         }
-        move(policy, ACTIVE_NO_COVER);
+        requireOtherDecider(policy, actor);
+        boolean fromLapse = LAPSED.equals(policy.getReinstateFrom());
+        String back = fromLapse ? LAPSED : ACTIVE_NO_COVER;
+        move(policy, back);
+        policy.reinstatementRequested(null, null);
         history.record(WorkflowHistory.POLICY, ref, policy.getCustomerName(), "Reinstatement Declined",
-                REINSTATEMENT_PENDING, ACTIVE_NO_COVER, "Cover stays off; the premium received is refundable: " + note,
-                actor);
+                REINSTATEMENT_PENDING, back, (fromLapse ? "The policy stays lapsed: " : "Cover stays off; the premium"
+                        + " received is refundable: ") + note, actor);
         return policy;
+    }
+
+    private static void requireOtherDecider(InsurancePolicy policy, String actor) {
+        if (policy.getReinstateRequestedBy() != null && policy.getReinstateRequestedBy().equalsIgnoreCase(actor)) {
+            throw new com.nsure.security.exception.NoAuthorizationException("You asked for this reinstatement, so"
+                    + " someone else must decide it.");
+        }
     }
 
     /**
@@ -636,7 +740,7 @@ public class PolicyWorkflow {
         data.put("policyRef", policy.getRef());
         data.put("customerName", policy.getCustomerName());
         data.put("product", policy.getProduct());
-        data.put("reinstatedOn", LocalDate.now().toString());
+        data.put("reinstatedOn", com.nsure.common.BusinessTime.today().toString());
         data.put("note", note == null ? "" : note);
         outbox.publish(Events.POLICY_REINSTATED, policy.getRef(), data, actor);
     }
@@ -644,9 +748,13 @@ public class PolicyWorkflow {
     private void publishTerminated(InsurancePolicy policy, String cause, String note, String actor) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("policyRef", policy.getRef());
+        data.put("customerRef", policy.getCustomerRef() == null ? "" : policy.getCustomerRef());
         data.put("customerName", policy.getCustomerName());
         data.put("product", policy.getProduct());
         data.put("reason", cause);
+        if (coverEpisodes != null) {
+            coverEpisodes.closed(policy, policy.getTerminatedOn(), cause);
+        }
         data.put("terminatedOn", String.valueOf(policy.getTerminatedOn()));
         data.put("note", note == null ? "" : note);
         outbox.publish(Events.POLICY_TERMINATED, policy.getRef(), data, actor);
@@ -671,15 +779,27 @@ public class PolicyWorkflow {
         PolicyBeneficiary row = new PolicyBeneficiary(policy,
                 existing.stream().mapToInt(PolicyBeneficiary::getDisplayOrder).max().orElse(0) + 1);
         input.applyTo(row);
+        if (input.partyRef() != null && !input.partyRef().isBlank()) {
+            String party = input.partyRef().trim().toUpperCase(Locale.ROOT);
+            CustomerAccount linked = em.createQuery("select c from CustomerAccount c where c.ref = :ref",
+                            CustomerAccount.class)
+                    .setParameter("ref", party).getResultStream().findFirst()
+                    .orElseThrow(() -> new NotFoundException("Party " + party + " not found"));
+            row.setPartyRef(linked.getRef());
+        }
         if (row.isPrimary()) {
             existing.forEach(other -> other.setPrimary(false));
         } else if (existing.isEmpty()) {
             row.setPrimary(true);
         }
+        if (row.getAccountRef() != null && !row.getAccountRef().isBlank()) {
+            // NS-SH01-005: staff (or the customer) entering the account does not make it verified.
+            row.payoutEnteredBy(actor);
+        }
         em.persist(row);
         history.record(WorkflowHistory.POLICY, ref, policy.getCustomerName(), "Beneficiary Added",
                 policy.getStatus(), policy.getStatus(), row.getFullName() + " (" + row.getRelationship() + ")", actor);
-        publishBeneficiaryChange(policy, "BENEFICIARY_ADDED", row, LocalDate.now(), actor);
+        publishBeneficiaryChange(policy, "BENEFICIARY_ADDED", row, com.nsure.common.BusinessTime.today(), actor);
         return row;
     }
 
@@ -711,7 +831,7 @@ public class PolicyWorkflow {
         boolean wasPrimary = row.isPrimary();
         // NS-DAT-002: end-dated, not deleted. They stop being a beneficiary now, so the roster drops them at once,
         // but they remain the beneficiary of record for anything that happened before today.
-        LocalDate from = LocalDate.now();
+        LocalDate from = com.nsure.common.BusinessTime.today();
         row.remove(from, actor);
         if (wasPrimary) {
             beneficiaries(policy).stream().filter(item -> !item.getId().equals(beneficiaryId)).findFirst()
@@ -721,6 +841,22 @@ public class PolicyWorkflow {
                 policy.getStatus(), policy.getStatus(), row.getFullName() + " (" + row.getRelationship()
                         + "), no longer a beneficiary from " + from, actor, from);
         publishBeneficiaryChange(policy, "BENEFICIARY_REMOVED", row, from, actor);
+    }
+
+    /**
+     * NS-SH01-005: confirms a beneficiary payout account. The person who entered it cannot confirm it, whatever
+     * roles they hold. A claim that copies the account is verified only after this.
+     */
+    @Transactional
+    public void verifyBeneficiaryPayout(String ref, Long beneficiaryId, String actor) {
+        InsurancePolicy policy = policy(ref);
+        PolicyBeneficiary row = beneficiaries(policy).stream()
+                .filter(item -> item.getId().equals(beneficiaryId))
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("Beneficiary " + beneficiaryId + " is not on " + ref));
+        row.verifyPayout(actor);
+        history.record(WorkflowHistory.POLICY, ref, policy.getCustomerName(), "Payout Details Verified",
+                policy.getStatus(), policy.getStatus(), row.getFullName() + " · " + row.getPayoutMethod(), actor);
     }
 
     /** The beneficiaries designated now. */
@@ -746,7 +882,12 @@ public class PolicyWorkflow {
 
     /** A beneficiary as sent by a form; validated before anything is stored. */
     public record BeneficiaryInput(String fullName, String relationship, String nationalId, String mobile,
-            String payoutMethod, String accountRef, boolean primary) {
+            String payoutMethod, String accountRef, boolean primary, String partyRef) {
+
+        public BeneficiaryInput(String fullName, String relationship, String nationalId, String mobile,
+                String payoutMethod, String accountRef, boolean primary) {
+            this(fullName, relationship, nationalId, mobile, payoutMethod, accountRef, primary, null);
+        }
 
         void applyTo(PolicyBeneficiary row) {
             String name = trim(fullName);
@@ -842,15 +983,15 @@ public class PolicyWorkflow {
         policy.setNextPremiumDue(unpaidFrom);
         policy.setGracePeriodEnd(graceEnd);
         String detail = reason + " · paid to " + unpaidFrom.minusDays(1) + "; grace ends " + graceEnd;
-        LocalDate effective = LocalDate.now();
+        LocalDate effective = com.nsure.common.BusinessTime.today();
         boolean coverEnded = false;
-        if (IN_COVER.contains(previous) && graceEnd.isBefore(LocalDate.now())) {
+        if (IN_COVER.contains(previous) && graceEnd.isBefore(com.nsure.common.BusinessTime.today())) {
             move(policy, ACTIVE_NO_COVER);
             // The cover ended when that grace ran out, in the past; recorded now, effective then (NS-DAT-002).
             effective = graceEnd.plusDays(1);
             detail += " · grace was already over, so cover ended on " + graceEnd;
             coverEnded = true;
-        } else if (ACTIVE.equals(previous) && unpaidFrom.isBefore(LocalDate.now())) {
+        } else if (ACTIVE.equals(previous) && unpaidFrom.isBefore(com.nsure.common.BusinessTime.today())) {
             move(policy, GRACE);
             effective = unpaidFrom.plusDays(1);
             detail += " · the premium due " + unpaidFrom + " is now unpaid, so the policy is in grace";
@@ -862,6 +1003,7 @@ public class PolicyWorkflow {
             Map<String, Object> lapsed = new LinkedHashMap<>();
             lapsed.put("policyRef", policy.getRef());
             lapsed.put("customerName", policy.getCustomerName());
+            lapsed.put("customerRef", policy.getCustomerRef());
             lapsed.put("product", policy.getProduct());
             lapsed.put("coverEndedOn", effective.toString());
             lapsed.put("cause", "RECEIPT_REVERSED");
@@ -903,7 +1045,7 @@ public class PolicyWorkflow {
         row.setAmount(policy.getPremium().setScale(2, RoundingMode.HALF_UP));
         row.setPremium(BigDecimal.ZERO);
         row.setStatus("Paid");
-        row.setRecordDate(LocalDate.now().format(DISPLAY));
+        row.setRecordDate(com.nsure.common.BusinessTime.today().format(DISPLAY));
         row.setDisplayOrder(0);
         em.persist(row);
         return row.getRef();
@@ -931,6 +1073,6 @@ public class PolicyWorkflow {
     }
 
     static String bwp(BigDecimal amount) {
-        return String.format(Locale.ENGLISH, "BWP %,.2f", amount);
+        return String.format(Locale.ENGLISH, "" + com.nsure.common.InsurerCurrency.code() + " %,.2f", amount);
     }
 }

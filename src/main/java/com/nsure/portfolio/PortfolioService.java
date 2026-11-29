@@ -79,6 +79,14 @@ public class PortfolioService {
     /** Days after submission an application's own evidence is due (demo default; IL01 missing-evidence queue). */
     @org.springframework.beans.factory.annotation.Value("${nsure.new-business.evidence-due-days:14}")
     private int evidenceDueDays;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.nsure.integration.Operations operationsService;
+    /** §10-ISSUE inception rule: how far ahead cover may be asked to start (demo default). */
+    @org.springframework.beans.factory.annotation.Value("${nsure.new-business.max-inception-days:90}")
+    private int maxInceptionDays;
+    /** §09-APPLICATION: expiry of idle applications runs with the policy sweeps. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private ApplicationWorkflow applicationWorkflow;
 
     public PortfolioService(
             EntityManager em,
@@ -157,24 +165,32 @@ public class PortfolioService {
                 InsurancePolicy.class).getResultList()) {
             tiers.computeIfAbsent(policy.getCustomerRef(), ref -> new ArrayList<>()).add(customerTier(policy));
         }
+        PortfolioScope.Access book = book();
         return rows.stream()
+                .filter(row -> book.allowsCustomer(row.getRef()))
                 .map(row -> customer(row, tiers.getOrDefault(row.getRef(), List.of())))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<PortfolioViews.CoverView> applications() {
-        return covers(list(InsuranceApplication.class), InsuranceApplication.class, true);
+        PortfolioScope.Access book = book();
+        List<InsuranceApplication> rows = list(InsuranceApplication.class).stream()
+                .filter(book::allowsApplication).toList();
+        return covers(rows, InsuranceApplication.class, true);
     }
 
     @Transactional(readOnly = true)
     public List<PortfolioViews.CoverView> policies() {
-        return covers(list(InsurancePolicy.class), InsurancePolicy.class, true);
+        PortfolioScope.Access book = book();
+        List<InsurancePolicy> rows = list(InsurancePolicy.class).stream().filter(book::allowsPolicy).toList();
+        return covers(rows, InsurancePolicy.class, true);
     }
 
     @Transactional(readOnly = true)
     public List<PortfolioViews.ClaimView> claims() {
-        return list(InsuranceClaim.class).stream().map(this::claim).toList();
+        PortfolioScope.Access book = book();
+        return list(InsuranceClaim.class).stream().filter(book::allowsClaim).map(this::claim).toList();
     }
 
     @Transactional(readOnly = true)
@@ -253,7 +269,7 @@ public class PortfolioService {
     }
 
     private static String bwp(int amount) {
-        return String.format(Locale.ENGLISH, "BWP %,d", amount);
+        return String.format(Locale.ENGLISH, "" + com.nsure.common.InsurerCurrency.code() + " %,d", amount);
     }
 
     @Transactional(readOnly = true)
@@ -287,6 +303,10 @@ public class PortfolioService {
     @org.springframework.beans.factory.annotation.Autowired
     private PartyService partyService;
 
+    /** NS-SH11-002: limits a staff book to the records they are scoped to. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private PortfolioScope portfolioScope;
+
     @Transactional
     public PortfolioViews.CustomerView createCustomer(JsonNode body) {
         AppUser staff = security.authenticatedUser();
@@ -304,8 +324,20 @@ public class PortfolioService {
         row.setName(text(body, "name"));
         row.setEmail(text(body, "email"));
         row.setPhone(text(body, "phone"));
+        String kind = optional(body, "partyKind");
+        kind = kind == null || kind.isBlank() ? "PERSON" : kind.trim().toUpperCase(Locale.ROOT);
+        if (!"PERSON".equals(kind) && !"ORGANISATION".equals(kind)) {
+            throw new IllegalArgumentException("partyKind must be PERSON or ORGANISATION.");
+        }
+        row.setPartyKind(kind);
         PartyRegister.Identity identity = parties.identity(optional(body, "poiType"), optional(body, "poiNumber"));
         if (identity != null) {
+            if ("ORGANISATION".equals(kind) && !PartyRegister.REGISTRATION.equals(identity.type())) {
+                throw new IllegalArgumentException("An organisation is identified by its registration number.");
+            }
+            if ("PERSON".equals(kind) && PartyRegister.REGISTRATION.equals(identity.type())) {
+                throw new IllegalArgumentException("A registration number identifies an organisation, not a person.");
+            }
             row.setPoiType(identity.type());
             row.setPoiNumber(identity.number());
         }
@@ -315,6 +347,9 @@ public class PortfolioService {
             row.setDuplicateReview(parties.referral(identity, optional(body, "duplicateReason")));
         }
         String dateOfBirth = optional(body, "dateOfBirth");
+        if ("ORGANISATION".equals(kind) && dateOfBirth != null && !dateOfBirth.isBlank()) {
+            throw new IllegalArgumentException("An organisation has no date of birth.");
+        }
         if (dateOfBirth != null && !dateOfBirth.isBlank()) {
             LocalDate dob;
             try {
@@ -322,7 +357,7 @@ public class PortfolioService {
             } catch (DateTimeParseException e) {
                 throw new IllegalArgumentException("Date of birth must be a date like 1990-04-12.");
             }
-            if (dob.isAfter(LocalDate.now())) {
+            if (dob.isAfter(com.nsure.common.BusinessTime.today())) {
                 throw new IllegalArgumentException("Date of birth cannot be in the future.");
             }
             row.setDateOfBirth(dob);
@@ -535,7 +570,7 @@ public class PortfolioService {
     public List<PortfolioViews.EvidenceQueueItem> evidenceQueue() {
         AppUser user = security.authenticatedUser();
         user.validateHasPermissionTo("READ_APPLICATION");
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<PortfolioViews.EvidenceQueueItem> rows = new ArrayList<>();
         List<InsuranceApplication> open = em.createQuery("select a from InsuranceApplication a where a.status in :open"
                         + " order by a.id", InsuranceApplication.class)
@@ -609,7 +644,7 @@ public class PortfolioService {
         AppUser actor = security.authenticatedUser();
         actor.validateHasPermissionTo("UPDATE_APPLICATION");
         InsuranceApplication app = one(InsuranceApplication.class, ref, "Application");
-        com.nsure.common.ExpectedVersion.check("Application " + ref, app.getRowVersion());
+        com.nsure.common.ExpectedVersion.require("Application " + ref, app.getRowVersion());
         if (!ApplicationCapture.DRAFT.equals(app.getStatus())) {
             throw new IllegalArgumentException(ref + " was submitted; its answers and declaration can no longer change.");
         }
@@ -628,7 +663,7 @@ public class PortfolioService {
             actor.validateHasPermissionTo("UPDATE_APPLICATION");
         }
         InsuranceApplication app = one(InsuranceApplication.class, ref, "Application");
-        com.nsure.common.ExpectedVersion.check("Application " + ref, app.getRowVersion());
+        com.nsure.common.ExpectedVersion.require("Application " + ref, app.getRowVersion());
         if (!ApplicationCapture.DRAFT.equals(app.getStatus())) {
             throw new com.nsure.common.exception.ConflictException(ref + " is already " + app.getStatus() + ".");
         }
@@ -677,6 +712,7 @@ public class PortfolioService {
         AppUser actor = staffQuoter();
         CustomerAccount customer = customerFrom(body);
         String product = text(body, "product");
+        capture.requireQuoteScope(product, body); // NS-IL01-001: out-of-scope channel refused at quote
         return quotes.view(quotes.record(customer, product, offerFor(customer, product, text(body, "tier"), body),
                 actor.getUsername()));
     }
@@ -791,7 +827,7 @@ public class PortfolioService {
         if (!body.hasNonNull("status")) {
             return cover(row);
         }
-        com.nsure.common.ExpectedVersion.check("Application " + ref, row.getRowVersion());
+        com.nsure.common.ExpectedVersion.require("Application " + ref, row.getRowVersion());
         String before = row.getStatus();
         // The application's state follows its workflow; only these two moves are made by hand.
         String status = body.get("status").asText().trim();
@@ -804,8 +840,13 @@ public class PortfolioService {
             // NS-IL02-006: only an application underwriting has cleared can be made ready to issue.
             underwriting.getObject().clearedTerms(row, customer, security.authenticatedUser().getUsername());
             row.setStatus("Ready to issue");
-        } else if ("Withdrawn".equals(status)) {
-            row.setStatus("Withdrawn");
+        } else if (ApplicationWorkflow.WITHDRAWN.equals(status)) {
+            // §09-APPLICATION: a withdrawal is a reasoned, terminal outcome.
+            String reason = ApplicationWorkflow.requireWithdrawalReason(optional(body, "reason"));
+            row.setStatus(ApplicationWorkflow.WITHDRAWN);
+            logApplication(row, "Withdrawn", before, reason, security.authenticatedUser().getUsername());
+            em.flush();
+            return cover(row);
         } else {
             throw new IllegalArgumentException("An application can only be moved to Ready to issue or Withdrawn here;"
                     + " its other states come from submission, underwriting and issue.");
@@ -844,6 +885,10 @@ public class PortfolioService {
     private PortfolioViews.CoverView issue(JsonNode body, String idempotencyKey, boolean lenderLoan) {
         AppUser staff = security.authenticatedUser();
         String key = idempotencyKey == null || idempotencyKey.isBlank() ? null : idempotencyKey.trim();
+        if (!lenderLoan) {
+            // §10-ISSUE: a staff issue always carries an Idempotency-Key, so a repeated submit never issues twice.
+            com.nsure.common.ExpectedVersion.requireIdempotencyKey(key, "the issue request");
+        }
         if (key != null) {
             Optional<InsurancePolicy> earlier = em.createQuery(
                             "select p from InsurancePolicy p where p.issueKey = :key", InsurancePolicy.class)
@@ -860,8 +905,13 @@ public class PortfolioService {
         if (applicationRef != null && !applicationRef.isBlank()) {
             application = one(InsuranceApplication.class, applicationRef.trim(), "Application");
             em.lock(application, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-            // NS-TXN-001: issued from the application as the caller last saw it (If-Match), if they say which.
-            com.nsure.common.ExpectedVersion.check("Application " + application.getRef(), application.getRowVersion());
+            // NS-TXN-001, §10-ISSUE: issued from the application as the caller last saw it (If-Match, mandatory).
+            if (lenderLoan) {
+                com.nsure.common.ExpectedVersion.check("Application " + application.getRef(), application.getRowVersion());
+            } else {
+                com.nsure.common.ExpectedVersion.require("Application " + application.getRef(),
+                        application.getRowVersion());
+            }
         }
         if (application == null && !directIssueEnabled && !lenderLoan) {
             // NS-IL01-005/006: every policy comes from an application the underwriting rules or an underwriter cleared.
@@ -886,7 +936,7 @@ public class PortfolioService {
                 throw new com.nsure.common.exception.ConflictException(
                         application.getRef() + " is already issued as " + issued + ".");
             }
-            if (Set.of("Declined", "Rejected", "Withdrawn").contains(application.getStatus())) {
+            if (Set.of("Declined", "Rejected", "Withdrawn", ApplicationWorkflow.EXPIRED).contains(application.getStatus())) {
                 throw new IllegalArgumentException(application.getRef() + " is " + application.getStatus()
                         + " and cannot be issued.");
             }
@@ -924,6 +974,24 @@ public class PortfolioService {
         if (application != null) {
             // Section 06 Term Life: the policy carries the term selected on the application.
             row.setTermYears(capture.termFor(application));
+        }
+        // §10-ISSUE: an optional requested inception date, from today up to the inception rule's limit ahead; cover
+        // starts on it, or on the first premium if that is later.
+        String inception = optional(body, "requestedInceptionDate");
+        if (inception != null && !inception.isBlank()) {
+            LocalDate requested;
+            try {
+                requested = LocalDate.parse(inception.trim());
+            } catch (java.time.format.DateTimeParseException ex) {
+                throw new com.nsure.common.exception.InvalidFieldException("requestedInceptionDate",
+                        "requestedInceptionDate must be yyyy-MM-dd.");
+            }
+            LocalDate today = com.nsure.common.BusinessTime.today();
+            if (requested.isBefore(today) || requested.isAfter(today.plusDays(maxInceptionDays))) {
+                throw new com.nsure.common.exception.InvalidFieldException("requestedInceptionDate",
+                        "Cover can start from today up to " + maxInceptionDays + " days ahead; it cannot be backdated.");
+            }
+            row.setRequestedInceptionDate(requested);
         }
         // Staff issue: every required insurer-configured field must be present (guide §15).
         policyAttributes.pinNewPolicy(row, body, true);
@@ -1078,9 +1146,13 @@ public class PortfolioService {
             return shopFor(account);
         }
         String actor = account.getLoginUsername();
+        // NS-UX-001: sending a saved application continues that draft instead of opening a second one.
+        InsuranceApplication draft = portalDraft(account, optional(body, "draftRef"));
         // NS-IL01-005: the purchase is an application, underwritten before any policy exists.
-        InsuranceApplication application = new InsuranceApplication();
-        application.setRef(nextRef("APP-", 4, InsuranceApplication.class));
+        InsuranceApplication application = draft == null ? new InsuranceApplication() : draft;
+        if (draft == null) {
+            application.setRef(nextRef("APP-", 4, InsuranceApplication.class));
+        }
         application.setCustomerName(account.getName());
         application.setCustomerRef(account.getRef());
         application.setProduct(row.getProduct());
@@ -1088,8 +1160,10 @@ public class PortfolioService {
         application.setAmount(row.getAmount());
         application.setPremium(row.getPremium());
         application.setRateTableVersion(row.getRateTableVersion());
-        application.setStatus(ApplicationCapture.UNDER_REVIEW);
-        application.setRecordDate(LocalDate.now().format(DISPLAY));
+        if (draft == null) {
+            application.setStatus(ApplicationCapture.UNDER_REVIEW);
+        }
+        application.setRecordDate(com.nsure.common.BusinessTime.today().format(DISPLAY));
         application.setDisplayOrder(0);
         application.setChannel("PORTAL");
         com.fasterxml.jackson.databind.node.ObjectNode details = mapper.createObjectNode();
@@ -1114,7 +1188,12 @@ public class PortfolioService {
             application.setDeclaredBy(actor);
             application.setDeclaredAt(java.time.LocalDateTime.now());
         }
-        em.persist(application);
+        if (draft == null) {
+            em.persist(application);
+        } else {
+            em.createQuery("delete from PolicyLifeCover l where l.application = :app").setParameter("app", application)
+                    .executeUpdate();
+        }
         saveLives(application, lives);
         capture.answer(application, body, actor);
         Quote quote = null;
@@ -1127,14 +1206,15 @@ public class PortfolioService {
         }
         capture.submit(application, account, actor, answered || portalDisclosuresRequired);
         underwriting.getObject().assess(application, account, actor);
-        logApplication(application, "Submitted", null, "Customer portal purchase", actor);
+        logApplication(application, "Submitted", draft == null ? null : ApplicationCapture.DRAFT, "Customer portal purchase",
+                actor);
         if (!"Ready to issue".equals(application.getStatus())) {
             // Referred, or evidence needed: an underwriter takes it from here; the customer sees it as an application.
             return shopFor(account);
         }
         // Reserved until paid within the payment window; it confers no cover until then (demo server checkout).
         policyWorkflow.openPending(row);
-        row.setRecordDate(LocalDate.now().format(DISPLAY));
+        row.setRecordDate(com.nsure.common.BusinessTime.today().format(DISPLAY));
         row.setDisplayOrder(0);
         row.setApplicationRef(application.getRef());
         row.setTermYears(capture.termFor(application));
@@ -1163,6 +1243,74 @@ public class PortfolioService {
         requested.put("quoteRef", quote == null ? "" : quote.getRef());
         requested.put("quoteVersion", quote == null ? 0 : quote.getVersionNo());
         outbox.publish(com.nsure.integration.Events.ISSUE_REQUESTED, application.getRef(), requested, actor);
+        return shopFor(account);
+    }
+
+    /**
+     * NS-UX-001: keeps the customer's answers without sending the application. Nothing is underwritten and no policy
+     * is opened, so a saved application is not cover. The same product and plan updates the draft already saved.
+     */
+    @Transactional
+    public PortfolioViews.ShopView saveShopDraft(JsonNode body) {
+        CustomerAccount account = customerForLogin();
+        if (!"VERIFIED".equals(account.getKycStatus())) {
+            throw new IllegalArgumentException("KYC must be successful before you can buy a policy.");
+        }
+        String edd = blank(account.getEddStatus());
+        if ("PENDING".equals(edd) || "FAILED".equals(edd)) {
+            throw new IllegalArgumentException(
+                    "Your enhanced due diligence review must be cleared before you can request cover.");
+        }
+        String productName = text(body, "product");
+        InsuranceProduct product = em.createQuery("select p from InsuranceProduct p where p.name = :name",
+                        InsuranceProduct.class).setParameter("name", productName).getResultStream().findFirst()
+                .orElseThrow(() -> new NotFoundException("Product " + productName + " not found"));
+        String scope = capture.distributionProblem(product.getName(), "PORTAL");
+        if (scope != null) {
+            throw new IllegalArgumentException(scope);
+        }
+        String actor = account.getLoginUsername();
+        String tier = blank(optional(body, "tier"));
+        InsuranceApplication app = optional(body, "draftRef") == null ? em.createQuery(
+                        "select a from InsuranceApplication a where a.customerRef = :c and a.product = :p"
+                                + " and coalesce(a.tier, '') = :t and a.channel = 'PORTAL' and a.status = :draft",
+                        InsuranceApplication.class)
+                .setParameter("c", account.getRef()).setParameter("p", product.getName()).setParameter("t", tier)
+                .setParameter("draft", ApplicationCapture.DRAFT).setMaxResults(1).getResultStream().findFirst()
+                .orElse(null) : portalDraft(account, optional(body, "draftRef"));
+        boolean created = app == null;
+        if (created) {
+            app = new InsuranceApplication();
+            app.setRef(nextRef("APP-", 4, InsuranceApplication.class));
+            app.setStatus(ApplicationCapture.DRAFT);
+            app.setCustomerName(account.getName());
+            app.setCustomerRef(account.getRef());
+            app.setChannel("PORTAL");
+            app.setRecordDate(com.nsure.common.BusinessTime.today().format(DISPLAY));
+            app.setDisplayOrder(0);
+        }
+        app.setProduct(product.getName());
+        QuoteService.PricedOffer offer = optional(body, "tier") == null ? null : applyTierOffer(app, body);
+        if (app.getAmount() == null) {
+            app.setAmount(BigDecimal.ZERO);
+        }
+        if (app.getPremium() == null) {
+            app.setPremium(BigDecimal.ZERO);
+        }
+        if (created) {
+            em.persist(app);
+            em.flush();
+        } else {
+            em.createQuery("delete from PolicyLifeCover l where l.application = :app").setParameter("app", app)
+                    .executeUpdate();
+        }
+        capture.capture(app, body, actor);
+        capture.answer(app, body, actor);
+        if (offer != null) {
+            saveLives(app, offer.lines());
+        }
+        logApplication(app, created ? "Saved as draft" : "Draft updated", ApplicationCapture.DRAFT,
+                "Saved to finish later. This is not cover.", actor);
         return shopFor(account);
     }
 
@@ -1250,6 +1398,21 @@ public class PortfolioService {
                 .setParameter("p", product).getSingleResult() > 0;
     }
 
+    /** The customer's own unsent portal application, or none when this purchase is not continuing one. */
+    private InsuranceApplication portalDraft(CustomerAccount account, String ref) {
+        if (ref == null || ref.isBlank()) {
+            return null;
+        }
+        InsuranceApplication app = one(InsuranceApplication.class, ref, "Application");
+        if (!account.getRef().equals(app.getCustomerRef()) || !"PORTAL".equals(app.getChannel())) {
+            throw new NotFoundException("Application " + ref + " not found");
+        }
+        if (!ApplicationCapture.DRAFT.equals(app.getStatus())) {
+            throw new com.nsure.common.exception.ConflictException(ref + " has already been sent.");
+        }
+        return app;
+    }
+
     /** An application the customer started in the portal for this product and plan that is still being decided. */
     private Optional<String> openPortalApplication(CustomerAccount account, String product, String tier) {
         return em.createQuery("select a.ref from InsuranceApplication a where a.customerRef = :c and a.product = :p"
@@ -1296,6 +1459,16 @@ public class PortfolioService {
         return cover(one(InsurancePolicy.class, ref, "Policy"));
     }
 
+    /** NS-SH01-005: a second person confirms a beneficiary payout account before a claim can treat it as verified. */
+    @Transactional
+    public PortfolioViews.CoverView verifyBeneficiaryPayout(String ref, Long id) {
+        AppUser staff = security.authenticatedUser();
+        staff.validateHasPermissionTo("UPDATE_POLICY");
+        expectPolicyVersion(ref);
+        policyWorkflow.verifyBeneficiaryPayout(ref, id, staff.getUsername());
+        return cover(one(InsurancePolicy.class, ref, "Policy"));
+    }
+
     @Transactional
     public PortfolioViews.CoverView removeBeneficiary(String ref, Long id) {
         AppUser staff = security.authenticatedUser();
@@ -1314,7 +1487,24 @@ public class PortfolioService {
     @Transactional
     public Map<String, List<String>> runPolicySweep() {
         security.authenticatedUser().validateHasPermissionTo("UPDATE_POLICY");
-        return Map.of("expired", policyWorkflow.expireUnpaid(), "lapsed", policyWorkflow.lapseOverdue());
+        return sweepNow();
+    }
+
+    private Map<String, List<String>> sweepNow() {
+        return Map.of("expired", policyWorkflow.expireUnpaid(), "lapsed", policyWorkflow.lapseOverdue(),
+                "applicationsExpired", applicationWorkflow.expireIdle());
+    }
+
+    /**
+     * §10-OPERATIONS: the same sweeps as a background operation: 202 with the operation's status URL; the result
+     * (expired and lapsed policies, expired applications) is on the operation when it has succeeded.
+     */
+    public com.nsure.integration.Operations.OperationView runPolicySweepInBackground() {
+        AppUser user = security.authenticatedUser();
+        user.validateHasPermissionTo("UPDATE_POLICY");
+        return operationsService.submit("POLICY_SWEEP", "UPDATE_POLICY", user, () ->
+                new com.nsure.integration.Operations.Outcome("SWEEP-" + com.nsure.common.BusinessTime.today(),
+                        sweepNow()));
     }
 
     /** The customer pays the first premium of their own policy (or the next one of an active policy). */
@@ -1447,7 +1637,7 @@ public class PortfolioService {
         return new PolicyWorkflow.BeneficiaryInput(
                 optional(body, "fullName"), optional(body, "relationship"), optional(body, "nationalId"),
                 optional(body, "mobile"), optional(body, "payoutMethod"), optional(body, "accountRef"),
-                body.path("primary").asBoolean(false));
+                body.path("primary").asBoolean(false), optional(body, "partyRef"));
     }
 
     // ── customer reviews (demo server admin_review_customer_status) ───────────────────────────────
@@ -1461,7 +1651,7 @@ public class PortfolioService {
         AppUser reviewer = security.authenticatedUser();
         reviewer.validateHasPermissionTo("EDD_CUSTOMER");
         CustomerAccount row = one(CustomerAccount.class, ref, "Customer");
-        com.nsure.common.ExpectedVersion.check("Customer " + ref, row.getRowVersion());
+        com.nsure.common.ExpectedVersion.require("Customer " + ref, row.getRowVersion());
         if (!"VERIFIED".equals(row.getKycStatus())) {
             throw new IllegalArgumentException("Mark KYC successful before recording the EDD review.");
         }
@@ -1548,16 +1738,70 @@ public class PortfolioService {
         if (security.authenticatedUser().isPortalCustomer()) {
             throw new NoAuthorizationException("Customers quote their own cover in the policy shop.");
         }
+        capture.requireQuoteScope(text(body, "product"), body); // NS-IL01-001 / NS-SH06-001
         return quote(customerFrom(body), text(body, "product"), text(body, "tier"), body);
     }
 
     /** The signed-in customer's quote; they are always the main insured. */
     @Transactional(readOnly = true)
     public PortfolioViews.QuoteView shopQuote(JsonNode body) {
+        // NS-IL01-001: the shop is the PORTAL channel, refused at quote when the product is not sold there.
+        String scope = capture.distributionProblem(text(body, "product"), "PORTAL");
+        if (scope != null) {
+            throw new IllegalArgumentException(scope);
+        }
         return quote(customerForLogin(), text(body, "product"), text(body, "tier"), body);
     }
 
     private PortfolioViews.QuoteView quote(CustomerAccount customer, String product, String tierName, JsonNode body) {
+        return quote(customer.getName(), customer.getDateOfBirth(), product, tierName, body);
+    }
+
+    /**
+     * SH03 workspace, calculation tester: prices arbitrary inputs ({product, tier, dateOfBirth, lives?, effectiveDate?,
+     * currency?, rateTableVersion?, productVersion?}) through the same calculation as every quote, without a customer
+     * and without saving anything. The answer carries the inputs, their SHA-256 hash and the pricing version, so a
+     * result can be compared with a golden case or proposed as one.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> calculationTest(JsonNode body) {
+        AppUser user = security.authenticatedUser();
+        user.validateHasPermissionTo("READ_RATE_TABLE");
+        String dob = optional(body, "dateOfBirth");
+        if (dob == null || dob.isBlank()) {
+            throw new com.nsure.common.exception.InvalidFieldException("dateOfBirth",
+                    "dateOfBirth of the main insured is required (yyyy-MM-dd).");
+        }
+        LocalDate dateOfBirth;
+        try {
+            dateOfBirth = LocalDate.parse(dob.trim());
+        } catch (java.time.format.DateTimeParseException ex) {
+            throw new com.nsure.common.exception.InvalidFieldException("dateOfBirth", "dateOfBirth must be yyyy-MM-dd.");
+        }
+        PortfolioViews.QuoteView result = quote("Test life", dateOfBirth, text(body, "product"), text(body, "tier"),
+                body);
+        // Canonical inputs: sorted keys, so the same inputs always hash the same.
+        java.util.TreeMap<String, Object> inputs = new java.util.TreeMap<>(mapper.convertValue(body,
+                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { }));
+        String canonical;
+        try {
+            canonical = mapper.writeValueAsString(inputs);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException(ex);
+        }
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("result", result);
+        out.put("inputs", inputs);
+        out.put("inputHash", DocumentCustody.sha256(canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        out.put("pricingVersion", QuoteService.SERVICE_VERSION);
+        out.put("testedBy", user.getUsername());
+        out.put("saved", false);
+        return out;
+    }
+
+    /** Prices a main insured (name, date of birth) and the lives in the body; nothing is saved. */
+    private PortfolioViews.QuoteView quote(String mainName, LocalDate mainDateOfBirth, String product, String tierName,
+            JsonNode body) {
         // NS-SH03-001: priced on an explicit date, currency and versions; a mismatch is refused, never guessed.
         com.nsure.rating.RatingInputs.Inputs inputs = ratingInputs.read(body);
         if (product == null || product.isBlank()) {
@@ -1572,7 +1816,7 @@ public class PortfolioService {
         Integer productVersion = ratingInputs.productVersionFor(product, inputs.effectiveDate(), inputs.productVersion());
         List<RateTableService.LifeToPrice> others = lives(body);
         List<RateTableService.LifeToPrice> lives = new ArrayList<>();
-        lives.add(new RateTableService.LifeToPrice(selfRelationship(), customer.getName(), customer.getDateOfBirth()));
+        lives.add(new RateTableService.LifeToPrice(selfRelationship(), mainName, mainDateOfBirth));
         lives.addAll(others);
         productRelease.requireEligible(tier, lives, inputs.effectiveDate());
         Optional<RateTableService.PolicyPrice> price = version.isEmpty() ? Optional.empty()
@@ -1581,14 +1825,14 @@ public class PortfolioService {
             throw new IllegalArgumentException("The " + tier.getName() + " plan has a flat premium and covers the "
                     + "main insured only, so lives cannot be added to it.");
         }
-        requireFlatTierAge(tier, customer, price);
+        requireFlatTierAge(tier, mainDateOfBirth, price);
         return new PortfolioViews.QuoteView(
                 product, tier.getName(), tier.getCoverAmount(), price.isPresent(),
                 price.map(RateTableService.PolicyPrice::rateTableVersion).orElse(""),
                 price.map(p -> p.lines().stream().map(PortfolioService::lifeView).toList()).orElse(List.of()),
                 price.map(RateTableService.PolicyPrice::monthlyTotal).orElse(BigDecimal.valueOf(tier.getPremium())),
                 inputs.effectiveDate(), inputs.currency(), productVersion,
-                price.isPresent() ? com.nsure.rating.RatingInputs.AGE_BASIS : "NOT_RATED (flat premium)");
+                price.isPresent() ? rates.ageBasisLabel(tier) : "NOT_RATED (flat premium)");
     }
 
     /** KYC review: VERIFIED (the default) or FAILED with a reason the customer sees. */
@@ -1597,7 +1841,7 @@ public class PortfolioService {
         AppUser reviewer = security.authenticatedUser();
         reviewer.validateHasPermissionTo("KYC_CUSTOMER");
         CustomerAccount row = one(CustomerAccount.class, ref, "Customer");
-        com.nsure.common.ExpectedVersion.check("Customer " + ref, row.getRowVersion());
+        com.nsure.common.ExpectedVersion.require("Customer " + ref, row.getRowVersion());
         String decision = body == null ? "VERIFIED" : defaultText(body, "decision", "VERIFIED").toUpperCase(Locale.ROOT);
         if (!Set.of("VERIFIED", "FAILED").contains(decision)) {
             throw new IllegalArgumentException("KYC decision must be VERIFIED or FAILED.");
@@ -1627,6 +1871,41 @@ public class PortfolioService {
         staff.validateHasPermissionTo("CREATE_CLAIM");
         return claim(claimWorkflow.lodge(lodgement(text(body, "policy"), body), optional(body, "source"),
                 staff.getUsername()));
+    }
+
+    /**
+     * §10-CLAIM-APPROVE: the approval names the payee account it approves paying ({@code payeeAccountRef}); if the
+     * claim's verified payee has changed since the approver looked, the approval is refused. The reference is required
+     * while the §10 command contracts are on.
+     */
+    private void requireApprovedPayee(String ref, String payeeAccountRef) {
+        InsuranceClaim claim = claimWorkflow.claim(ref);
+        com.nsure.common.ExpectedVersion.require("Claim " + ref, claim.getRowVersion());
+        if (payeeAccountRef == null || payeeAccountRef.isBlank()) {
+            if (com.nsure.common.ExpectedVersion.contractsEnforced()) {
+                throw new com.nsure.common.exception.InvalidFieldException("payeeAccountRef",
+                        "Name the payee account you are approving the payment to (payeeAccountRef).");
+            }
+            return;
+        }
+        String current = claim.getPayeeAccountRef() == null ? "" : claim.getPayeeAccountRef().replace(" ", "");
+        if (!current.equalsIgnoreCase(payeeAccountRef.trim().replace(" ", ""))) {
+            throw new com.nsure.common.exception.ConflictException("The payee account on " + ref + " is not the one you"
+                    + " are approving: it was changed since you opened the claim. Refresh and check the payee.");
+        }
+    }
+
+    /** §09-CLAIM: records a notification (source required) to be registered later by the claims desk. */
+    @Transactional
+    public PortfolioViews.ClaimView notifyClaim(JsonNode body) {
+        AppUser staff = security.authenticatedUser();
+        staff.validateHasPermissionTo("CREATE_CLAIM");
+        String source = optional(body, "source");
+        if (source == null || source.isBlank()) {
+            throw new com.nsure.common.exception.InvalidFieldException("source",
+                    "Say where the notification came from (PHONE, EMAIL, BRANCH, INTERMEDIARY, EMPLOYER or LENDER).");
+        }
+        return claim(claimWorkflow.notifyClaim(lodgement(text(body, "policy"), body), source, staff.getUsername()));
     }
 
     private static ClaimWorkflow.Lodgement lodgement(String policyRef, JsonNode body) {
@@ -1673,12 +1952,19 @@ public class PortfolioService {
     public PortfolioViews.ClaimView claimAction(String ref, String action, JsonNode body) {
         AppUser actor = security.authenticatedUser();
         JsonNode input = body == null ? com.fasterxml.jackson.databind.node.NullNode.getInstance() : body;
+        if ("approve".equals(action)) {
+            requireApprovedPayee(ref, optional(input, "payeeAccountRef"));
+        }
         InsuranceClaim claim = switch (action) {
+            case "refer-up" -> claimWorkflow.referUp(ref, optional(input, "reason"), actor);
             case "assess" -> claimWorkflow.assess(ref, optional(input, "note"), actor);
             case "approve" -> claimWorkflow.approve(ref, payoutAmount(input),
                     optional(input, "overrideReason"), optional(input, "fourEyesOverrideReason"),
                     optional(input, "evidenceOverrideReason"), optional(input, "reason"),
                     optional(input, "exclusionNote"), actor);
+            case "register" -> claimWorkflow.register(ref, actor);
+            case "request-evidence" -> claimWorkflow.requestEvidence(ref, optional(input, "reason"), actor);
+            case "evidence-received" -> claimWorkflow.evidenceReceived(ref, optional(input, "note"), actor);
             case "reject" -> claimWorkflow.reject(ref, optional(input, "reason"), actor);
             case "pay" -> claimWorkflow.pay(ref, actor);
             case "confirm-payout" -> claimWorkflow.confirmPayout(ref, optional(input, "providerReference"), actor);
@@ -1767,7 +2053,7 @@ public class PortfolioService {
         row.setName(text(body, "name"));
         row.setCode(text(body, "code"));
         row.setDomain(defaultText(body, "domain", "Individual Life"));
-        row.setCurrency(defaultText(body, "currency", "BWP"));
+        row.setCurrency(defaultText(body, "currency", com.nsure.common.InsurerCurrency.code()));
         row.setDescription(defaultText(body, "description", row.getName()));
         row.setEffectiveOn(defaultText(body, "effective", "2026-10-01"));
         row.setMinAge(body.path("minAge").asInt(18));
@@ -1828,13 +2114,17 @@ public class PortfolioService {
         row.setAmount(amount(body, "amount"));
         row.setPremium(amount(body, "premium"));
         row.setStatus(body.hasNonNull("status") ? body.get("status").asText() : defaultStatus);
-        row.setRecordDate(body.hasNonNull("date") ? body.get("date").asText() : LocalDate.now().format(DISPLAY));
+        row.setRecordDate(body.hasNonNull("date") ? body.get("date").asText() : com.nsure.common.BusinessTime.today().format(DISPLAY));
         row.setDisplayOrder(0);
     }
 
     /** Race-free reference from a locked series (spec 01 BR-59). */
     private <T> String nextRef(String prefix, int width, Class<T> type) {
         return references.next(prefix, width, () -> references.highest(type.getSimpleName(), prefix));
+    }
+
+    private PortfolioScope.Access book() {
+        return portfolioScope == null ? PortfolioScope.Access.open() : portfolioScope.access();
     }
 
     private <T> List<T> list(Class<T> type) {
@@ -1912,10 +2202,14 @@ public class PortfolioService {
     /** NS-IL01-001: a flat-priced plan still has entry ages; a rated plan checked each life's age when it priced it. */
     private void requireFlatTierAge(CoverTier tier, CustomerAccount customer,
             Optional<RateTableService.PolicyPrice> price) {
+        requireFlatTierAge(tier, customer.getDateOfBirth(), price);
+    }
+
+    private void requireFlatTierAge(CoverTier tier, LocalDate dateOfBirth, Optional<RateTableService.PolicyPrice> price) {
         if (price.isPresent()) {
             return;
         }
-        String problem = underwriting.getObject().entryAgeProblem(tier.getProduct().getName(), customer.getDateOfBirth());
+        String problem = underwriting.getObject().entryAgeProblem(tier.getProduct().getName(), dateOfBirth);
         if (problem != null) {
             throw new IllegalArgumentException(problem);
         }
@@ -2024,6 +2318,7 @@ public class PortfolioService {
                 blank(row.getKycRejectionReason()),
                 blank(row.getEddRejectionReason()),
                 blank(row.getDuplicateReview()),
+                row.getPartyKind(),
                 row.getRowVersion());
     }
 
@@ -2100,9 +2395,22 @@ public class PortfolioService {
                 .getResultList(), InsuranceApplication.class, false);
         Map<String, Map<String, Object>> offers = underwriting.getObject()
                 .pendingOffers(applications.stream().map(PortfolioViews.CoverView::id).toList());
+        List<InsuranceApplication> saved = em.createQuery("select a from InsuranceApplication a where a.customerRef = :c"
+                        + " and a.channel = 'PORTAL' and a.status = :draft order by a.id desc", InsuranceApplication.class)
+                .setParameter("c", account.getRef()).setParameter("draft", ApplicationCapture.DRAFT).getResultList();
+        List<PortfolioViews.ShopDraftView> drafts = new ArrayList<>();
+        for (InsuranceApplication app : saved) {
+            PortfolioViews.ApplicationChecklistView checklist = capture.checklist(app, account);
+            java.time.LocalDateTime updatedAt = em.createQuery("select max(l.performedAt) from WorkflowLog l"
+                            + " where l.entityType = :type and l.entityRef = :ref", java.time.LocalDateTime.class)
+                    .setParameter("type", ApplicationCapture.HISTORY).setParameter("ref", app.getRef()).getSingleResult();
+            drafts.add(new PortfolioViews.ShopDraftView(app.getRef(), app.getProduct(), blank(app.getTier()),
+                    app.getStatus(), app.getOccupation(), app.getTermYears(), checklist.disclosures(),
+                    checklist.submissionProblems(), updatedAt, false));
+        }
         return new PortfolioViews.ShopView(customer(account), products(),
                 policies.stream().filter(p -> !isRequest(p.status())).toList(), requests, claims, updated, applications,
-                offers);
+                offers, drafts);
     }
 
     private static boolean isRequest(String status) {
@@ -2150,7 +2458,7 @@ public class PortfolioService {
     private PortfolioViews.CoverView cover(CoverRecord row, List<PortfolioViews.LifeCoverView> lives,
             List<PortfolioViews.BeneficiaryView> beneficiaries, List<PortfolioViews.DocumentView> documents) {
         InsurancePolicy policy = row instanceof InsurancePolicy p ? p : null;
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         return new PortfolioViews.CoverView(
                 row.getRef(), row.getCustomerName(), row.getProduct(), row.getAmount(),
                 row.getPremium(), row.getStatus(), row.getRecordDate(),
@@ -2204,7 +2512,8 @@ public class PortfolioService {
             PolicyBeneficiary b = (PolicyBeneficiary) row[1];
             byPolicy.computeIfAbsent((Long) row[0], key -> new ArrayList<>()).add(new PortfolioViews.BeneficiaryView(
                     b.getId(), b.getFullName(), b.getRelationship(), blank(b.getNationalId()), blank(b.getMobile()),
-                    blank(b.getPayoutMethod()), blank(b.getAccountRef()), b.isPrimary()));
+                    blank(b.getPayoutMethod()), blank(b.getAccountRef()), b.isPrimary(), blank(b.getPayoutEnteredBy()),
+                    b.payoutIndependentlyVerified(), blank(b.getPartyRef())));
         }
         return byPolicy;
     }
@@ -2292,7 +2601,8 @@ public class PortfolioService {
                 claimFinancials.evidence(row),
                 claimFinancials.related(row),
                 blank(row.getNotificationSource()),
-                blank(row.getExclusionNote()));
+                blank(row.getExclusionNote()), row.getReferredLimit(), blank(row.getReferralNote()),
+                blank(row.getPayeeChangedBy()));
     }
 
     /** A stored JSON trace for a view; null when there is none. */
@@ -2346,7 +2656,7 @@ public class PortfolioService {
     private static String text(JsonNode body, String field) {
         JsonNode node = body.get(field);
         if (node == null || !node.isTextual() || node.asText().isBlank()) {
-            throw new IllegalArgumentException(field + " is required");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required");
         }
         return node.asText().trim();
     }

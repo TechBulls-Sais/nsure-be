@@ -404,7 +404,7 @@ public class SchemeSetup {
         q.annualPremium = BigDecimal.ZERO.setScale(2);
         String free = text(body, "freeCoverLimit");
         q.freeCoverLimit = free == null ? null : Money.of(new BigDecimal(free));
-        q.validUntil = LocalDate.now().plusDays(defaultValidityDays);
+        q.validUntil = com.nsure.common.BusinessTime.today().plusDays(defaultValidityDays);
     }
 
     /**
@@ -474,7 +474,7 @@ public class SchemeSetup {
         Map<String, GroupRating.DesignCategory> design = designMap(json(designJson));
         String csv = text(changes, "census");
         if (csv != null) {
-            t.censusId = rating.recordCensus(q.ref, csv, q.ratingBasis, design, LocalDate.now(), actor).getId();
+            t.censusId = rating.recordCensus(q.ref, csv, q.ratingBasis, design, com.nsure.common.BusinessTime.today(), actor).getId();
         } else if (base != null) {
             t.censusId = base.censusId;
         }
@@ -513,7 +513,7 @@ public class SchemeSetup {
         QuoteCensus census = rating.census(t.censusId);
         GroupRating.Pricing p = rating.price(new GroupRating.PricingRequest(List.of(q.benefits.split(",")), q.ratingBasis,
                 QuoteTerms.NEGOTIATED.equals(source), negotiated, q.salaryMultiple, design, census, q.lives, q.salaryRoll,
-                decimal(changes, "loanBalance", BigDecimal.ZERO), LocalDate.now(), t.expensePercent, t.commissionPercent,
+                decimal(changes, "loanBalance", BigDecimal.ZERO), com.nsure.common.BusinessTime.today(), t.expensePercent, t.commissionPercent,
                 t.profitPercent, t.adjustmentPercent));
         t.pricingStatus = p.status();
         t.technicalPremium = p.technicalPremium();
@@ -534,7 +534,7 @@ public class SchemeSetup {
             q.lives = p.lives();
             q.salaryRoll = p.salaryRoll();
         }
-        q.validUntil = LocalDate.now().plusDays(t.validityDays);
+        q.validUntil = com.nsure.common.BusinessTime.today().plusDays(t.validityDays);
     }
 
     /** SUBMIT needs the version rated on a census that passed validation (NS-GL01-002). */
@@ -707,7 +707,7 @@ public class SchemeSetup {
     List<String> certificateBenefits(GroupScheme s, com.nsure.group.SchemeMember m, List<String> schemeBenefits) {
         List<String> all = schemeBenefits.isEmpty() ? List.of("GLA") : schemeBenefits;
         String category = m.getCategory() == null ? null : m.getCategory().getCode();
-        return all.stream().filter(t -> benefitRules.included(s.getRef(), category, t, LocalDate.now())).toList();
+        return all.stream().filter(t -> benefitRules.included(s.getRef(), category, t, com.nsure.common.BusinessTime.today())).toList();
     }
 
     /** What the certificate was generated from: accepted terms, wording and category version, and the member's terms. */
@@ -760,7 +760,7 @@ public class SchemeSetup {
         String source = (q == null ? "terms set up before quotations were kept" : "accepted terms " + q.ref + " v"
                 + q.versionNo) + (s.getWordingRef() == null ? "" : ", wording " + s.getWordingRef() + " v" + s.getWordingVersion());
         SchemePdf pdf = new SchemePdf("Scheme schedule " + schemeRef, "Scheme schedule", s.getName() + " (" + schemeRef
-                + ") - policy year " + s.getPolicyYear() + ", generated " + LocalDate.now() + " from " + source,
+                + ") - policy year " + s.getPolicyYear() + ", generated " + com.nsure.common.BusinessTime.today() + " from " + source,
                 "Nsure scheme schedule " + schemeRef + " - generated from " + source);
         GroupSponsor sponsor = s.getSponsorRef() == null ? null : sponsorOrNull(s.getSponsorRef());
         pdf.section("Master policy")
@@ -809,11 +809,11 @@ public class SchemeSetup {
             pdf.row(label(b.benefitType), amount + ("PENDING".equals(b.approvalStatus) ? " (change awaiting approval)" : ""));
             Map<String, String> labels = benefitRules.parameterLabels(b.benefitType);
             for (BenefitCategory c : categories) {
-                if (!benefitRules.included(schemeRef, c.getCode(), b.benefitType, LocalDate.now())) {
+                if (!benefitRules.included(schemeRef, c.getCode(), b.benefitType, com.nsure.common.BusinessTime.today())) {
                     pdf.row("  " + c.getCode(), "Not provided for this category");
                     continue;
                 }
-                Map<String, String> resolved = benefitRules.resolved(schemeRef, c.getCode(), b.benefitType, LocalDate.now());
+                Map<String, String> resolved = benefitRules.resolved(schemeRef, c.getCode(), b.benefitType, com.nsure.common.BusinessTime.today());
                 List<String> parts = new ArrayList<>();
                 resolved.forEach((k, v) -> {
                     if (v != null) {
@@ -849,7 +849,7 @@ public class SchemeSetup {
                 + ", category " + m.getCategory().getCode() + " v" + m.getCategory().getVersionNo();
         SchemePdf pdf = new SchemePdf("Certificate " + schemeRef + "-" + memberKey, "Member certificate",
                 s.getName() + " (" + schemeRef + ") - certificate " + schemeRef + "-" + memberKey + ", generated "
-                        + LocalDate.now(), "Nsure member certificate " + schemeRef + "-" + memberKey + " - from " + source);
+                        + com.nsure.common.BusinessTime.today(), "Nsure member certificate " + schemeRef + "-" + memberKey + " - from " + source);
         pdf.section("Member")
                 .row("Member", m.getFirstName() + " " + m.getLastName() + " (" + memberKey + ")")
                 .row("Category", m.getCategory().getCode() + " - " + m.getCategory().getName())
@@ -862,7 +862,7 @@ public class SchemeSetup {
         pdf.section("Benefits");
         for (String type : certificateBenefits(s, m, schemeBenefits)) {
             Map<String, String> labels = benefitRules.parameterLabels(type);
-            Map<String, String> resolved = benefitRules.resolved(schemeRef, m.getCategory().getCode(), type, LocalDate.now());
+            Map<String, String> resolved = benefitRules.resolved(schemeRef, m.getCategory().getCode(), type, com.nsure.common.BusinessTime.today());
             List<String> parts = new ArrayList<>();
             resolved.forEach((k, v) -> {
                 if (v != null && !k.startsWith("MAX_")) {
@@ -1084,7 +1084,7 @@ public class SchemeSetup {
     private static String required(JsonNode body, String field) {
         String v = text(body, field);
         if (v == null) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         return v;
     }

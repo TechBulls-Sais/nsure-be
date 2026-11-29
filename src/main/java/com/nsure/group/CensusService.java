@@ -241,6 +241,7 @@ public class CensusService {
         data.put("heldRows", held);
         data.put("schemaVersion", batch.getSchemaVersion());
         records.publish(com.nsure.integration.Events.CENSUS_BATCH_VALIDATED, batch.getRef(), data, user.getUsername());
+        checkpoint(batch, "VALIDATED", total, valid + " valid of " + total);
         return records.batchView(batch);
     }
 
@@ -387,6 +388,54 @@ public class CensusService {
         return records.batchView(findBatch(ref));
     }
 
+    /**
+     * NS-UX-002: the batch's results as a CSV file the employer or administrator can download: every row with its
+     * outcome, the reason it was refused or held, and the member and change it created. No medical detail.
+     */
+    @Transactional(readOnly = true)
+    public String resultsFile(String ref) {
+        security.authenticatedUser().validateHasPermissionTo("READ_SCHEME");
+        return results(records.batchView(findBatch(ref)));
+    }
+
+    /** NS-UX-002: the same file for an employer portal login, only for a batch of its own scheme. */
+    @Transactional(readOnly = true)
+    public String resultsFileForScheme(String ref, String schemeRef) {
+        GroupViews.CensusBatchView b = records.batchView(findBatch(ref));
+        if (schemeRef == null || !schemeRef.equals(b.schemeRef())) {
+            throw new com.nsure.common.exception.NotFoundException("Census batch " + ref + " not found");
+        }
+        return results(b);
+    }
+
+    private String results(GroupViews.CensusBatchView b) {
+        StringBuilder csv = new StringBuilder("batch,scheme,line,member_key,first_name,last_name,action,"
+                + "effective_date,category,salary,outcome,reason,member_id,change_id,premium_before,premium_after\r\n");
+        for (GroupViews.CensusRowView r : b.rows()) {
+            csv.append(String.join(",", cell(b.ref()), cell(b.schemeRef()), String.valueOf(r.lineNo()),
+                    cell(r.memberKey()), cell(r.firstName()), cell(r.lastName()), cell(r.action()),
+                    cell(r.effectiveDate()), cell(r.category()), cell(r.salary()), cell(r.status()),
+                    cell(r.error() != null ? r.error() : r.holdReason()),
+                    r.memberId() == null ? "" : String.valueOf(r.memberId()),
+                    r.changeId() == null ? "" : String.valueOf(r.changeId()),
+                    r.premiumBefore() == null ? "" : r.premiumBefore().toPlainString(),
+                    r.premiumAfter() == null ? "" : r.premiumAfter().toPlainString())).append("\r\n");
+        }
+        csv.append("# ").append(b.totalRows()).append(" rows: ").append(b.acceptedRows()).append(" accepted, ")
+                .append(b.rejectedRows()).append(" rejected, ").append(b.heldRows()).append(" held; status ")
+                .append(b.status()).append("\r\n");
+        return csv.toString();
+    }
+
+    private static String cell(String value) {
+        if (value == null) {
+            return "";
+        }
+        // A leading formula character is neutralised so a spreadsheet never runs it.
+        String v = value.matches("^[=+\\-@].*") ? "'" + value : value;
+        return v.contains(",") || v.contains("\"") || v.contains("\n") ? "\"" + v.replace("\"", "\"\"") + "\"" : v;
+    }
+
     // ── commit ─────────────────────────────────────────────────────────────────────────────────────
 
     @Transactional
@@ -472,6 +521,9 @@ public class CensusService {
                         (a, b) -> a.isBefore(b) ? a : b);
                 rowsByMember.computeIfAbsent(change.getMember().getId(), k -> new ArrayList<>()).add(row);
                 accepted++;
+                if (accepted % 200 == 0) {
+                    checkpoint(batch, "APPLYING", row.getLineNo(), accepted + " rows applied");
+                }
             }
         }
         batch.committed(accepted, rejected, user.getUsername());
@@ -486,7 +538,34 @@ public class CensusService {
         data.put("rejectedRows", rejected);
         data.put("heldRows", held);
         records.publish(com.nsure.integration.Events.CENSUS_BATCH_COMPLETED, batch.getRef(), data, user.getUsername());
+        checkpoint(batch, "APPLIED", rows.isEmpty() ? 0 : rows.get(rows.size() - 1).getLineNo(),
+                accepted + " applied, " + rejected + " rejected");
         return records.batchView(batch);
+    }
+
+    /** NS-GL04-006: the checkpoints recorded for a census batch, oldest first. */
+    @Transactional(readOnly = true)
+    public java.util.List<java.util.Map<String, Object>> checkpoints(String ref) {
+        security.authenticatedUser().validateHasPermissionTo("READ_SCHEME");
+        findBatch(ref);
+        return em.createQuery("select c from CensusCheckpoint c where c.batchRef = :ref order by c.id",
+                        CensusCheckpoint.class)
+                .setParameter("ref", ref)
+                .getResultList()
+                .stream()
+                .map(c -> {
+                    java.util.Map<String, Object> v = new java.util.LinkedHashMap<>();
+                    v.put("phase", c.getPhase());
+                    v.put("lastLine", c.getLastLine());
+                    v.put("note", c.getNote());
+                    v.put("recordedAt", c.getRecordedAt());
+                    return v;
+                })
+                .toList();
+    }
+
+    private void checkpoint(CensusBatch batch, String phase, int lastLine, String note) {
+        em.persist(new CensusCheckpoint(batch.getRef(), phase, lastLine, note));
     }
 
     /**
@@ -905,7 +984,7 @@ public class CensusService {
             if (effective.isAfter(latestInvoiced)) {
                 return;
             }
-            LocalDate today = LocalDate.now();
+            LocalDate today = com.nsure.common.BusinessTime.today();
             if (effective.isBefore(today.minusDays(retroReviewDays))) {
                 holds.add("held for authorised review: backdated more than " + retroReviewDays + " days (demo review"
                         + " window)");

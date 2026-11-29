@@ -54,6 +54,23 @@ public class PlatformController {
         return platform.approveWording(ref, version);
     }
 
+    @PostMapping("/wordings/{ref}/versions/{version}/rejection")
+    public Map<String, Object> rejectWording(@PathVariable String ref, @PathVariable int version,
+            @RequestBody JsonNode body) {
+        return platform.rejectWording(ref, version, body);
+    }
+
+    /** NS-SH09A-001: the version of each wording that applies to a product, jurisdiction and language on a date. */
+    @GetMapping("/wordings/applicable")
+    public List<Map<String, Object>> applicableWordings(@org.springframework.web.bind.annotation.RequestParam(required = false) String product,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String jurisdiction,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String language,
+            @org.springframework.web.bind.annotation.RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate date) {
+        return platform.applicableWordings(product, jurisdiction, language, date);
+    }
+
     @GetMapping("/metrics")
     public List<Map<String, Object>> metrics() {
         return platform.metrics();

@@ -77,14 +77,14 @@ public class ProductTerms {
                 return pinned;
             }
         }
-        LocalDate on = policy.getCoverStartDate() != null ? policy.getCoverStartDate() : LocalDate.now();
+        LocalDate on = policy.getCoverStartDate() != null ? policy.getCoverStartDate() : com.nsure.common.BusinessTime.today();
         return inForce(policy.getProduct(), on);
     }
 
     /** Pins a new policy to the terms in force today. Called once, when the policy is first opened. */
     void pin(InsurancePolicy policy) {
         if (policy.getProductVersionId() == null) {
-            policy.pinProductVersion(inForce(policy.getProduct(), LocalDate.now()).getId());
+            policy.pinProductVersion(inForce(policy.getProduct(), com.nsure.common.BusinessTime.today()).getId());
         }
     }
 
@@ -119,7 +119,7 @@ public class ProductTerms {
         user.validateHasPermissionTo("UPDATE_PRODUCT");
         requireProduct(product);
         String reason = required(body, "reason", 500);
-        LocalDate effective = date(body, "effectiveFrom", LocalDate.now());
+        LocalDate effective = date(body, "effectiveFrom", com.nsure.common.BusinessTime.today());
         List<ProductVersion> versions = all(product);
         versions.stream().filter(ProductVersion::isPending).findFirst().ifPresent(pending -> {
             throw new ConflictException(pending.getLabel() + " is awaiting approval. Approve or reject it before"
@@ -151,7 +151,7 @@ public class ProductTerms {
         AppUser user = security.authenticatedUser();
         user.validateHasPermissionTo("ACTIVATE_PRODUCT");
         ProductVersion terms = pending(product, version, user);
-        if (terms.getEffectiveFrom().isBefore(LocalDate.now())) {
+        if (terms.getEffectiveFrom().isBefore(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException(terms.getLabel() + " was to start on " + terms.getEffectiveFrom()
                     + ", which has passed; policies issued since keep the earlier terms. Reject it and propose a"
                     + " version starting today or later.");
@@ -202,7 +202,7 @@ public class ProductTerms {
     }
 
     private void requireValidStart(String product, LocalDate effective) {
-        if (effective.isBefore(LocalDate.now())) {
+        if (effective.isBefore(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("New terms cannot start in the past: policies issued since then are"
                     + " already pinned to the terms they were sold under.");
         }
@@ -233,7 +233,7 @@ public class ProductTerms {
 
     /** Views newest first, each approved version with its last day of new business (inclusive). */
     private List<VersionView> views(List<ProductVersion> versions) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<ProductVersion> approved = versions.stream().filter(ProductVersion::isApproved).toList();
         Long inForce = approved.stream().filter(v -> !v.getEffectiveFrom().isAfter(today))
                 .max(Comparator.comparing(ProductVersion::getEffectiveFrom).thenComparingInt(ProductVersion::getVersionNo))
@@ -271,7 +271,7 @@ public class ProductTerms {
     private static String required(JsonNode body, String field, int max) {
         String value = body == null || !body.hasNonNull(field) ? null : body.get(field).asText().trim();
         if (value == null || value.isEmpty()) {
-            throw new IllegalArgumentException(field + " is required.");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required.");
         }
         if (value.length() > max) {
             throw new IllegalArgumentException(field + " must be at most " + max + " characters.");

@@ -41,6 +41,42 @@ public class SchemeMember {
     /** Statuses with a live episode: the member can leave or change salary, and counts as a scheme member. */
     public static final Set<String> ON_COVER = Set.of(ACTIVE, UNDERWRITING_PENDING, PARTIALLY_ACCEPTED, COVER_DEFERRED);
 
+    /**
+     * The member cover state machine (spec §09-MEMBER-COVER). Cover is created in force, pending underwriting or
+     * deferred; underwriting accepts in full or in part (in part only where the scheme permits partial cover) or
+     * declines; a scheme suspension suspends and reactivation restores the earlier state; leaving, closure, transfer
+     * or the cessation age ends the episode. Pending cover never counts as cover in force. Every status write on a
+     * saved member is checked against this table.
+     */
+    public static final com.nsure.common.lifecycle.Lifecycle LIFECYCLE = com.nsure.common.lifecycle.Lifecycle
+            .of("Member cover")
+            .initial(ACTIVE, UNDERWRITING_PENDING, COVER_DEFERRED)
+            .move("recalculate", ACTIVE, UNDERWRITING_PENDING, PARTIALLY_ACCEPTED, COVER_DEFERRED, DECLINED)
+            .move("refer", UNDERWRITING_PENDING, ACTIVE, PARTIALLY_ACCEPTED, COVER_DEFERRED, DECLINED)
+            .move("accept", ACTIVE, UNDERWRITING_PENDING)
+            .move("accept-in-part", PARTIALLY_ACCEPTED, UNDERWRITING_PENDING)
+            .move("decline", DECLINED, UNDERWRITING_PENDING)
+            .move("suspend", SUSPENDED, ACTIVE, UNDERWRITING_PENDING, PARTIALLY_ACCEPTED, COVER_DEFERRED)
+            .move("reactivate", ACTIVE, SUSPENDED)
+            .move("reactivate-pending", UNDERWRITING_PENDING, SUSPENDED)
+            .move("reactivate-partial", PARTIALLY_ACCEPTED, SUSPENDED)
+            .move("reactivate-deferred", COVER_DEFERRED, SUSPENDED)
+            .move("cease", CEASED, ACTIVE, UNDERWRITING_PENDING, PARTIALLY_ACCEPTED, COVER_DEFERRED, SUSPENDED,
+                    DECLINED)
+            .build();
+
+    /** Writes a status through {@link #LIFECYCLE}; a member not yet saved may only be created in a creation state. */
+    private void moveTo(String to) {
+        if (id == null) {
+            if (!LIFECYCLE.initial().contains(to)) {
+                throw new com.nsure.common.lifecycle.IllegalTransitionException("Member cover", memberKey, null, to);
+            }
+        } else {
+            LIFECYCLE.check(memberKey, status, to);
+        }
+        this.status = to;
+    }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -171,7 +207,7 @@ public class SchemeMember {
             // AT-GL03-02, deferred-cover path: nothing in force or pending until the member is back at work.
             applyCover(category.coverFor(salary, joinDate), BigDecimal.ZERO.setScale(2));
             this.pendingCover = BigDecimal.ZERO.setScale(2);
-            this.status = COVER_DEFERRED;
+            moveTo(COVER_DEFERRED);
         } else if (withholdFreeCover) {
             applyCover(category.coverFor(salary, joinDate), BigDecimal.ZERO.setScale(2));
         } else if (!scheme.isPartialCoverAllowed() && pendingCover.signum() > 0) {
@@ -253,7 +289,7 @@ public class SchemeMember {
         this.requestedCover = requested;
         this.acceptedCover = requested.min(ceiling);
         this.pendingCover = requested.subtract(acceptedCover);
-        this.status = pendingCover.signum() > 0 ? UNDERWRITING_PENDING : ACTIVE;
+        moveTo(pendingCover.signum() > 0 ? UNDERWRITING_PENDING : ACTIVE);
         this.updatedAt = LocalDateTime.now();
     }
 
@@ -332,7 +368,7 @@ public class SchemeMember {
     /** Suspends cover from the given day with the scheme; the status before it is kept for reactivation. */
     void suspend(LocalDate from) {
         this.statusBeforeSuspension = status;
-        this.status = SUSPENDED;
+        moveTo(SUSPENDED);
         this.suspendedFrom = from;
         this.suspendedUntil = null;
         this.updatedAt = LocalDateTime.now();
@@ -340,7 +376,7 @@ public class SchemeMember {
 
     /** Cover resumes on the given day, in the status the member had before the suspension. */
     void reactivate(LocalDate on) {
-        this.status = statusBeforeSuspension == null ? ACTIVE : statusBeforeSuspension;
+        moveTo(statusBeforeSuspension == null ? ACTIVE : statusBeforeSuspension);
         this.statusBeforeSuspension = null;
         LocalDate last = on.minusDays(1);
         this.suspendedUntil = suspendedFrom != null && last.isBefore(suspendedFrom) ? suspendedFrom.minusDays(1) : last;
@@ -360,23 +396,29 @@ public class SchemeMember {
     void cease(LocalDate exitDate) {
         this.exitDate = exitDate;
         this.pendingCover = BigDecimal.ZERO.setScale(2);
-        this.status = CEASED;
+        moveTo(CEASED);
         this.updatedAt = LocalDateTime.now();
     }
 
     /** Underwriter accepts the pending cover in full or in part (never more than requested). */
     void accept(BigDecimal amount, String reason, String actor) {
+        if (amount.compareTo(requestedCover) < 0 && amount.compareTo(acceptedCover) > 0
+                && !scheme.isPartialCoverAllowed()) {
+            // §09-MEMBER-COVER: partial acceptance only where the scheme's terms permit it.
+            throw new IllegalArgumentException("Scheme " + scheme.getRef() + " does not permit partial cover: accept the"
+                    + " full " + requestedCover.toPlainString() + " or decline the increase.");
+        }
         this.underwrittenCover = amount;
         this.acceptedCover = amount;
         this.pendingCover = BigDecimal.ZERO.setScale(2);
-        this.status = amount.compareTo(requestedCover) >= 0 ? ACTIVE : PARTIALLY_ACCEPTED;
+        moveTo(amount.compareTo(requestedCover) >= 0 ? ACTIVE : PARTIALLY_ACCEPTED);
         decided("ACCEPT", reason, actor);
     }
 
     /** Underwriter declines the pending excess; the free-cover portion stays in force. */
     void decline(String reason, String actor) {
         this.pendingCover = BigDecimal.ZERO.setScale(2);
-        this.status = acceptedCover.signum() > 0 ? PARTIALLY_ACCEPTED : DECLINED;
+        moveTo(acceptedCover.signum() > 0 ? PARTIALLY_ACCEPTED : DECLINED);
         decided("DECLINE", reason, actor);
     }
 

@@ -3,7 +3,9 @@ package com.nsure.integration;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -16,6 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class Outbox {
+
+    /** NS-API-003: identity numbers and dates of birth are not stored on the bus. Names stay for letters. */
+    private static final Set<String> IDENTITY = Set.of("poiNumber", "nationalId", "dateOfBirth", "idNumber",
+            "password", "date_of_birth");
 
     private final EntityManager em;
     private final ObjectMapper mapper;
@@ -40,9 +46,17 @@ public class Outbox {
     @Transactional(propagation = Propagation.MANDATORY)
     public OutboxEvent publish(String eventType, String aggregateRef, Map<String, ?> data, String actor,
             String correlationId) {
+        Map<String, Object> stored = new LinkedHashMap<>();
+        if (data != null) {
+            data.forEach((key, value) -> {
+                if (!IDENTITY.contains(key)) {
+                    stored.put(key, value);
+                }
+            });
+        }
         String payload;
         try {
-            payload = mapper.writeValueAsString(data);
+            payload = mapper.writeValueAsString(stored);
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Event " + eventType + " could not be serialised", ex);
         }

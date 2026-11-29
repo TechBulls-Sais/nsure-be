@@ -25,6 +25,28 @@ public class SalesAuthority {
         this.blocking = DistributionService.statuses(blocking);
     }
 
+    /**
+     * NS-SH06-001: as {@link #problem(String, String)}, and the active agreement must also cover the sales channel
+     * (an agreement listing no channels covers every channel).
+     */
+    public String problem(String intermediaryCode, String product, String channel) {
+        String problem = problem(intermediaryCode, product);
+        if (problem != null || channel == null || channel.isBlank() || intermediaryCode == null
+                || intermediaryCode.isBlank()) {
+            return problem;
+        }
+        Intermediary intermediary = em.createQuery("select i from Intermediary i where i.ref = :ref", Intermediary.class)
+                .setParameter("ref", intermediaryCode.trim()).getResultStream().findFirst().orElse(null);
+        Agreement agreement = intermediary == null ? null
+                : CommissionEventHandler.activeAgreement(em, intermediary, com.nsure.common.BusinessTime.today())
+                        .orElse(null);
+        if (agreement != null && !agreement.coversChannel(channel)) {
+            return "Agreement " + agreement.getRef() + " of " + intermediary.getName() + " does not cover the "
+                    + channel.trim().toUpperCase(Locale.ROOT) + " channel (it covers " + agreement.getChannels() + ").";
+        }
+        return null;
+    }
+
     /** Null when the intermediary may sell the product today; otherwise why not. */
     public String problem(String intermediaryCode, String product) {
         if (intermediaryCode == null || intermediaryCode.isBlank()) {
@@ -40,7 +62,7 @@ public class SalesAuthority {
                     + (intermediary.getStatusReason() == null ? "" : " (" + intermediary.getStatusReason() + ")")
                     + "; they cannot sell new business.";
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         if (intermediary.getAppointmentExpiry().isBefore(today)) {
             return intermediary.getName() + "'s appointment expired on " + intermediary.getAppointmentExpiry()
                     + "; they cannot sell new business.";

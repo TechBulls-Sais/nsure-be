@@ -20,6 +20,8 @@ final class MessagePurposes {
     static final String EVIDENCE_REQUEST = "EVIDENCE_REQUEST";
     static final String COMMISSION_STATEMENT = "COMMISSION_STATEMENT";
     static final String LENDER_NOTICE = "LENDER_NOTICE";
+    static final String LAPSE_NOTICE = "LAPSE_NOTICE";
+    static final String RENEWAL_NOTICE = "RENEWAL_NOTICE";
 
     /** Words that name a marketing purpose; refused for templates. */
     static final Set<String> PROMOTIONAL = Set.of("PROMOTIONAL", "MARKETING", "CAMPAIGN");
@@ -28,6 +30,8 @@ final class MessagePurposes {
             Map.entry(Events.EVIDENCE_REQUESTED, EVIDENCE_REQUEST),
             Map.entry(Events.COMMISSION_PAID, COMMISSION_STATEMENT),
             Map.entry(Events.LOAN_DISBURSED, LENDER_NOTICE),
+            Map.entry(Events.COVER_LAPSED, LAPSE_NOTICE),
+            Map.entry(Events.SCHEME_RENEWED, RENEWAL_NOTICE),
             Map.entry(Events.POLICY_ISSUED, POLICY_ISSUANCE),
             Map.entry(Events.PREMIUM_RECEIVED, PAYMENT_CONFIRMATION),
             Map.entry(Events.PREMIUM_DUE_REMINDER, PREMIUM_REMINDER),

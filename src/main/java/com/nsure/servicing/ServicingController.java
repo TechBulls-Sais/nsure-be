@@ -60,6 +60,11 @@ public class ServicingController {
         return servicing.reinstatements();
     }
 
+    @PostMapping("/policies/{ref}/reinstatement-request")
+    public ServicingViews.PolicyView requestReinstatement(@PathVariable String ref, @RequestBody JsonNode body) {
+        return servicing.requestReinstatement(ref, body);
+    }
+
     /** {approve, note} */
     @PostMapping("/policies/{ref}/reinstatement")
     public ServicingViews.PolicyView decideReinstatement(@PathVariable String ref, @RequestBody JsonNode body) {

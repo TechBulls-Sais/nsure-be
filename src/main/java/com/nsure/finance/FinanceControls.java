@@ -90,7 +90,7 @@ public class FinanceControls {
         LocalDate date;
         try {
             date = body.hasNonNull("accountingDate") ? LocalDate.parse(body.get("accountingDate").asText())
-                    : LocalDate.now();
+                    : com.nsure.common.BusinessTime.today();
         } catch (DateTimeParseException ex) {
             throw new IllegalArgumentException("accountingDate must be yyyy-MM-dd.");
         }
@@ -245,11 +245,11 @@ public class FinanceControls {
                 if (line.amount().compareTo(outstanding) == 0) {
                     // Settles the instalment: the premium is collected and cover follows, as for any payment.
                     policies.pay(line.policyRef(), "Bank EFT", "suspense:" + checker.getUsername());
-                    done.add(line.policyRef() + " BWP " + line.amount().toPlainString() + " (instalment settled)");
+                    done.add(line.policyRef() + " " + com.nsure.common.InsurerCurrency.code() + " " + line.amount().toPlainString() + " (instalment settled)");
                 } else {
                     billing.applyPart(policy, period.start(), period.end(), period.purpose(), "SUS-" + receipt.getId(),
                             line.amount(), checker.getUsername());
-                    done.add(line.policyRef() + " BWP " + line.amount().toPlainString() + " (part payment)");
+                    done.add(line.policyRef() + " " + com.nsure.common.InsurerCurrency.code() + " " + line.amount().toPlainString() + " (part payment)");
                 }
                 applied = applied.add(line.amount());
             }
@@ -260,7 +260,7 @@ public class FinanceControls {
                 receipt.cleared(InboundMessage.APPLIED, lines.get(0).policyRef(), "Allocated from suspense: "
                         + String.join("; ", done) + " · " + receipt.getClearanceReason(), checker.getUsername());
             } else {
-                receipt.partlyApplied(applied, "Applied " + String.join("; ", done) + " · BWP " + left.toPlainString()
+                receipt.partlyApplied(applied, "Applied " + String.join("; ", done) + " · " + com.nsure.common.InsurerCurrency.code() + " " + left.toPlainString()
                         + " still unapplied");
             }
             data.put("amount", applied.toPlainString());
@@ -333,8 +333,8 @@ public class FinanceControls {
         InsurancePolicy policy = payablePolicy(policyRef);
         BigDecimal due = billing.outstandingFor(policy, policies.nextPeriod(policy).start());
         if (due.compareTo(amount) != 0) {
-            throw new IllegalArgumentException("BWP " + amount.toPlainString() + " does not pay the premium of "
-                    + policyRef + " (BWP " + due.toPlainString() + "). Split it or refund it instead.");
+            throw new IllegalArgumentException("" + com.nsure.common.InsurerCurrency.code() + " " + amount.toPlainString() + " does not pay the premium of "
+                    + policyRef + " (" + com.nsure.common.InsurerCurrency.code() + " " + due.toPlainString() + "). Split it or refund it instead.");
         }
     }
 
@@ -352,14 +352,14 @@ public class FinanceControls {
             InsurancePolicy policy = payablePolicy(line.policyRef());
             BigDecimal due = billing.outstandingFor(policy, policies.nextPeriod(policy).start());
             if (line.amount().compareTo(due) > 0) {
-                throw new IllegalArgumentException("BWP " + line.amount().toPlainString() + " is more than the BWP "
+                throw new IllegalArgumentException("" + com.nsure.common.InsurerCurrency.code() + " " + line.amount().toPlainString() + " is more than the " + com.nsure.common.InsurerCurrency.code() + " "
                         + due.toPlainString() + " due on " + line.policyRef() + ".");
             }
             total = total.add(line.amount());
         }
         if (total.compareTo(unapplied) > 0) {
-            throw new IllegalArgumentException("The allocations total BWP " + total.toPlainString()
-                    + " but only BWP " + unapplied.toPlainString() + " of this receipt is unapplied.");
+            throw new IllegalArgumentException("The allocations total " + com.nsure.common.InsurerCurrency.code() + " " + total.toPlainString()
+                    + " but only " + com.nsure.common.InsurerCurrency.code() + " " + unapplied.toPlainString() + " of this receipt is unapplied.");
         }
     }
 
@@ -452,7 +452,7 @@ public class FinanceControls {
     private static String required(JsonNode body, String field, int min, int max) {
         String value = body == null || !body.hasNonNull(field) ? "" : body.get(field).asText().trim();
         if (value.length() < min || value.length() > max) {
-            throw new IllegalArgumentException(field + " is required (" + min + " to " + max + " characters).");
+            throw new com.nsure.common.exception.InvalidFieldException(field, field + " is required (" + min + " to " + max + " characters).");
         }
         return value;
     }

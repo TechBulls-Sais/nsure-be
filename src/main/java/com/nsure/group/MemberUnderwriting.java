@@ -167,7 +167,7 @@ public class MemberUnderwriting {
         String status = senior ? MemberDecision.AWAITING_AUTHORITY : modified ? MemberDecision.OFFERED : MemberDecision.FINAL;
         for (MemberDecision r : rows) {
             r.status = status;
-            r.offerExpiresOn = MemberDecision.OFFERED.equals(status) ? LocalDate.now().plusDays(offerDays) : null;
+            r.offerExpiresOn = MemberDecision.OFFERED.equals(status) ? com.nsure.common.BusinessTime.today().plusDays(offerDays) : null;
             em.persist(r);
         }
         audit.record(user.getUsername(), "Member underwriting decision", "SchemeMember", member.getMemberKey(),
@@ -203,7 +203,7 @@ public class MemberUnderwriting {
             r.authorisedBy = user.getUsername();
             r.authorisedAt = LocalDateTime.now();
             r.status = !approve ? MemberDecision.REJECTED : modified ? MemberDecision.OFFERED : MemberDecision.FINAL;
-            r.offerExpiresOn = MemberDecision.OFFERED.equals(r.status) ? LocalDate.now().plusDays(offerDays) : null;
+            r.offerExpiresOn = MemberDecision.OFFERED.equals(r.status) ? com.nsure.common.BusinessTime.today().plusDays(offerDays) : null;
         }
         audit.record(user.getUsername(), approve ? "Member decision authorised" : "Member decision rejected",
                 "SchemeMember", member.getMemberKey(), note);
@@ -224,7 +224,7 @@ public class MemberUnderwriting {
         if (rows.isEmpty()) {
             throw new ConflictException("Member " + member.getMemberKey() + " has no offer waiting for an answer.");
         }
-        if (rows.get(0).offerExpiresOn != null && rows.get(0).offerExpiresOn.isBefore(LocalDate.now())) {
+        if (rows.get(0).offerExpiresOn != null && rows.get(0).offerExpiresOn.isBefore(com.nsure.common.BusinessTime.today())) {
             expire(rows, member, user.getUsername());
             throw new ConflictException("The offer expired on " + rows.get(0).offerExpiresOn + "; a new decision is needed.");
         }
@@ -301,7 +301,7 @@ public class MemberUnderwriting {
     public int expireOffers() {
         List<MemberDecision> due = em.createQuery("select d from GroupMemberDecision d join fetch d.member"
                 + " where d.status = :offered and d.offerExpiresOn < :today", MemberDecision.class)
-                .setParameter("offered", MemberDecision.OFFERED).setParameter("today", LocalDate.now()).getResultList();
+                .setParameter("offered", MemberDecision.OFFERED).setParameter("today", com.nsure.common.BusinessTime.today()).getResultList();
         Map<Long, List<MemberDecision>> byMember = new LinkedHashMap<>();
         due.forEach(d -> byMember.computeIfAbsent(d.member.getId(), k -> new ArrayList<>()).add(d));
         byMember.values().forEach(rows -> expire(rows, rows.get(0).member, "system"));
@@ -329,7 +329,7 @@ public class MemberUnderwriting {
         data.put("schemeRef", member.getScheme().getRef());
         data.put("memberKey", member.getMemberKey());
         data.put("memberId", member.getId());
-        data.put("expiredOn", rows.get(0).offerExpiresOn == null ? LocalDate.now().toString()
+        data.put("expiredOn", rows.get(0).offerExpiresOn == null ? com.nsure.common.BusinessTime.today().toString()
                 : rows.get(0).offerExpiresOn.toString());
         data.put("pendingCover", member.getPendingCover().toPlainString());
         records.publish(Events.MEMBER_DECISION_EXPIRED, member.getMemberKey(), data, actor);
@@ -381,9 +381,9 @@ public class MemberUnderwriting {
         if (MemberEvidence.WAIVED.equals(status) && note == null) {
             throw new IllegalArgumentException("Please give the reason for waiving the requirement");
         }
-        LocalDate received = GroupRecords.text(body, "receivedOn") == null ? LocalDate.now()
+        LocalDate received = GroupRecords.text(body, "receivedOn") == null ? com.nsure.common.BusinessTime.today()
                 : GroupRecords.date(body, "receivedOn", "Received on");
-        if (received.isAfter(LocalDate.now())) {
+        if (received.isAfter(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("Evidence cannot be received in the future");
         }
         e.status = status;
@@ -576,12 +576,54 @@ public class MemberUnderwriting {
                 .map(e -> label(e.requirement)).toList();
     }
 
+    /**
+     * §09-MEMBER-COVER per-benefit state: each benefit the member's category has, with its own cover state from that
+     * benefit's latest underwriting decision. Membership states apply to every benefit (Ended, Suspended, and
+     * EligibilityPending while cover is deferred for not being actively at work); pending cover is never shown as in
+     * force.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> benefitCover(Long memberId) {
+        security.authenticatedUser().validateHasPermissionTo("READ_SCHEME");
+        SchemeMember m = member(memberId);
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (String benefit : schemeBenefits(m)) {
+            MemberDecision latest = em.createQuery("select d from GroupMemberDecision d where d.member = :m and"
+                            + " d.benefitType = :b order by d.id desc", MemberDecision.class)
+                    .setParameter("m", m).setParameter("b", benefit).setMaxResults(1).getResultStream().findFirst()
+                    .orElse(null);
+            String state;
+            if (SchemeMember.CEASED.equals(m.getStatus())) {
+                state = "ENDED";
+            } else if (SchemeMember.SUSPENDED.equals(m.getStatus())) {
+                state = "SUSPENDED";
+            } else if (SchemeMember.COVER_DEFERRED.equals(m.getStatus())) {
+                state = "ELIGIBILITY_PENDING";
+            } else if (latest != null) {
+                state = "DECLINE".equals(latest.decision) ? "DECLINED"
+                        : latest.acceptedAmount != null && latest.requestedAmount != null
+                                && latest.acceptedAmount.compareTo(latest.requestedAmount) < 0 ? "PARTIALLY_ACCEPTED"
+                                : "IN_FORCE";
+            } else {
+                state = GroupRecords.coverStatus(m);
+            }
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("benefitType", benefit);
+            row.put("state", state);
+            row.put("decision", latest == null ? null : latest.decision);
+            row.put("acceptedAmount", latest == null ? m.getAcceptedCover() : latest.acceptedAmount);
+            row.put("decidedOn", latest == null ? null : latest.effectiveDate);
+            out.add(row);
+        }
+        return out;
+    }
+
     /** The scheme benefits the member's category has (a category may leave one out). */
     private List<String> schemeBenefits(SchemeMember m) {
         List<String> all = em.createQuery("select b.benefitType from SchemeBenefit b where b.schemeRef = :r"
                 + " order by b.benefitType", String.class).setParameter("r", m.getScheme().getRef()).getResultList();
         return (all.isEmpty() ? List.of("GLA") : all).stream()
-                .filter(t -> benefitRules.included(m.getScheme().getRef(), m.getCategory().getCode(), t, LocalDate.now()))
+                .filter(t -> benefitRules.included(m.getScheme().getRef(), m.getCategory().getCode(), t, com.nsure.common.BusinessTime.today()))
                 .toList();
     }
 
@@ -604,9 +646,9 @@ public class MemberUnderwriting {
     }
 
     private static LocalDate effectiveDate(JsonNode body, SchemeMember m) {
-        LocalDate d = GroupRecords.text(body, "effectiveDate") == null ? LocalDate.now()
+        LocalDate d = GroupRecords.text(body, "effectiveDate") == null ? com.nsure.common.BusinessTime.today()
                 : GroupRecords.date(body, "effectiveDate", "Effective date");
-        if (d.isAfter(LocalDate.now())) {
+        if (d.isAfter(com.nsure.common.BusinessTime.today())) {
             throw new IllegalArgumentException("The effective date cannot be in the future");
         }
         if (d.isBefore(m.getJoinDate())) {

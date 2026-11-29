@@ -65,8 +65,12 @@ public class ServicingService {
     public static final String REPLACE_LIFE = "REPLACE_LIFE";
     /** NS-IL03-002: the policyholder's contact details (email, mobile) changed as an effective-dated endorsement. */
     public static final String CONTACT = "CONTACT";
+    /** NS-IL03-002: a rider added through the endorsement flow. */
+    public static final String RIDER = "RIDER";
+    /** NS-IL03-002: a beneficiary change kept as an endorsement, optionally linked to a party. */
+    public static final String BENEFICIARY = "BENEFICIARY";
     static final List<String> TYPES = List.of(PAYER, OWNERSHIP, SUM_ASSURED, FREQUENCY, ADD_LIFE, REMOVE_LIFE,
-            REPLACE_LIFE, CONTACT);
+            REPLACE_LIFE, CONTACT, RIDER, BENEFICIARY);
 
     static final String APPLIED = "APPLIED";
     static final String PENDING_APPROVAL = "PENDING_APPROVAL";
@@ -189,7 +193,7 @@ public class ServicingService {
      */
     @Transactional
     public ServicingViews.RunResult endCoverAtTerm(String actor) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<String> ended = new ArrayList<>();
         for (InsurancePolicy policy : em.createQuery("select p from InsurancePolicy p where p.coverEndDate is not null"
                         + " and p.coverEndDate < :today and p.status in :live", InsurancePolicy.class)
@@ -257,11 +261,16 @@ public class ServicingService {
         BigDecimal policyLimit = policy.getAmount().max(livesTotal);
 
         ServicingRule rule = servicingRule(policy.getProduct());
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         LocalDate horizon = today.plusDays(rule.reviewLeadDays);
         List<String> policyWarnings = new ArrayList<>();
         if (policyLimit.subtract(policyUsed).signum() <= 0 && policyUsed.signum() > 0) {
             policyWarnings.add("The policy's aggregate benefit limit is used up.");
+        }
+        if (!agesConfigured(rule)) {
+            // NS-IL04-002: no invented ages; the roster says so instead of reviewing against a guess.
+            policyWarnings.add("No child review or cover cessation age is configured for " + policy.getProduct()
+                    + ", so age reviews are not raised. Configure the product's servicing rule.");
         }
         List<com.nsure.rating.RateTableViews.LifeRule> planRules = List.of();
         if (policy.getTier() != null) {
@@ -308,7 +317,7 @@ public class ServicingService {
                 if (lifeUsed.signum() > 0 && limit.subtract(lifeUsed).signum() <= 0) {
                     warnings.add("Benefit limit used up.");
                 }
-                if (life.getDateOfBirth() != null) {
+                if (life.getDateOfBirth() != null && agesConfigured(rule)) {
                     boolean child = life.getLifeType() != null
                             && life.getLifeType().toLowerCase(Locale.ROOT).contains("child");
                     if (child) {
@@ -523,7 +532,7 @@ public class ServicingService {
         if (!TYPES.contains(type)) {
             throw new IllegalArgumentException("type must be one of " + String.join(", ", TYPES) + ".");
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         LocalDate effective = optional(body, "effectiveDate") == null ? today : LocalDate.parse(optional(body, "effectiveDate"));
         boolean backdated = effective.isBefore(today);
         ServicingRule rule = servicingRule(policy.getProduct());
@@ -654,6 +663,36 @@ public class ServicingService {
                 after = "Premium paid " + label(frequency) + ": " + Money.text(modal(oldPremium, frequency));
                 changes.put("frequency", frequency);
             }
+            case RIDER -> {
+                String code = required(body, "riderCode", 40).toUpperCase(Locale.ROOT);
+                BigDecimal riderPremium = Money.of(new BigDecimal(required(body, "monthlyPremium", 20)));
+                if (riderPremium.signum() <= 0) {
+                    throw new IllegalArgumentException("A rider premium must be above zero.");
+                }
+                newPremium = oldPremium.add(riderPremium);
+                before = "Premium " + Money.text(oldPremium);
+                after = "Adds rider " + code + " for " + Money.text(riderPremium) + " a month";
+                changes.put("riderCode", code).put("monthlyPremium", riderPremium.toPlainString());
+                if (body.hasNonNull("coverAmount") && !body.get("coverAmount").asText().isBlank()) {
+                    changes.put("coverAmount", Money.of(new BigDecimal(body.get("coverAmount").asText().trim()))
+                            .toPlainString());
+                }
+                riskIncrease = true;
+            }
+            case BENEFICIARY -> {
+                String name = required(body, "fullName", 200);
+                String relationship = required(body, "relationship", 80);
+                String party = optional(body, "partyRef");
+                if (party != null) {
+                    customer(party);
+                    changes.put("partyRef", party.trim().toUpperCase(Locale.ROOT));
+                }
+                before = "Beneficiaries as they stand";
+                after = "Adds " + name + " (" + relationship + ")"
+                        + (party == null ? "" : " linked to party " + party.trim().toUpperCase(Locale.ROOT));
+                changes.put("fullName", name).put("relationship", relationship);
+                changes.put("primary", body.path("primary").asBoolean(false));
+            }
             case ADD_LIFE -> {
                 RateTableService.PricedLife line = priceNewLife(policy, body, null, effective);
                 newPremium = oldPremium.add(line.monthlyPremium());
@@ -749,6 +788,17 @@ public class ServicingService {
                 addLife(policy, changes, null, e.effectiveDate, actor);
                 policy.setPremium(e.newPremium);
             }
+            case RIDER -> {
+                policy.setPremium(e.newPremium);
+                BigDecimal cover = changes.hasNonNull("coverAmount")
+                        ? new BigDecimal(changes.get("coverAmount").asText()) : null;
+                em.persist(new PolicyRider(policy.getRef(), changes.path("riderCode").asText(),
+                        new BigDecimal(changes.path("monthlyPremium").asText()), cover, e.effectiveDate, e.ref));
+            }
+            case BENEFICIARY -> workflow.addBeneficiary(policy.getRef(), new PolicyWorkflow.BeneficiaryInput(
+                    changes.path("fullName").asText(), changes.path("relationship").asText(), null, null, null, null,
+                    changes.path("primary").asBoolean(false),
+                    changes.hasNonNull("partyRef") ? changes.get("partyRef").asText() : null), actor);
             case REMOVE_LIFE -> {
                 ceaseLife(policy, life(policy, changes.path("lifeId").asLong()), e.effectiveDate, e.reason, actor);
                 policy.setPremium(e.newPremium);
@@ -950,7 +1000,7 @@ public class ServicingService {
             return;
         }
         LocalDate on = policy.getTerminatedOn() != null ? policy.getTerminatedOn()
-                : endedOn != null && !"null".equals(endedOn) ? LocalDate.parse(endedOn) : LocalDate.now();
+                : endedOn != null && !"null".equals(endedOn) ? LocalDate.parse(endedOn) : com.nsure.common.BusinessTime.today();
         String reason = "Policy ended: " + (cause == null ? policy.getStatus()
                 : cause.charAt(0) + cause.substring(1).toLowerCase(Locale.ROOT).replace('_', ' '));
         for (PolicyLifeCover life : lives(policy)) {
@@ -975,7 +1025,7 @@ public class ServicingService {
     @Transactional
     public ServicingViews.RunResult runLifeReviews(String actor) {
         List<String> created = new ArrayList<>();
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         for (LifeReview r : em.createQuery("select r from LifeReview r where r.status = 'OPEN'"
                 + " and r.reviewType = 'AGE_CESSATION' and r.dueDate < :today", LifeReview.class)
                 .setParameter("today", today).getResultList()) {
@@ -999,6 +1049,9 @@ public class ServicingService {
                 continue;
             }
             ServicingRule rule = servicingRule(policy.getProduct());
+            if (!agesConfigured(rule)) {
+                continue; // NS-IL04-002: no configured ages, no review against an invented one
+            }
             LocalDate horizon = today.plusDays(rule.reviewLeadDays);
             boolean child = life.getLifeType() != null && life.getLifeType().toLowerCase(Locale.ROOT).contains("child");
             if (child) {
@@ -1068,7 +1121,7 @@ public class ServicingService {
                 if (life.isMainInsured()) {
                     throw new IllegalArgumentException("The main insured's cover ends by terminating the policy.");
                 }
-                LocalDate on = r.dueDate.isAfter(LocalDate.now()) ? r.dueDate : LocalDate.now();
+                LocalDate on = r.dueDate.isAfter(com.nsure.common.BusinessTime.today()) ? r.dueDate : com.nsure.common.BusinessTime.today();
                 ceaseLife(policy, life, on, "Age review: " + note, user.getUsername());
                 policy.setPremium(Money.of(policy.getPremium().subtract(life.getMonthlyPremium()).max(BigDecimal.ZERO)));
                 history.record(WorkflowHistory.POLICY, policy.getRef(), policy.getCustomerName(), "Life Ceased",
@@ -1104,7 +1157,7 @@ public class ServicingService {
     /** Raises every benefit that has fallen due by today; also run daily by {@link ServicingJobs} (NS-IL03-005). */
     @Transactional
     public ServicingViews.RunResult runBenefits(String actor) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<String> created = new ArrayList<>();
         for (InsurancePolicy policy : em.createQuery("select p from InsurancePolicy p where p.status in :s"
                 + " and p.coverStartDate is not null", InsurancePolicy.class)
@@ -1149,7 +1202,7 @@ public class ServicingService {
         if (approve && SURRENDER.equals(b.benefitType)) {
             // The contract ends when its surrender is approved; the value is then paid like any other benefit.
             workflow.terminate(b.policyRef, "SURRENDER", "Surrendered for " + Money.text(b.amount) + " (" + ref + ")",
-                    LocalDate.now(), user.getUsername());
+                    com.nsure.common.BusinessTime.today(), user.getUsername());
         }
         audit.record(user.getUsername(), "Benefit " + b.status.toLowerCase(Locale.ROOT), "Policy", b.policyRef,
                 ref + " " + b.benefitType + " " + Money.text(b.amount) + ": " + note);
@@ -1184,7 +1237,7 @@ public class ServicingService {
                         + ref + ", " + b.paymentReference + ")", user.getUsername());
         if (Set.of(RETURN_OF_PREMIUM, MATURITY).contains(b.benefitType) && IN_FORCE.contains(policy.getStatus())) {
             workflow.terminate(b.policyRef, "MATURITY", label(b.benefitType) + " paid at the end of the term (" + ref
-                    + ")", LocalDate.now(), user.getUsername());
+                    + ")", com.nsure.common.BusinessTime.today(), user.getUsername());
         }
         return benefitView(b);
     }
@@ -1208,7 +1261,7 @@ public class ServicingService {
                 .setParameter("ref", policyRef).getSingleResult() > 0) {
             throw new ConflictException(policyRef + " already has a surrender in progress.");
         }
-        BenefitEvent b = benefitEvent(policy, SURRENDER, LocalDate.now(), quote.value(), quote.basis()
+        BenefitEvent b = benefitEvent(policy, SURRENDER, com.nsure.common.BusinessTime.today(), quote.value(), quote.basis()
                 + " Requested: " + reason);
         publishDue(b, user.getUsername());
         return benefitView(b);
@@ -1241,7 +1294,7 @@ public class ServicingService {
         history.record(WorkflowHistory.POLICY, policyRef, policy.getCustomerName(), "Made Paid-up", policy.getStatus(),
                 policy.getStatus(), "Premiums stop; sum assured reduced from " + Money.text(before) + " to "
                         + Money.text(reduced) + " (" + months + " of " + termMonths + " months paid): " + reason,
-                user.getUsername(), LocalDate.now());
+                user.getUsername(), com.nsure.common.BusinessTime.today());
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("policyRef", policyRef);
         data.put("endorsementType", PAID_UP);
@@ -1288,7 +1341,7 @@ public class ServicingService {
     private List<ServicingViews.ScheduledBenefit> scheduleUpTo(InsurancePolicy policy, List<BenefitRule> rules,
             LocalDate asOf, boolean dueOnly) {
         LocalDate start = policy.getCoverStartDate();
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         List<ServicingViews.ScheduledBenefit> out = new ArrayList<>();
         for (BenefitRule rule : rules) {
             if (CASHBACK.equals(rule.benefitType) && rule.intervalMonths != null && rule.premiumMultiple != null) {
@@ -1376,6 +1429,16 @@ public class ServicingService {
                 .map(this::policyView).toList();
     }
 
+    /** §09-POLICY {reason, healthDeclaration}: asks to reinstate a lapsed policy; someone else decides it. */
+    @Transactional
+    public ServicingViews.PolicyView requestReinstatement(String policyRef, JsonNode body) {
+        AppUser user = user("MANAGE_SERVICING");
+        String reason = body == null || !body.hasNonNull("reason") ? null : body.get("reason").asText();
+        InsurancePolicy policy = workflow.requestReinstatement(policyRef, reason,
+                body != null && body.path("healthDeclaration").asBoolean(false), user.getUsername());
+        return policyView(policy);
+    }
+
     /** {approve true|false, note} */
     @Transactional
     public ServicingViews.PolicyView decideReinstatement(String policyRef, JsonNode body) {
@@ -1400,7 +1463,7 @@ public class ServicingService {
                     + " and surrender have their own processes.");
         }
         String note = required(body, "note", 400);
-        LocalDate on = optional(body, "effectiveDate") == null ? LocalDate.now()
+        LocalDate on = optional(body, "effectiveDate") == null ? com.nsure.common.BusinessTime.today()
                 : LocalDate.parse(optional(body, "effectiveDate"));
         // A cancellation goes through the cancellation process: cooling-off is flagged, PolicyCancelled is published,
         // and cover runs to the end of today.
@@ -1585,7 +1648,7 @@ public class ServicingService {
 
     private long monthsInForce(InsurancePolicy policy) {
         return policy.getCoverStartDate() == null ? 0
-                : ChronoUnit.MONTHS.between(policy.getCoverStartDate(), LocalDate.now());
+                : ChronoUnit.MONTHS.between(policy.getCoverStartDate(), com.nsure.common.BusinessTime.today());
     }
 
     /** {count, total} of premiums received and not reversed. */
@@ -1648,13 +1711,20 @@ public class ServicingService {
     private ServicingRule servicingRule(String product) {
         return em.createQuery("select r from ServicingRule r where r.product = :p", ServicingRule.class)
                 .setParameter("p", product).getResultStream().findFirst().orElseGet(() -> {
+                    // NS-IL04-002: without a configured rule there are no ages (0 = not configured); the spec forbids
+                    // invented age defaults, so nothing is reviewed or ceased against a guess.
                     ServicingRule fallback = new ServicingRule();
                     fallback.product = product;
                     fallback.maxBackdateDays = 90;
-                    fallback.childReviewAge = 21;
-                    fallback.maxCoverAge = 70;
+                    fallback.childReviewAge = 0;
+                    fallback.maxCoverAge = 0;
                     return fallback;
                 });
+    }
+
+    /** True when the product's servicing rule states its child review and cover cessation ages. */
+    static boolean agesConfigured(ServicingRule rule) {
+        return rule.childReviewAge > 0 && rule.maxCoverAge > 0;
     }
 
     private BenefitEvent benefit(String ref) {
@@ -1677,7 +1747,7 @@ public class ServicingService {
     }
 
     private ServicingViews.PolicyView policyView(InsurancePolicy p) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = com.nsure.common.BusinessTime.today();
         String status = p.getStatus();
         String cover = PolicyWorkflow.ACTIVE.equals(status) ? "In cover"
                 : PolicyWorkflow.GRACE.equals(status) ? "In cover (grace)"
@@ -1712,7 +1782,7 @@ public class ServicingService {
     private ServicingViews.LifeView lifeView(PolicyLifeCover l) {
         return new ServicingViews.LifeView(l.getId(), l.getFullName(), l.getLifeType(), l.isMainInsured(),
                 l.getDateOfBirth(), l.getAgeAtEntry(),
-                l.getDateOfBirth() == null ? null : Period.between(l.getDateOfBirth(), LocalDate.now()).getYears(),
+                l.getDateOfBirth() == null ? null : Period.between(l.getDateOfBirth(), com.nsure.common.BusinessTime.today()).getYears(),
                 l.getCoverAmount(), l.getMonthlyPremium(), l.getLifeStatus(), l.getEffectiveFrom(), l.getEffectiveTo(),
                 l.getWaitingPeriodStart(), l.getCeaseReason(), l.getContinuityOf(), l.getDobEvidence());
     }

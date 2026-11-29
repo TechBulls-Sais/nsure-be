@@ -100,7 +100,7 @@ class CollectionsApiTest {
 
         mockMvc.perform(json(post("/collections/receipts/" + receipt + "/reverse"), "finance",
                         "{\"kind\":\"RETURNED\",\"reason\":\"short\"}"))
-                .andExpect(status().isUnprocessableEntity());
+                .andExpect(status().isBadRequest());
         mockMvc.perform(json(post("/collections/receipts/" + receipt + "/reverse"), "ops",
                         "{\"kind\":\"RETURNED\",\"reason\":\"Debit returned: insufficient funds\"}"))
                 .andExpect(status().isForbidden());
@@ -180,7 +180,7 @@ class CollectionsApiTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(json(post("/collections/allocations/" + allocation + "/reallocate"), "finance",
                         "{\"toInstalment\":\"" + dueRef + "\",\"reason\":\"short\"}"))
-                .andExpect(status().isUnprocessableEntity());
+                .andExpect(status().isBadRequest());
         mockMvc.perform(json(post("/collections/allocations/" + allocation + "/reallocate"), "finance",
                         body.replace(dueRef, paidRef)))
                 .andExpect(status().isUnprocessableEntity());

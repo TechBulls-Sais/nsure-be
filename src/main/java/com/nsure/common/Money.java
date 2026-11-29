@@ -26,13 +26,13 @@ public final class Money {
      */
     public static String display(BigDecimal value) {
         if (value == null) {
-            return "BWP ?";
+            return InsurerCurrency.code() + " ?";
         }
         BigDecimal cents = value.setScale(2, RoundingMode.HALF_UP);
         boolean whole = cents.remainder(BigDecimal.ONE).signum() == 0;
         java.text.DecimalFormat format = new java.text.DecimalFormat(whole ? "#,##0" : "#,##0.00",
                 java.text.DecimalFormatSymbols.getInstance(java.util.Locale.ENGLISH));
-        return "BWP " + format.format(cents);
+        return InsurerCurrency.code() + " " + format.format(cents);
     }
 
     /** The amount as stored: two decimal places. */

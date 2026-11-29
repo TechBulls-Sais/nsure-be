@@ -91,6 +91,6 @@ public class ReportSql {
     }
 
     public static LocalDate today() {
-        return LocalDate.now();
+        return com.nsure.common.BusinessTime.today();
     }
 }

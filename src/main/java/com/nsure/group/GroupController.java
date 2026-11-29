@@ -145,6 +145,18 @@ public class GroupController {
         return schemes.updateCategory(ref, code, body);
     }
 
+    /** NS-GL02-002: category amendments waiting for, or given, a second person's approval. */
+    @org.springframework.web.bind.annotation.GetMapping("/schemes/{ref}/category-amendments")
+    public java.util.List<java.util.Map<String, Object>> categoryAmendments(@PathVariable String ref) {
+        return schemes.categoryAmendments(ref);
+    }
+
+    @PostMapping("/schemes/{ref}/category-amendments/{id}/{verdict:approve|reject}")
+    public java.util.Map<String, Object> decideCategoryAmendment(@PathVariable String ref, @PathVariable long id,
+            @PathVariable String verdict, @RequestBody(required = false) JsonNode body) {
+        return schemes.decideCategoryAmendment(ref, id, "approve".equals(verdict), body);
+    }
+
     @PostMapping("/schemes/{ref}/census-batches")
     public GroupViews.CensusBatchView uploadCensus(@PathVariable String ref, @RequestBody JsonNode body) {
         return census.upload(ref, body);
@@ -153,6 +165,18 @@ public class GroupController {
     @GetMapping("/census-batches/{ref}")
     public GroupViews.CensusBatchView censusBatch(@PathVariable String ref) {
         return census.batch(ref);
+    }
+
+    /** NS-UX-002: every row's outcome as a downloadable CSV. */
+    @GetMapping("/census-batches/{ref}/results.csv")
+    public org.springframework.http.ResponseEntity<byte[]> censusResults(@PathVariable String ref) {
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        org.springframework.http.ContentDisposition.attachment()
+                                .filename("census-" + ref + "-results.csv").build().toString())
+                .contentType(new org.springframework.http.MediaType("text", "csv",
+                        java.nio.charset.StandardCharsets.UTF_8))
+                .body(census.resultsFile(ref).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     @GetMapping("/census-batches/{ref}/reconciliation")
@@ -203,6 +227,24 @@ public class GroupController {
     @GetMapping("/arrears")
     public List<java.util.Map<String, Object>> arrears() {
         return billing.arrears();
+    }
+
+    /** NS-GL05-004: members who still owe their own invoice line after the period ended. */
+    @GetMapping("/member-arrears")
+    public List<java.util.Map<String, Object>> memberArrears() {
+        return billing.memberArrears();
+    }
+
+    @PostMapping("/members/{id}/suspend-for-arrears")
+    public java.util.Map<String, Object> suspendForArrears(@PathVariable Long id,
+            @RequestBody com.fasterxml.jackson.databind.JsonNode body) {
+        return billing.suspendForArrears(id, body);
+    }
+
+    /** NS-GL04-006: execution checkpoints for a census batch. */
+    @GetMapping("/census-batches/{ref}/checkpoints")
+    public List<java.util.Map<String, Object>> censusCheckpoints(@PathVariable String ref) {
+        return census.checkpoints(ref);
     }
 
     @PostMapping("/members/{id}/underwriting")

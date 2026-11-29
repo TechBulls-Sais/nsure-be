@@ -40,9 +40,11 @@ public class DocumentQuarantine {
     public static final String IDENTITY = "IDENTITY";
     /** Evidence on a service request or complaint (owner_id is the case's id). */
     public static final String SERVICE_CASE = "SERVICE_CASE";
+    /** Evidence an agent uploaded against an underwriting request (owner_id is the evidence row's id). */
+    public static final String APPLICATION = "APPLICATION";
     /** The read permission of each kind's owning record: a reviewer must hold it as well as RELEASE_DOCUMENT. */
     private static final java.util.Map<String, String> READ = java.util.Map.of(CLAIM, "READ_CLAIM", IDENTITY,
-            "READ_CUSTOMER", SERVICE_CASE, "READ_SERVICE_CASE");
+            "READ_CUSTOMER", SERVICE_CASE, "READ_SERVICE_CASE", APPLICATION, "READ_UNDERWRITING");
     private static final String EICAR = "EICAR-STANDARD-ANTIVIRUS-TEST-FILE";
     /**
      * Until an installation connects a real scanner: a simulated check that only recognises the EICAR anti-virus test
@@ -147,14 +149,14 @@ public class DocumentQuarantine {
      */
     public QuarantinedUpload receiveEvidence(String kind, Long ownerId, String ownerRef, String ownerName,
             DocumentIntake.Upload file, String documentType, String uploadedBy, String channel) {
-        if (!IDENTITY.equals(kind) && !SERVICE_CASE.equals(kind)) {
+        if (!IDENTITY.equals(kind) && !SERVICE_CASE.equals(kind) && !APPLICATION.equals(kind)) {
             throw new IllegalArgumentException("Unknown evidence owner " + kind);
         }
         UploadScanner scanner = scanner();
         UploadScanner.Verdict verdict = scanner == null ? UploadScanner.NO_SCANNER
                 : verdict(scanner, file.fileName(), file.bytes());
-        String storagePath = files.write((IDENTITY.equals(kind) ? "identity/" : "cases/") + ownerRef, file.extension(),
-                file.bytes());
+        String folder = IDENTITY.equals(kind) ? "identity/" : APPLICATION.equals(kind) ? "applications/" : "cases/";
+        String storagePath = files.write(folder + ownerRef, file.extension(), file.bytes());
         QuarantinedUpload upload = new QuarantinedUpload(kind, ownerId, ownerRef, documentType, file.fileName(),
                 file.contentType(), file.bytes().length, storagePath, DocumentCustody.sha256(file.bytes()), uploadedBy,
                 channel, verdict);
@@ -183,13 +185,41 @@ public class DocumentQuarantine {
     /** Files released identity or case evidence where its owner keeps documents of record. */
     private void fileEvidence(QuarantinedUpload upload, String releasedBy, String note) {
         Long documentId;
-        if (IDENTITY.equals(upload.getOwnerKind())) {
+        if (APPLICATION.equals(upload.getOwnerKind())) {
+            // The file stays in quarantine storage. Releasing it is what makes the evidence request received.
+            String noteText = upload.getFileName() + " released by " + releasedBy
+                    + (note == null || note.isBlank() ? "" : ": " + note);
+            if (noteText.length() > 500) {
+                noteText = noteText.substring(0, 500);
+            }
+            jdbc.update("update uw_evidence set status = 'RECEIVED', note = ?, resolved_by = ?, resolved_at = ?"
+                    + " where id = ? and status = 'REQUESTED'", noteText, releasedBy, LocalDateTime.now(),
+                    upload.getOwnerId());
+            String caseRef = jdbc.queryForObject("select case_ref from uw_evidence where id = ?", String.class,
+                    upload.getOwnerId());
+            Long outstanding = jdbc.queryForObject("select count(*) from uw_evidence where case_ref = ?"
+                    + " and status = 'REQUESTED'", Long.class, caseRef);
+            if (outstanding != null && outstanding == 0L) {
+                jdbc.update("update uw_case set status = 'REFERRED', updated_at = ? where record_ref = ?"
+                        + " and status = 'EVIDENCE_PENDING'", LocalDateTime.now(), caseRef);
+            }
+            documentId = upload.getOwnerId();
+        } else if (IDENTITY.equals(upload.getOwnerKind())) {
             IdentityDocument document = new IdentityDocument(upload.getOwnerRef(), upload.getDocumentType(),
                     upload.getFileName(), upload.getContentType(), upload.getSizeBytes(), upload.getStoragePath(),
                     upload.getSha256(), upload.getUploadedBy());
             em.persist(document);
             em.flush();
             documentId = document.getId();
+            // §09-DOCUMENT: a newer copy of the same identity document supersedes the earlier one (kept, with why).
+            for (IdentityDocument earlier : em.createQuery("select d from IdentityDocument d where d.customerRef = :ref"
+                            + " and d.documentType = :type and d.status = :current and d.id <> :id", IdentityDocument.class)
+                    .setParameter("ref", upload.getOwnerRef()).setParameter("type", upload.getDocumentType())
+                    .setParameter("current", DocumentCustody.CURRENT).setParameter("id", documentId)
+                    .getResultList()) {
+                earlier.supersede(documentId, "Replaced by a newer " + upload.getDocumentType() + " (document "
+                        + documentId + ", released by " + releasedBy + ")");
+            }
         } else {
             jdbc.update("insert into svc_case_document (case_ref, document_type, file_name, content_type, size_bytes,"
                     + " storage_path, sha256, uploaded_by, uploaded_at, channel, released_by, upload_id) values (?, ?, ?,"
@@ -210,6 +240,8 @@ public class DocumentQuarantine {
             history.record(WorkflowHistory.KYC_REVIEW, ref, name, action, null, null, detail, actor);
         } else if (SERVICE_CASE.equals(kind)) {
             history.record("Service Case", ref, name, action, null, null, detail, actor);
+        } else if (APPLICATION.equals(kind)) {
+            history.record("Application", ref, name, action, null, null, detail, actor);
         }
     }
 
@@ -220,13 +252,17 @@ public class DocumentQuarantine {
         }
         List<String> names = IDENTITY.equals(q.getOwnerKind())
                 ? jdbc.queryForList("select name from ins_customer where record_ref = ?", String.class, q.getOwnerRef())
-                : jdbc.queryForList("select customer_name from svc_case where record_ref = ?", String.class,
-                        q.getOwnerRef());
+                : APPLICATION.equals(q.getOwnerKind())
+                        ? jdbc.queryForList("select customer_name from ins_application where record_ref = ?", String.class,
+                                q.getOwnerRef())
+                        : jdbc.queryForList("select customer_name from svc_case where record_ref = ?", String.class,
+                                q.getOwnerRef());
         return names.isEmpty() ? "" : names.get(0);
     }
 
     private static String label(String kind) {
-        return IDENTITY.equals(kind) ? "Customer" : SERVICE_CASE.equals(kind) ? "Service case" : "Claim";
+        return IDENTITY.equals(kind) ? "Customer" : SERVICE_CASE.equals(kind) ? "Service case"
+                : APPLICATION.equals(kind) ? "Application" : "Claim";
     }
 
     /** The reviewer also needs the read permission of the upload's owning record. */
@@ -257,7 +293,8 @@ public class DocumentQuarantine {
         List<String> kinds = READ.entrySet().stream().filter(e -> user.hasPermissionTo(e.getValue()))
                 .map(java.util.Map.Entry::getKey).toList();
         if (kinds.isEmpty()) {
-            throw new NoAuthorizationException("User has no authority to read claim, identity or case evidence");
+            throw new NoAuthorizationException(
+                    "User has no authority to read claim, identity, application or case evidence");
         }
         String state = status == null || status.isBlank() ? QuarantinedUpload.PENDING
                 : status.trim().toUpperCase(Locale.ROOT);

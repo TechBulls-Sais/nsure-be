@@ -224,7 +224,7 @@ public final class ProductRules {
     }
 
     /** A life's age on {@code on} under the configured age basis (last birthday when none is set). */
-    static int age(String basis, LocalDate dateOfBirth, LocalDate on) {
+    public static int age(String basis, LocalDate dateOfBirth, LocalDate on) {
         int last = Period.between(dateOfBirth, on).getYears();
         if ("NEXT_BIRTHDAY".equals(basis)) {
             return last + 1;

@@ -207,7 +207,7 @@ public class AssistantGovernance {
                 alerts.raise("ASSISTANT_BELOW_THRESHOLD", "MANAGE_CONFIG", m.get("name") + " is below its threshold",
                         "Acceptance " + acceptance + "% over " + reviewed + " reviews is below the agreed "
                                 + m.get("threshold") + "%. Review the rules or switch the assistant off; the manual"
-                                + " process is unaffected.", "assistant-threshold:" + code + ":" + LocalDate.now(),
+                                + " process is unaffected.", "assistant-threshold:" + code + ":" + com.nsure.common.BusinessTime.today(),
                         "system");
             }
         }

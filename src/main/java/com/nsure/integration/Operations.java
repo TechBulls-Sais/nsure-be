@@ -93,6 +93,21 @@ public class Operations {
         return view(operation);
     }
 
+    /**
+     * Records a command that completed within its request as a SUCCEEDED operation (§10-ISSUE), so its outcome has
+     * the same status resource ({@code GET /operations/{id}}) as background work.
+     */
+    public OperationView completed(String type, String readPermission, AppUser requester, String resultRef,
+            Object summary) {
+        return tx.execute(s -> {
+            Operation operation = new Operation(type, requester.getUsername(), readPermission, CorrelationId.current());
+            operation.processing();
+            operation.succeeded(resultRef, summary == null ? null : json(summary));
+            em.persist(operation);
+            return view(operation);
+        });
+    }
+
     private void execute(String id, String correlation, Supplier<Outcome> work) {
         if (correlation != null) {
             MDC.put("correlationId", correlation);
