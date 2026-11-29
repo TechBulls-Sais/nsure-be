@@ -158,7 +158,9 @@ management:
     web:
       exposure:
         # NS-NFR-001/007: request and JVM metrics for operations staff (READ_INTEGRATION), beside the public health probe.
-        include: health,metrics
+        include:
+          - health
+          - metrics
 # NS-API-003: the OpenAPI description of the API, for staff and integrators with READ_INTEGRATION.
 springdoc:
   api-docs:

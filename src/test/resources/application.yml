@@ -47,3 +47,11 @@ nsure:
   payments:
     card-gateway: MOCK
     sweep-cron: "-"
+# Tests load this file in place of the main one, so the operations metrics endpoint is listed here as well.
+management:
+  endpoints:
+    web:
+      exposure:
+        include:
+          - health
+          - metrics
