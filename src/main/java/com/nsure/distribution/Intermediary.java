@@ -56,6 +56,10 @@ public class Intermediary {
     @Column(length = 150)
     private String email;
 
+    /** NS-SH06-002: the intermediary's level (STANDARD, SENIOR, PRINCIPAL), which commission rules may key on. */
+    @Column(name = "intermediary_level", nullable = false, length = 20)
+    private String level = "STANDARD";
+
     @Column(length = 40)
     private String mobile;
 
@@ -114,6 +118,15 @@ public class Intermediary {
         this.email = email;
         this.mobile = mobile;
         touch(actor);
+    }
+
+    void changeLevel(String level, String actor) {
+        this.level = level;
+        touch(actor);
+    }
+
+    public String getLevel() {
+        return level;
     }
 
     private void touch(String actor) {

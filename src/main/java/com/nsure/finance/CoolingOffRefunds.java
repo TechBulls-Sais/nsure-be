@@ -25,6 +25,13 @@ public class CoolingOffRefunds implements DomainEventHandler {
     private final RefundControls refunds;
     private final int coolingOffDays;
 
+    private com.nsure.calculation.CalculationTraces traces;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void calculationTraces(com.nsure.calculation.CalculationTraces traces) {
+        this.traces = traces;
+    }
+
     public CoolingOffRefunds(EntityManager em, RefundControls refunds,
             @Value("${nsure.finance.cooling-off-days:30}") int coolingOffDays) {
         this.em = em;
@@ -78,9 +85,21 @@ public class CoolingOffRefunds implements DomainEventHandler {
                 : policy.getCustomerName();
         String method = mandate == null ? "Bank Account"
                 : CollectionMandate.MOBILE_WALLET.equals(mandate.getChannel()) ? "Mobile Wallet" : "Bank Account";
-        refunds.raise("PREMIUM", sourceRef, policyRef, payee.length() <= 150 ? payee : payee.substring(0, 150), method,
+        // NS-SH03-002/005: the refund is the refund-cooling-off/1 formula over each premium collected, kept as a trace.
+        com.fasterxml.jackson.databind.node.ObjectNode inputs = com.nsure.calculation.CalculationFormulas.object();
+        com.fasterxml.jackson.databind.node.ArrayNode premiums = inputs.putArray("premiums");
+        em.createQuery("select p.amount from PremiumPayment p where p.policyRef = :ref and p.status = 'SUCCESSFUL'"
+                        + " order by p.id", BigDecimal.class)
+                .setParameter("ref", policyRef).getResultList().forEach(a -> premiums.add(a.toPlainString()));
+        inputs.put("policyRef", policyRef);
+        inputs.put("coolingOffDays", String.valueOf(coolingOffDays));
+        RefundRequest raised = refunds.raise("PREMIUM", sourceRef, policyRef, payee.length() <= 150 ? payee : payee.substring(0, 150), method,
                 mandate == null ? RefundRequest.TO_CONFIRM : mandate.getAccountNumber(), paid.setScale(2),
                 "Cooling-off cancellation within " + coolingOffDays + " days of cover start ("
                         + policy.getCoverStartDate() + "): premiums collected are refundable", "system");
+        if (traces != null && raised != null) {
+            traces.record("REFUND", raised.getRef(), "refund-cooling-off/1", inputs, paid.setScale(2).toPlainString(),
+                    "system");
+        }
     }
 }

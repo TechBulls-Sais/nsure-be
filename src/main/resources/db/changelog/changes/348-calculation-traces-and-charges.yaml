@@ -1,0 +1,68 @@
+databaseChangeLog:
+  - changeSet:
+      id: 348-calculation-traces
+      author: nsure
+      comment: >-
+        NS-SH03-005: an immutable trace of every booked claim, Care Cash, proration and refund calculation (formula id
+        and version, input hash, inputs, steps, rounding, result, service version), replayable under the original
+        formula version. NS-SH03-002: premium discounts, fees and taxes as versioned, approved charges.
+      changes:
+        - createTable:
+            tableName: calc_trace
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_calc_trace}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_calc_trace_ref}}
+              - column: {name: domain, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: source_ref, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: formula_id, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: formula_version, type: int, constraints: {nullable: false}}
+              - column: {name: formula_fingerprint, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: input_hash, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: inputs_json, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: steps_json, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: result, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: booked, type: varchar(40)}
+              - column: {name: rounding, type: varchar(200)}
+              - column: {name: service_version, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: calc_trace
+            indexName: ix_calc_trace_source
+            columns:
+              - column: {name: domain}
+              - column: {name: source_ref}
+        - createTable:
+            tableName: rating_charge
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_rating_charge}}
+              - column: {name: code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: label, type: varchar(150), constraints: {nullable: false}}
+              - column: {name: product, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: plan, type: varchar(60)}
+              - column: {name: kind, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: method, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: charge_value, type: 'decimal(12,4)', constraints: {nullable: false}}
+              - column: {name: effective_from, type: date, constraints: {nullable: false}}
+              - column: {name: effective_to, type: date}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: note, type: varchar(300)}
+              - column: {name: proposed_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: proposed_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: approved_by, type: varchar(100)}
+              - column: {name: approved_at, type: timestamp(6)}
+  - changeSet:
+      id: 348-demo-premium-charges
+      author: nsure
+      context: demo
+      comment: >-
+        NS-SH03-002 demo values: a discount, a fee and a levy on Whole of Life Gold, so a quote shows each charge step.
+        They await the insurer's pricing decision; a production installation starts with no charges.
+      changes:
+        - sql:
+            sql: >-
+              INSERT INTO rating_charge (code, label, product, plan, kind, method, charge_value, effective_from, status,
+              note, proposed_by, proposed_at, approved_by, approved_at) VALUES
+              ('LOYALTY5', 'Loyalty discount (demo)', 'Whole of Life', 'Gold', 'DISCOUNT', 'PERCENT', 5.0000, DATE '2026-01-01', 'APPROVED', 'DEMO VALUE awaiting the insurer''s pricing decision', 'system', CURRENT_TIMESTAMP, 'system (demo values)', CURRENT_TIMESTAMP),
+              ('ADMINFEE', 'Policy administration fee (demo)', 'Whole of Life', 'Gold', 'FEE', 'FIXED', 12.5000, DATE '2026-01-01', 'APPROVED', 'DEMO VALUE awaiting the insurer''s pricing decision', 'system', CURRENT_TIMESTAMP, 'system (demo values)', CURRENT_TIMESTAMP),
+              ('LEVY1', 'Regulatory levy (demo)', 'Whole of Life', 'Gold', 'TAX', 'PERCENT', 1.0000, DATE '2026-01-01', 'APPROVED', 'DEMO VALUE: life premiums are VAT-exempt; a levy illustrates the tax step', 'system', CURRENT_TIMESTAMP, 'system (demo values)', CURRENT_TIMESTAMP)

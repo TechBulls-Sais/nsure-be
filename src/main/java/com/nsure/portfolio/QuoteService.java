@@ -83,6 +83,13 @@ public class QuoteService {
     /** NS-IL01-001: every quote names the approved product terms (wording included) it was priced under. */
     private final ProductTerms terms;
 
+    private com.nsure.calculation.PremiumCharges charges;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void premiumCharges(com.nsure.calculation.PremiumCharges charges) {
+        this.charges = charges;
+    }
+
     public QuoteService(EntityManager em, ObjectMapper mapper, ReferenceNumbers references, RateTableService rates,
             Outbox outbox, @Value("${nsure.quotes.validity-days:30}") int validityDays, ProductTerms terms) {
         this.terms = terms;
@@ -329,7 +336,8 @@ public class QuoteService {
         boolean adjusted = storedTrace.has("planPremium");
         if (Quote.FLAT_TIER.equals(quote.getPricingMethod())) {
             BigDecimal flat = new BigDecimal(storedTrace.path("flatTierPremium").asText("0"));
-            BigDecimal recorded = loaded(adjusted ? reprice(inputs, flat, quote).total() : flat, uw);
+            BigDecimal base = adjusted ? reprice(inputs, flat, quote).total() : flat;
+            BigDecimal recorded = loaded(com.nsure.calculation.PremiumCharges.reapply(base, storedTrace.path("charges")), uw);
             return new PortfolioViews.QuoteReplayView(quote.getRef(), quote.getVersionNo(), quote.getRateVersion(),
                     quote.getPremium(), recorded, recorded.compareTo(quote.getPremium()) == 0,
                     "Flat tier premium recorded on the trace" + (adjusted ? ", with the term factor and options re-priced"
@@ -348,8 +356,11 @@ public class QuoteService {
         }
         Optional<RateTableService.PolicyPrice> price = rates.priceAtVersion(tier, lives, quote.getPricedOn(),
                 quote.getRateVersion());
+        JsonNode recordedCharges = storedTrace.path("charges");
         BigDecimal replayed = price.map(RateTableService.PolicyPrice::monthlyTotal)
-                .map(p -> adjusted ? reprice(inputs, p, quote).total() : p).map(p -> loaded(p, uw)).orElse(null);
+                .map(p -> adjusted ? reprice(inputs, p, quote).total() : p)
+                .map(p -> com.nsure.calculation.PremiumCharges.reapply(p, recordedCharges)).map(p -> loaded(p, uw))
+                .orElse(null);
         return new PortfolioViews.QuoteReplayView(quote.getRef(), quote.getVersionNo(), quote.getRateVersion(),
                 quote.getPremium(), replayed, replayed != null && replayed.compareTo(quote.getPremium()) == 0,
                 replayed == null ? "Rate version " + quote.getRateVersion() + " is no longer on file."
@@ -491,12 +502,26 @@ public class QuoteService {
                         + " plus each option's premium");
             }
         }
-        trace.put("premium", offer.premium().toPlainString());
+        // NS-SH03-002: approved discounts, fees and taxes in force, applied by premium-charges/1 with each step.
+        BigDecimal premium = offer.premium();
+        if (charges != null) {
+            com.nsure.calculation.PremiumCharges.Applied applied = charges.apply(product, tier.getName(), premium, today);
+            if (applied.any()) {
+                trace.put("riskPremium", premium.toPlainString());
+                trace.set("charges", applied.charges());
+                trace.put("chargesFormula", com.nsure.calculation.PremiumCharges.FORMULA);
+                ArrayNode chargeSteps = trace.putArray("chargeSteps");
+                applied.result().steps().forEach(st -> chargeSteps.addObject().put("label", st.label())
+                        .put("value", st.value()).put("rounding", st.rounding()));
+                premium = applied.total();
+            }
+        }
+        trace.put("premium", premium.toPlainString());
         trace.put("serviceVersion", SERVICE_VERSION);
 
         String inputsJson = write(inputs);
         return new Quote(ref, version, customer, product, tier.getName(), Money.of(tier.getCoverAmount()),
-                offer.premium(), rated ? Quote.RATE_TABLE : Quote.FLAT_TIER, rateVersion, today,
+                premium, rated ? Quote.RATE_TABLE : Quote.FLAT_TIER, rateVersion, today,
                 today.plusDays(validityDays), inputsJson, write(trace), sha256(inputsJson + "|" + rateVersion),
                 SERVICE_VERSION, actor);
     }

@@ -134,6 +134,40 @@ public class ClaimWorkflow {
 
     private com.nsure.compliance.ComplianceService fraudReferrals;
 
+    /** NS-SH05-003: benefit lines with their own payees are paid as split instructions. */
+    private ClaimSplitPayouts splits;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void splitPayouts(ClaimSplitPayouts splits) {
+        this.splits = splits;
+    }
+
+    private com.nsure.calculation.CalculationTraces calculationTraces;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void calculationTraces(com.nsure.calculation.CalculationTraces calculationTraces) {
+        this.calculationTraces = calculationTraces;
+    }
+
+    /** NS-SH03-005: the benefit calculation behind a booked payout, kept as a replayable claim-benefit/1 trace. */
+    private void traceCalculation(InsuranceClaim claim, ClaimFinancials.Calculation calc, BigDecimal payout,
+            String actor) {
+        if (calculationTraces == null) {
+            return;
+        }
+        com.fasterxml.jackson.databind.node.ObjectNode inputs = com.nsure.calculation.CalculationFormulas.object();
+        inputs.put("sumAssured", calc.sumAssured().toPlainString());
+        inputs.put("deductions", calc.deductions().toPlainString());
+        inputs.put("limitRemaining", calc.limitRemaining().toPlainString());
+        inputs.put("eventDate", String.valueOf(calc.eventDate()));
+        inputs.put("rules", calc.version());
+        calculationTraces.record("CLAIM", claim.getRef(), "claim-benefit/1", inputs, payout.toPlainString(), actor);
+    }
+
+    private boolean split(InsuranceClaim claim) {
+        return splits != null && splits.applies(claim);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     void fraudReferrals(@org.springframework.context.annotation.Lazy com.nsure.compliance.ComplianceService fraudReferrals) {
         this.fraudReferrals = fraudReferrals;
@@ -324,6 +358,7 @@ public class ClaimWorkflow {
             recordDecision(claim, calc.mostPayable().compareTo(claim.getAmount()) < 0 ? ClaimDecision.PARTIALLY_APPROVED
                     : ClaimDecision.APPROVED, "Straight-through", calc.mostPayable(), WorkflowHistory.SYSTEM,
                     trace(claim, calc, calc.mostPayable()));
+            traceCalculation(claim, calc, calc.mostPayable(), WorkflowHistory.SYSTEM);
             outbox.publish(Events.CLAIM_APPROVED, claim.getRef(), decisionPayload(claim, null), WorkflowHistory.SYSTEM);
         } else {
             move(claim, UNDER_REVIEW);
@@ -356,6 +391,10 @@ public class ClaimWorkflow {
      */
     private StpDecision stpDecision(InsuranceClaim claim, InsurancePolicy policy) {
         ProductStpPolicy product = stpPolicies.findByProductId(policies.product(policy).getId()).orElse(null);
+        if (split(claim)) {
+            return new StpDecision("SPLIT_PAYOUT", "The benefit is split between several payees; a person approves"
+                    + " the allocation");
+        }
         if (policy.getUwTerms() != null && !policy.getUwTerms().isBlank()) {
             return new StpDecision(STP_UNDERWRITING_TERMS, "The policy carries underwriting terms (" + policy.getUwTerms()
                     + "); a person checks the event against them");
@@ -654,7 +693,9 @@ public class ClaimWorkflow {
         claim.referUp(null, null, null);
         claim.resolve(actor.getUsername());
         // NS-TXN-003: the payment instruction is created and approved with the decision, in this transaction.
-        PayoutInstruction instruction = payouts.authorise(payoutRequest(claim), actor.getUsername());
+        // NS-SH05-003: benefit lines with their own payees get one instruction each, allocated from the payout.
+        PayoutInstruction instruction = split(claim) ? splits.authorise(claim, payout, actor.getUsername())
+                : payouts.authorise(payoutRequest(claim), actor.getUsername());
         boolean partial = payout.compareTo(claim.getAmount()) < 0;
         String recorded = partialReason.isEmpty() ? null : (discretionary ? "Partial: " : "") + partialReason;
         if (!softFailed.isEmpty()) {
@@ -674,6 +715,7 @@ public class ClaimWorkflow {
         }
         recordDecision(claim, partial ? ClaimDecision.PARTIALLY_APPROVED : ClaimDecision.APPROVED, recorded, payout,
                 actor.getUsername(), trace(claim, calc, payout));
+        traceCalculation(claim, calc, payout, actor.getUsername());
         history.record(WorkflowHistory.CLAIM, ref, claim.getCustomerName(), "Approved", previous, APPROVED,
                 clip("Payout: " + Money.display(payout) + (partial ? " (partial approval of the "
                         + Money.display(claim.getAmount()) + " claimed)" : "") + (softFailed.isEmpty() ? ""
@@ -794,6 +836,17 @@ public class ClaimWorkflow {
             throw new IllegalArgumentException("The last payout failed. Correct and verify the payee's payout details"
                     + " before sending it again.");
         }
+        if (split(claim)) {
+            List<PayoutInstruction> sent = splits.submit(claim, actor.getUsername());
+            claim.sendPayout(sent.get(0).getRef());
+            move(claim, PAYOUT_SENT);
+            history.record(WorkflowHistory.CLAIM, ref, claim.getCustomerName(),
+                    PAYOUT_FAILED.equals(previous) ? "Payout Resent" : "Payout Sent", previous, PAYOUT_SENT,
+                    "Split payout: " + sent.size() + " instruction(s) " + String.join(", ", sent.stream().map(i ->
+                            i.getRef() + " " + Money.display(i.getAmount()) + " to " + i.getPayeeName()).toList())
+                            + " · awaiting the provider's confirmation", actor.getUsername());
+            return claim;
+        }
         // The approved instruction is sent; a failed or returned one is replaced by a new instruction to the
         // corrected, re-verified payee, approved by whoever sends it (it names the instruction it replaces).
         PayoutInstruction instruction = payouts.of(PAYOUT_SOURCE, ref).stream()
@@ -844,6 +897,9 @@ public class ClaimWorkflow {
             // unsent payment instruction cancelled.
             financials.releaseLimit(claim, actor.getUsername());
             payouts.cancelUnsent(PAYOUT_SOURCE, ref, "Approval set aside on reopening: " + text, actor.getUsername());
+            if (splits != null) {
+                splits.cancelUnsent(claim, "Approval set aside on reopening: " + text, actor.getUsername());
+            }
         }
         claim.reopen();
         move(claim, UNDER_REVIEW);
@@ -1008,8 +1064,18 @@ public class ClaimWorkflow {
         if (text.length() > 500) {
             throw new IllegalArgumentException("The reason is too long.");
         }
-        payouts.byReference(claim.getPayoutReference())
-                .ifPresent(instruction -> payouts.failManually(instruction, text, actor.getUsername()));
+        if (split(claim)) {
+            for (PayoutInstruction instruction : splits.inFlight(claim)) {
+                payouts.failManually(instruction, text, actor.getUsername());
+                ClaimBenefitLine line = splits.lineOf(instruction);
+                if (line != null) {
+                    line.clearPayeeVerification();
+                }
+            }
+        } else {
+            payouts.byReference(claim.getPayoutReference())
+                    .ifPresent(instruction -> payouts.failManually(instruction, text, actor.getUsername()));
+        }
         claim.clearPayoutVerification();
         move(claim, PAYOUT_FAILED);
         history.record(WorkflowHistory.CLAIM, ref, claim.getCustomerName(), "Payout Failed", previous, PAYOUT_FAILED,
@@ -1034,9 +1100,72 @@ public class ClaimWorkflow {
                     + " on " + ref + " is " + claim.getPayoutReference() + ".");
         }
         String reference = claim.getPayoutReference();
-        payouts.byReference(reference).ifPresent(instruction -> payouts.settleManually(instruction, actor.getUsername()));
+        if (split(claim)) {
+            for (PayoutInstruction instruction : splits.inFlight(claim)) {
+                payouts.settleManually(instruction, actor.getUsername());
+            }
+        } else {
+            payouts.byReference(reference).ifPresent(instruction -> payouts.settleManually(instruction,
+                    actor.getUsername()));
+        }
         settle(claim, previous, reference, actor.getUsername());
         return claim;
+    }
+
+    // ── split payouts' answers from the rail (NS-SH05-003, ClaimSplitPayoutHandler) ──────────────
+
+    /** One line settled: the claim is Paid once every line has. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void splitSettled(PayoutInstruction instruction, String actor) {
+        InsuranceClaim claim = claim(ClaimSplitPayouts.claimRefOf(instruction));
+        history.record(WorkflowHistory.CLAIM, claim.getRef(), claim.getCustomerName(), "Split Payout Settled",
+                claim.getStatus(), claim.getStatus(), instruction.getRef() + " " + Money.display(instruction.getAmount())
+                        + " to " + instruction.getPayeeName() + " settled", actor);
+        if (PAYOUT_SENT.equals(claim.getStatus()) && splits.allSettled(claim)) {
+            settle(claim, PAYOUT_SENT, claim.getPayoutReference(), actor);
+        }
+    }
+
+    /** One line failed: that payee is verified again and the line resent; the claim waits in Payout Failed. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void splitFailed(PayoutInstruction instruction, String reason, String actor) {
+        InsuranceClaim claim = claim(ClaimSplitPayouts.claimRefOf(instruction));
+        ClaimBenefitLine line = splits.lineOf(instruction);
+        if (line != null && line.getPayeeName() != null && line.getPayeeAccount() != null) {
+            line.clearPayeeVerification();
+        } else {
+            claim.clearPayoutVerification();
+        }
+        if (PAYOUT_SENT.equals(claim.getStatus())) {
+            move(claim, PAYOUT_FAILED);
+        }
+        history.record(WorkflowHistory.CLAIM, claim.getRef(), claim.getCustomerName(), "Payout Failed",
+                PAYOUT_SENT, claim.getStatus(), instruction.getRef() + " (line " + (line == null ? "?" : line.getLineNo())
+                        + ") · " + reason + " · that payee's details need verifying again; only that line is resent",
+                actor);
+    }
+
+    /** A settled line came back: the claim is unpaid again until that line is resent and settles. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void splitReturned(PayoutInstruction instruction, String reason, String actor) {
+        InsuranceClaim claim = claim(ClaimSplitPayouts.claimRefOf(instruction));
+        ClaimBenefitLine line = splits.lineOf(instruction);
+        if (line != null && line.getPayeeName() != null && line.getPayeeAccount() != null) {
+            line.clearPayeeVerification();
+        }
+        if (!SETTLED.contains(claim.getStatus())) {
+            splitFailed(instruction, reason, actor);
+            return;
+        }
+        String previous = claim.getStatus();
+        financials.reverseConsumption(claim, instruction.getRef(), actor);
+        financials.reserve(claim, claim.getPayoutAmount(), "Re-established: split payout " + instruction.getRef()
+                + " returned by the bank", actor);
+        claim.payoutReturned();
+        move(claim, PAYOUT_FAILED);
+        history.record(WorkflowHistory.CLAIM, claim.getRef(), claim.getCustomerName(), "Payout Returned", previous,
+                PAYOUT_FAILED, instruction.getRef() + " returned after settlement · " + reason
+                        + " · the returned line is resent once its payee is verified again", actor);
     }
 
     /** The settlement's effects, whoever confirmed it: limit consumed, reserve released, Paid, ClaimPaid. */

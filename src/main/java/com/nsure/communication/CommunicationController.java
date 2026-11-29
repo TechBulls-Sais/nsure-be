@@ -124,6 +124,13 @@ public class CommunicationController {
 
     // ── inbound correspondence and triage (Blueprint §5) ──
 
+    /** NS-SH09B-002: {language} the customer's messages are sent in, when a translated template exists. */
+    @PutMapping("/preferences/{customerRef}/language")
+    public CommunicationViews.CustomerPreferencesView setLanguage(@PathVariable String customerRef,
+            @RequestBody JsonNode body) {
+        return communications.setLanguage(customerRef, body);
+    }
+
     @PutMapping("/preferences/{customerRef}/purposes")
     public CommunicationViews.CustomerPreferencesView choosePurpose(@PathVariable String customerRef,
             @RequestBody JsonNode body) {

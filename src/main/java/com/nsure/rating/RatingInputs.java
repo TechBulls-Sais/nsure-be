@@ -13,9 +13,11 @@ import org.springframework.stereotype.Component;
 
 /**
  * The explicit inputs of a calculation (NS-SH03-001): the effective date it is priced on, the currency, and the rate
- * and product versions the caller expects. Missing values take the documented defaults (today, the installation's
- * currency, the versions in force on that day); a value that is unsupported or does not match what is in force on
- * that day is refused — the service never guesses a nearby version, an age basis or a fallback tier.
+ * and product versions the caller expects. The effective date and currency are required, and so is the product
+ * version whenever the product has approved terms: a missing one is refused (400 naming the field), never defaulted
+ * to today, the installation's currency or the version in force. A value that is unsupported or does not match what is
+ * in force on that day is refused — the service never guesses a nearby version, an age basis or a fallback tier.
+ * {@code GET /portfolio/pricing-inputs} tells a screen what to send.
  */
 @Component
 public class RatingInputs {
@@ -44,6 +46,14 @@ public class RatingInputs {
     public Inputs read(JsonNode body) {
         LocalDate today = com.nsure.common.BusinessTime.today();
         LocalDate effective = today;
+        if (body == null || !body.hasNonNull("effectiveDate") || body.get("effectiveDate").asText().isBlank()) {
+            throw new InvalidFieldException("effectiveDate", "effectiveDate is required: the date the price applies"
+                    + " from (today or up to " + maxDaysAhead + " days ahead). It is never assumed.");
+        }
+        if (!body.hasNonNull("currency") || body.get("currency").asText().isBlank()) {
+            throw new InvalidFieldException("currency", "currency is required (" + currency + " on this installation)."
+                    + " It is never assumed.");
+        }
         if (body != null && body.hasNonNull("effectiveDate") && !body.get("effectiveDate").asText().isBlank()) {
             try {
                 effective = LocalDate.parse(body.get("effectiveDate").asText().trim());
@@ -93,6 +103,35 @@ public class RatingInputs {
             }
         }
         return applies.map(RateTableVersion::getLabel);
+    }
+
+    /**
+     * As {@link #productVersionFor(String, LocalDate, Integer)}, and the caller must name the version when the product
+     * has approved terms in force (NS-SH03-001: never the in-force version by default).
+     */
+    public Integer requiredProductVersionFor(String product, LocalDate day, Integer expected) {
+        Integer inForce = productVersionFor(product, day, expected);
+        if (expected == null && inForce != null) {
+            throw new InvalidFieldException("productVersion", "productVersion is required: " + product + " v" + inForce
+                    + " is in force on " + day + ". Name the version you are pricing under.");
+        }
+        return inForce;
+    }
+
+    /** What a pricing screen must send for {@code product} on {@code day}: the explicit inputs in force. */
+    public java.util.Map<String, Object> expected(String product, LocalDate day) {
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("product", product);
+        out.put("effectiveDate", day);
+        out.put("currency", currency.toUpperCase(java.util.Locale.ROOT));
+        out.put("productVersion", productVersionFor(product, day, null));
+        out.put("maxDaysAhead", maxDaysAhead);
+        java.util.Map<String, String> rates = new java.util.LinkedHashMap<>();
+        em.createQuery("select t from CoverTier t where t.product.name = :p and t.active = true order by t.id",
+                        CoverTier.class).setParameter("p", product).getResultList()
+                .forEach(t -> rates.put(t.getName(), rateVersionFor(t, day, null).orElse(null)));
+        out.put("rateTableVersions", rates);
+        return out;
     }
 
     /** The approved product terms version for new business on {@code day}; a named one must match it. */

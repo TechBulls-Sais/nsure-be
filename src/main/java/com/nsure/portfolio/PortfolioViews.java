@@ -223,7 +223,10 @@ public final class PortfolioViews {
             BigDecimal planPremium,
             Integer termYears,
             BigDecimal termFactor,
-            List<ProductOptions.OptionLine> options
+            List<ProductOptions.OptionLine> options,
+            // NS-SH03-002: the risk premium before charges and each discount, fee and tax step (empty when none).
+            BigDecimal riskPremium,
+            List<java.util.Map<String, String>> chargeSteps
     ) {
     }
 

@@ -1,0 +1,76 @@
+databaseChangeLog:
+  - changeSet:
+      id: 345-party-bank-accounts
+      author: nsure
+      comment: >-
+        NS-SH01-005: bank and mobile-money payment details held on the party, and requests to change a debit-order or
+        wallet mandate's account. Each change is proven by a one-time code sent to the contact already on record (not
+        to anything the request supplies) and then approved by someone other than the person who asked for it
+        (APPROVE_PAYMENT_DETAILS). The old details stay in the history.
+      changes:
+        - createTable:
+            tableName: pty_bank_account
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_pty_bank_account}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_pty_bank_account_ref}}
+              - column: {name: customer_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: purpose, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: method, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: institution, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: branch_code, type: varchar(20)}
+              - column: {name: account_number, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: account_holder, type: varchar(150), constraints: {nullable: false}}
+              - column: {name: account_type, type: varchar(20)}
+              - column: {name: status, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: reason, type: varchar(300)}
+              - column: {name: channel, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: code_sent_to, type: varchar(60)}
+              - column: {name: requested_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: requested_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: verified_by, type: varchar(100)}
+              - column: {name: verified_at, type: timestamp(6)}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(300)}
+              - column: {name: replaced_by_ref, type: varchar(20)}
+        - createIndex:
+            tableName: pty_bank_account
+            indexName: ix_pty_bank_account_customer
+            columns:
+              - column: {name: customer_ref}
+        - createTable:
+            tableName: col_mandate_change
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_col_mandate_change}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_col_mandate_change_ref}}
+              - column: {name: mandate_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: institution, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: account_number, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: account_holder, type: varchar(150)}
+              - column: {name: debit_day, type: int}
+              - column: {name: old_masked, type: varchar(60)}
+              - column: {name: reason, type: varchar(300), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: code_sent_to, type: varchar(60)}
+              - column: {name: requested_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: requested_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: verified_at, type: timestamp(6)}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(300)}
+              - column: {name: new_mandate_ref, type: varchar(20)}
+        - createIndex:
+            tableName: col_mandate_change
+            indexName: ix_col_mandate_change_policy
+            columns:
+              - column: {name: policy_ref}
+        - sql:
+            sql: |
+              INSERT INTO app_permission (permission_group, code, entity_name, action_name, can_maker_checker, function_name)
+              SELECT 'customer', 'APPROVE_PAYMENT_DETAILS', 'PAYMENT_DETAILS', 'APPROVE', FALSE, 'Approve a verified change of a party''s bank details or a mandate''s account (not one you requested)'
+              WHERE NOT EXISTS (SELECT 1 FROM app_permission x WHERE x.code = 'APPROVE_PAYMENT_DETAILS');
+              INSERT INTO app_role_permission (role_id, permission_id)
+              SELECT r.id, p.id FROM app_role r JOIN app_permission p ON p.code = 'APPROVE_PAYMENT_DETAILS'
+              WHERE r.name = 'Super Admin'
+                AND NOT EXISTS (SELECT 1 FROM app_role_permission x WHERE x.role_id = r.id AND x.permission_id = p.id);

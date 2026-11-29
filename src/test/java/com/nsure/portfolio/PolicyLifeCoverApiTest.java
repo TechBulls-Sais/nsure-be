@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.nsure.testsupport.PricingInputs;
 import com.jayway.jsonpath.JsonPath;
 import java.time.LocalDate;
 import org.hamcrest.Matchers;
@@ -36,7 +37,7 @@ class PolicyLifeCoverApiTest {
         mockMvc.perform(post("/portfolio/quote")
                         .with(signedIn("admin", "password"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"declarationAccepted\":true,\"disclosures\":{\"TOBACCO\":\"NO\",\"TREATMENT\":\"NO\"},\"name\":\"Kagiso Sebina\",\"product\":\"Family Funeral\",\"tier\":\"Bronze\"," + family + "}"))
+                        .content("{\"declarationAccepted\":true,\"disclosures\":{\"TOBACCO\":\"NO\",\"TREATMENT\":\"NO\"},\"name\":\"Kagiso Sebina\",\"product\":\"Family Funeral\",\"tier\":\"Bronze\"," + PricingInputs.fields(mockMvc, "Family Funeral") + "," + family + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rated").value(true))
                 .andExpect(jsonPath("$.rateTableVersion").value("RT-00001-v1"))
@@ -126,7 +127,7 @@ class PolicyLifeCoverApiTest {
                         .with(signedIn("admin", "password"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"declarationAccepted\":true,\"disclosures\":{\"TOBACCO\":\"NO\",\"TREATMENT\":\"NO\"},\"name\":\"Masego Pule\",\"product\":\"Individual Credit\",\"tier\":\"Bronze\","
-                                + lives(life("Spouse", "Kitso Pule", 44)) + "}"))
+                                + PricingInputs.fields(mockMvc, "Individual Credit") + "," + lives(life("Spouse", "Kitso Pule", 44)) + "}"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.message").value(
                         "'Spouse' is not covered on the Bronze plan. Allowed: Main Insured"));
@@ -144,7 +145,7 @@ class PolicyLifeCoverApiTest {
         mockMvc.perform(post("/portfolio/quote")
                         .with(signedIn("admin", "password"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"declarationAccepted\":true,\"disclosures\":{\"TOBACCO\":\"NO\",\"TREATMENT\":\"NO\"},\"name\":\"Masego Pule\",\"product\":\"Term Life\",\"tier\":\"Silver\"}"))
+                        .content("{\"declarationAccepted\":true,\"disclosures\":{\"TOBACCO\":\"NO\",\"TREATMENT\":\"NO\"},\"name\":\"Masego Pule\",\"product\":\"Term Life\",\"tier\":\"Silver\"," + PricingInputs.fields(mockMvc, "Term Life") + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rated").value(false))
                 .andExpect(jsonPath("$.lives").isEmpty());
@@ -160,7 +161,8 @@ class PolicyLifeCoverApiTest {
         mockMvc.perform(post("/portfolio/shop/quote")
                         .with(signedIn("goitse", "password1"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"product\":\"Family Funeral\",\"tier\":\"Gold\"," + family + "}"))
+                        .content("{\"product\":\"Family Funeral\",\"tier\":\"Gold\"," + PricingInputs.fields(mockMvc, "Family Funeral")
+                                + "," + family + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.lives[0].fullName").value("Goitse Ramotswa"))
                 .andExpect(jsonPath("$.premium").value(57.5));
@@ -168,7 +170,8 @@ class PolicyLifeCoverApiTest {
         mockMvc.perform(post("/portfolio/shop")
                         .with(signedIn("goitse", "password1"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"product\":\"Family Funeral\",\"tier\":\"Gold\"," + family + "}"))
+                        .content("{\"product\":\"Family Funeral\",\"tier\":\"Gold\"," + PricingInputs.fields(mockMvc, "Family Funeral")
+                                + "," + family + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.requests[0].premium").value(57.5))
                 .andExpect(jsonPath("$.requests[0].rateTableVersion").value("RT-00003-v2"))

@@ -67,6 +67,13 @@ public class PortfolioService {
     private final ProductRelease productRelease;
     /** NS-SH03-001: explicit effective date, currency and versions of a calculation. */
     private final com.nsure.rating.RatingInputs ratingInputs;
+
+    private com.nsure.calculation.PremiumCharges premiumCharges;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void premiumCharges(com.nsure.calculation.PremiumCharges premiumCharges) {
+        this.premiumCharges = premiumCharges;
+    }
     /**
      * NS-IL01-005/006: whether staff may issue a policy without an underwriting-cleared application. Off in every
      * installation (application.yml); only legacy loads and older tests that predate applications switch it on.
@@ -1888,7 +1895,8 @@ public class PortfolioService {
         }
         CoverTier tier = tier(product, tierName);
         Optional<String> version = ratingInputs.rateVersionFor(tier, inputs.effectiveDate(), inputs.rateTableVersion());
-        Integer productVersion = ratingInputs.productVersionFor(product, inputs.effectiveDate(), inputs.productVersion());
+        Integer productVersion = ratingInputs.requiredProductVersionFor(product, inputs.effectiveDate(),
+                inputs.productVersion());
         List<RateTableService.LifeToPrice> others = lives(body);
         List<RateTableService.LifeToPrice> lives = new ArrayList<>();
         lives.add(new RateTableService.LifeToPrice(selfRelationship(), mainName, mainDateOfBirth));
@@ -1904,8 +1912,23 @@ public class PortfolioService {
         // PACK-TERM/PACK-FUN/CC-CASH/RFP-ENDOW: the term factor and the options elected, priced with the plan.
         ProductOptions.Pricing pricing = productOptions.price(tier, ratedPremium(tier, price), mainDateOfBirth,
                 inputs.effectiveDate(), body);
-        BigDecimal premium = price.isEmpty() && pricing.total().compareTo(BigDecimal.valueOf(tier.getPremium())) == 0
+        // The risk premium (plan after the term factor, plus elected options) before discounts, fees and taxes.
+        BigDecimal risk = price.isEmpty() && pricing.total().compareTo(BigDecimal.valueOf(tier.getPremium())) == 0
                 ? BigDecimal.valueOf(tier.getPremium()) : pricing.total();
+        // NS-SH03-002: approved discounts, fees and taxes in force apply on top of the risk premium.
+        com.nsure.calculation.PremiumCharges.Applied charged = premiumCharges == null ? null
+                : premiumCharges.apply(product, tier.getName(), risk, inputs.effectiveDate());
+        List<Map<String, String>> steps = new ArrayList<>();
+        if (charged != null && charged.any()) {
+            charged.result().steps().forEach(st -> {
+                Map<String, String> step = new java.util.LinkedHashMap<>();
+                step.put("label", st.label());
+                step.put("value", st.value());
+                step.put("rounding", st.rounding());
+                steps.add(step);
+            });
+        }
+        BigDecimal premium = charged != null && charged.any() ? charged.total() : risk;
         return new PortfolioViews.QuoteView(
                 product, tier.getName(), tier.getCoverAmount(), price.isPresent(),
                 price.map(RateTableService.PolicyPrice::rateTableVersion).orElse(""),
@@ -1913,7 +1936,7 @@ public class PortfolioService {
                 premium,
                 inputs.effectiveDate(), inputs.currency(), productVersion,
                 price.isPresent() ? rates.ageBasisLabel(tier) : "NOT_RATED (flat premium)",
-                pricing.planPremium(), pricing.termYears(), pricing.termFactor(), pricing.options());
+                pricing.planPremium(), pricing.termYears(), pricing.termFactor(), pricing.options(), risk, steps);
     }
 
     /** KYC review: VERIFIED (the default) or FAILED with a reason the customer sees. */
@@ -2275,8 +2298,12 @@ public class PortfolioService {
         // PACK-TERM/RFP-ENDOW: the plan premium after the term factor, plus the options elected with it.
         ProductOptions.Pricing pricing = productOptions.price(tier, ratedPremium(tier, price),
                 customer.getDateOfBirth(), null, body);
-        row.setPremium(price.isEmpty() && pricing.total().compareTo(BigDecimal.valueOf(tier.getPremium())) == 0
-                ? BigDecimal.valueOf(tier.getPremium()) : pricing.total());
+        BigDecimal risk = price.isEmpty() && pricing.total().compareTo(BigDecimal.valueOf(tier.getPremium())) == 0
+                ? BigDecimal.valueOf(tier.getPremium()) : pricing.total();
+        // NS-SH03-002: approved discounts, fees and taxes in force today apply to what is billed, as on the quote.
+        com.nsure.calculation.PremiumCharges.Applied charged = premiumCharges == null ? null
+                : premiumCharges.apply(row.getProduct(), tier.getName(), risk, com.nsure.common.BusinessTime.today());
+        row.setPremium(charged != null && charged.any() ? charged.total() : risk);
         row.setRateTableVersion(price.map(RateTableService.PolicyPrice::rateTableVersion).orElse(null));
         List<RateTableService.LifeToPrice> all = new ArrayList<>();
         all.add(new RateTableService.LifeToPrice(selfRelationship(), customer.getName(), customer.getDateOfBirth()));

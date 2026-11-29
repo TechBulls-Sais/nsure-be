@@ -37,13 +37,71 @@ public class CommissionRule {
     @Column(name = "effective_from", nullable = false)
     private LocalDate effectiveFrom;
 
+    /** NS-SH06-002: null means any level; otherwise only intermediaries of this level. */
+    @Column(name = "intermediary_level", length = 20)
+    private String intermediaryLevel;
+
+    /** COLLECTED: the premium received. ANNUALISED: initial commission on a year's premium, paid on the first one. */
+    @Column(name = "premium_basis", nullable = false, length = 20)
+    private String premiumBasis = COLLECTED;
+
+    /** NS-SH06-002: null means any agreement; otherwise only this agreement version. */
+    @Column(name = "agreement_ref", length = 20)
+    private String agreementRef;
+
+    @Column(name = "agreement_version")
+    private Integer agreementVersion;
+
     @Column(name = "created_by", nullable = false, length = 100)
     private String createdBy;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
+    public static final String COLLECTED = "COLLECTED";
+    public static final String ANNUALISED = "ANNUALISED";
+
     protected CommissionRule() {
+    }
+
+    CommissionRule scoped(String level, String basis, String agreementRef, Integer agreementVersion) {
+        this.intermediaryLevel = level;
+        this.premiumBasis = basis == null ? COLLECTED : basis;
+        this.agreementRef = agreementRef;
+        this.agreementVersion = agreementVersion;
+        return this;
+    }
+
+    /** How many of level and agreement the rule names: a more specific rule wins over a general one. */
+    int specificity() {
+        return (intermediaryLevel == null ? 0 : 1) + (agreementRef == null ? 0 : 2);
+    }
+
+    boolean appliesTo(Intermediary intermediary, Agreement agreement) {
+        if (intermediaryLevel != null && !intermediaryLevel.equals(intermediary.getLevel())) {
+            return false;
+        }
+        if (agreementRef != null) {
+            return agreement != null && agreementRef.equals(agreement.getRef())
+                    && (agreementVersion == null || agreementVersion == agreement.getVersion());
+        }
+        return true;
+    }
+
+    public String getIntermediaryLevel() {
+        return intermediaryLevel;
+    }
+
+    public String getPremiumBasis() {
+        return premiumBasis;
+    }
+
+    public String getAgreementRef() {
+        return agreementRef;
+    }
+
+    public Integer getAgreementVersion() {
+        return agreementVersion;
     }
 
     CommissionRule(String product, String intermediaryType, BigDecimal initialRatePercent,

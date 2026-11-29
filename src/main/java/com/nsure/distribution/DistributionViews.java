@@ -30,7 +30,9 @@ public final class DistributionViews {
             String createdBy,
             LocalDateTime createdAt,
             String updatedBy,
-            LocalDateTime updatedAt
+            LocalDateTime updatedAt,
+            // NS-SH06-002: STANDARD, SENIOR or PRINCIPAL.
+            String level
     ) {
     }
 
@@ -44,7 +46,12 @@ public final class DistributionViews {
             // The rule in force today for its product and intermediary type.
             boolean current,
             String createdBy,
-            LocalDateTime createdAt
+            LocalDateTime createdAt,
+            // NS-SH06-002: null = any level / any agreement; COLLECTED or ANNUALISED premium basis.
+            String intermediaryLevel,
+            String premiumBasis,
+            String agreementRef,
+            Integer agreementVersion
     ) {
     }
 

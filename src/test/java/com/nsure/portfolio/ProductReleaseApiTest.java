@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.nsure.testsupport.PricingInputs;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jayway.jsonpath.JsonPath;
@@ -39,7 +40,9 @@ class ProductReleaseApiTest {
 
     private static final String RULES = """
             {"ageBasis":"LAST_BIRTHDAY","cessationAge":70,"lapseAfterMissedPremiums":2,"coolingOffDays":30,
-             "refundOnCancellation":"FULL_WITHIN_COOLING_OFF","maxBeneficiaries":3}""";
+             "refundOnCancellation":"FULL_WITHIN_COOLING_OFF","maxBeneficiaries":3,
+             "benefits":[{"code":"DEATH","event":"DEATH","basis":"SUM_ASSURED_PERCENT","value":100,"waitingMonths":0}],
+             "claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}""";
 
     @Autowired
     private MockMvc mockMvc;
@@ -136,14 +139,17 @@ class ProductReleaseApiTest {
                 .andExpect(jsonPath("$[?(@.name == 'Release Life')].tiers[0].name").value("Standard"))
                 .andExpect(jsonPath("$[?(@.name == 'Release Life')].tiers[0].premium").value(300));
         String young = customer("Thato Release", LocalDate.now().minusYears(30));
+        String explicit = PricingInputs.fields(mockMvc, "Release Life");
         String old = customer("Kgosi Release", LocalDate.now().minusYears(70));
         mockMvc.perform(json(post("/portfolio/quote"), "admin",
-                        "{\"customerRef\":\"" + young + "\",\"product\":\"Release Life\",\"tier\":\"Standard\"}"))
+                        "{\"customerRef\":\"" + young + "\",\"product\":\"Release Life\",\"tier\":\"Standard\","
+                                + explicit + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.premium").value(300))
                 .andExpect(jsonPath("$.cover").value(500000));
         mockMvc.perform(json(post("/portfolio/quote"), "admin",
-                        "{\"customerRef\":\"" + old + "\",\"product\":\"Release Life\",\"tier\":\"Standard\"}"))
+                        "{\"customerRef\":\"" + old + "\",\"product\":\"Release Life\",\"tier\":\"Standard\","
+                                + explicit + "}"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.message").value(Matchers.containsString("accepts lives aged 18–65")));
         // The contract terms version for new business comes from the configuration (3 months ≈ 90 days demo rule).
@@ -157,7 +163,8 @@ class ProductReleaseApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("Withdrawn"));
         mockMvc.perform(json(post("/portfolio/quote"), "admin",
-                        "{\"customerRef\":\"" + young + "\",\"product\":\"Release Life\",\"tier\":\"Standard\"}"))
+                        "{\"customerRef\":\"" + young + "\",\"product\":\"Release Life\",\"tier\":\"Standard\","
+                                + explicit + "}"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.message").value(Matchers.containsString("not available")));
         assertThat(events("ProductWithdrawn", ref)).isEqualTo(1);

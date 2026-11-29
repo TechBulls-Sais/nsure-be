@@ -543,6 +543,24 @@ databaseChangeLog:
       file: changes/334-group-gap-demo.yaml
       relativeToChangelogFile: true
   - include:
+      file: changes/345-payment-details-control.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/346-commission-structure.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/347-claim-split-payouts.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/348-calculation-traces-and-charges.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/349-product-release-compatibility.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/350-message-language.yaml
+      relativeToChangelogFile: true
+  - include:
       file: changes/360-interface-contracts-and-manifests.yaml
       relativeToChangelogFile: true
   - include:

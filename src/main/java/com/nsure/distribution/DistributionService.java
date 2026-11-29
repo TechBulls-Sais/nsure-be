@@ -39,8 +39,9 @@ public class DistributionService {
     private final Outbox outbox;
     private final boolean transferApproval;
     private final Set<String> paymentHold;
+    private final CommissionCaps caps;
 
-    public DistributionService(EntityManager em, PlatformSecurityContext security, Outbox outbox,
+    public DistributionService(EntityManager em, PlatformSecurityContext security, Outbox outbox, CommissionCaps caps,
             @org.springframework.beans.factory.annotation.Value("${nsure.distribution.transfer-approval:true}")
             boolean transferApproval,
             @org.springframework.beans.factory.annotation.Value("${nsure.distribution.payment-hold-statuses:SUSPENDED}")
@@ -50,6 +51,7 @@ public class DistributionService {
         this.outbox = outbox;
         this.transferApproval = transferApproval;
         this.paymentHold = statuses(paymentHold);
+        this.caps = caps;
     }
 
     static Set<String> statuses(String csv) {
@@ -111,6 +113,9 @@ public class DistributionService {
         }
         Intermediary row = new Intermediary(name, type, licence, expiry, parent, optional(body, "email", 150),
                 optional(body, "mobile", 40), user.getUsername());
+        if (body.hasNonNull("level")) {
+            row.changeLevel(level(body), user.getUsername());
+        }
         em.persist(row);
         em.flush();
         row.numbered();
@@ -135,6 +140,9 @@ public class DistributionService {
         String email = body.has("email") ? optional(body, "email", 150) : row.getEmail();
         String mobile = body.has("mobile") ? optional(body, "mobile", 40) : row.getMobile();
         row.update(name, licence, expiry, email, mobile, user.getUsername());
+        if (body.hasNonNull("level")) {
+            row.changeLevel(level(body), user.getUsername());
+        }
         if (body.hasNonNull("status")) {
             String status = upper(body.get("status").asText());
             if (!STATUSES.contains(status)) {
@@ -163,7 +171,7 @@ public class DistributionService {
         LocalDate today = com.nsure.common.BusinessTime.today();
         Map<String, Long> current = new HashMap<>();
         for (CommissionRule rule : rules) {
-            if (!rule.getEffectiveFrom().isAfter(today)) {
+            if (!rule.getEffectiveFrom().isAfter(today) && rule.specificity() == 0) {
                 current.putIfAbsent(rule.getProduct() + "|" + rule.getIntermediaryType(), rule.getId());
             }
         }
@@ -171,7 +179,8 @@ public class DistributionService {
                 .map(r -> new DistributionViews.CommissionRuleView(r.getId(), r.getProduct(), r.getIntermediaryType(),
                         r.getInitialRatePercent(), r.getRenewalRatePercent(), r.getEffectiveFrom(),
                         r.getId().equals(current.get(r.getProduct() + "|" + r.getIntermediaryType())),
-                        r.getCreatedBy(), r.getCreatedAt()))
+                        r.getCreatedBy(), r.getCreatedAt(), r.getIntermediaryLevel(), r.getPremiumBasis(),
+                        r.getAgreementRef(), r.getAgreementVersion()))
                 .toList();
     }
 
@@ -192,22 +201,55 @@ public class DistributionService {
         BigDecimal initial = percent(body, "initialRatePercent");
         BigDecimal renewal = percent(body, "renewalRatePercent");
         LocalDate from = body.hasNonNull("effectiveFrom") ? date(body, "effectiveFrom", true) : com.nsure.common.BusinessTime.today();
+        // NS-SH06-002: optionally keyed on the intermediary level, the premium basis and an agreement version.
+        String ruleLevel = body.hasNonNull("intermediaryLevel") && !body.get("intermediaryLevel").asText().isBlank()
+                ? level(body.get("intermediaryLevel").asText()) : null;
+        String basis = body.hasNonNull("premiumBasis") && !body.get("premiumBasis").asText().isBlank()
+                ? upper(body.get("premiumBasis").asText()) : CommissionRule.COLLECTED;
+        if (!Set.of(CommissionRule.COLLECTED, CommissionRule.ANNUALISED).contains(basis)) {
+            throw new IllegalArgumentException("Premium basis must be COLLECTED or ANNUALISED.");
+        }
+        String agreementRef = optional(body, "agreementRef", 20);
+        Integer agreementVersion = null;
+        if (agreementRef != null) {
+            String asked = agreementRef;
+            Agreement agreement = em.createQuery("select a from Agreement a join fetch a.intermediary where a.ref = :ref",
+                            Agreement.class).setParameter("ref", asked.toUpperCase(Locale.ROOT))
+                    .getResultStream().findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown agreement " + asked + "."));
+            if (!agreement.getIntermediary().getType().equals(type)) {
+                throw new IllegalArgumentException("Agreement " + agreement.getRef() + " is with a "
+                        + agreement.getIntermediary().getType().toLowerCase(Locale.ROOT) + ", not a "
+                        + type.toLowerCase(Locale.ROOT) + ".");
+            }
+            agreementRef = agreement.getRef();
+            agreementVersion = agreement.getVersion();
+        }
+        // NS-SH06-004: a rate above the maximum permitted total is refused before any commission is paid on it.
+        caps.requireWithin(product, Commission.INITIAL, initial, "the initial rate");
+        caps.requireWithin(product, Commission.RENEWAL, renewal, "the renewal rate");
         Long clash = em.createQuery("select count(r) from CommissionRule r where r.product = :product"
-                        + " and r.intermediaryType = :type and r.effectiveFrom = :from", Long.class)
+                        + " and r.intermediaryType = :type and r.effectiveFrom = :from"
+                        + " and coalesce(r.intermediaryLevel, '-') = :level and coalesce(r.agreementRef, '-') = :agreement",
+                        Long.class)
                 .setParameter("product", product)
                 .setParameter("type", type)
                 .setParameter("from", from)
+                .setParameter("level", ruleLevel == null ? "-" : ruleLevel)
+                .setParameter("agreement", agreementRef == null ? "-" : agreementRef)
                 .getSingleResult();
         if (clash > 0) {
             throw new ConflictException("A " + type + " rule for " + product + " already starts on " + from
                     + ". Rules are not edited; add one from a later date.");
         }
-        CommissionRule rule = new CommissionRule(product, type, initial, renewal, from, user.getUsername());
+        CommissionRule rule = new CommissionRule(product, type, initial, renewal, from, user.getUsername())
+                .scoped(ruleLevel, basis, agreementRef, agreementVersion);
         em.persist(rule);
         em.flush();
         CommissionRule inForce = CommissionEventHandler.ruleInForce(em, product, type, com.nsure.common.BusinessTime.today()).orElse(null);
         return new DistributionViews.CommissionRuleView(rule.getId(), product, type, initial, renewal, from,
-                inForce != null && inForce.getId().equals(rule.getId()), rule.getCreatedBy(), rule.getCreatedAt());
+                inForce != null && inForce.getId().equals(rule.getId()), rule.getCreatedBy(), rule.getCreatedAt(),
+                ruleLevel, basis, agreementRef, agreementVersion);
     }
 
     // ── policy assignments ────────────────────────────────────────────────────────────────────────
@@ -569,7 +611,8 @@ public class DistributionService {
         return new DistributionViews.IntermediaryView(i.getRef(), i.getName(), i.getType(), i.getLicenceNumber(),
                 i.getStatus(), i.getStatusReason(), i.getAppointmentExpiry(), i.canTakeBusiness(com.nsure.common.BusinessTime.today()),
                 parent == null ? null : parent.getRef(), parent == null ? null : parent.getName(), i.getEmail(),
-                i.getMobile(), open, balance, i.getCreatedBy(), i.getCreatedAt(), i.getUpdatedBy(), i.getUpdatedAt());
+                i.getMobile(), open, balance, i.getCreatedBy(), i.getCreatedAt(), i.getUpdatedBy(), i.getUpdatedAt(),
+                i.getLevel());
     }
 
     private static DistributionViews.AssignmentView view(PolicyAssignment a, InsurancePolicy policy) {
@@ -652,6 +695,20 @@ public class DistributionService {
             throw new IllegalArgumentException(field + " can have at most two decimal places.");
         }
         return rate.setScale(2);
+    }
+
+    static final Set<String> LEVELS = Set.of("STANDARD", "SENIOR", "PRINCIPAL");
+
+    private static String level(JsonNode body) {
+        return level(body.get("level").asText());
+    }
+
+    private static String level(String raw) {
+        String level = upper(raw.trim());
+        if (!LEVELS.contains(level)) {
+            throw new IllegalArgumentException("Intermediary level must be STANDARD, SENIOR or PRINCIPAL.");
+        }
+        return level;
     }
 
     private static String upper(String value) {

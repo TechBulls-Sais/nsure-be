@@ -46,6 +46,26 @@ public class ClaimBenefitLine {
     @Column(name = "recorded_by", nullable = false, length = 100)
     private String recordedBy;
 
+    // NS-SH05-003: how this line's payee is paid, who verified the payee (not who entered it), the share of the
+    // approved payout allocated to the line and the payout instruction that pays it.
+    @Column(name = "payee_method", length = 30)
+    private String payeeMethod;
+
+    @Column(name = "payee_verified_by", length = 100)
+    private String payeeVerifiedBy;
+
+    @Column(name = "payee_verified_at")
+    private LocalDateTime payeeVerifiedAt;
+
+    @Column(name = "payout_amount", precision = 19, scale = 2)
+    private BigDecimal payoutAmount;
+
+    @Column(name = "allocation_trace", length = 500)
+    private String allocationTrace;
+
+    @Column(name = "instruction_ref", length = 20)
+    private String instructionRef;
+
     @Column(name = "recorded_at", nullable = false)
     private LocalDateTime recordedAt;
 
@@ -63,6 +83,57 @@ public class ClaimBenefitLine {
         this.dueDate = dueDate;
         this.recordedBy = recordedBy;
         this.recordedAt = LocalDateTime.now().withNano(0);
+    }
+
+    void payeeMethod(String method) {
+        this.payeeMethod = method;
+    }
+
+    void verifyPayee(String by) {
+        this.payeeVerifiedBy = by;
+        this.payeeVerifiedAt = LocalDateTime.now().withNano(0);
+    }
+
+    void clearPayeeVerification() {
+        this.payeeVerifiedBy = null;
+        this.payeeVerifiedAt = null;
+    }
+
+    void allocate(BigDecimal amount, String trace) {
+        this.payoutAmount = amount;
+        this.allocationTrace = trace == null || trace.length() <= 500 ? trace : trace.substring(0, 500);
+    }
+
+    void instruction(String ref) {
+        this.instructionRef = ref;
+    }
+
+    public String getClaimRef() {
+        return claimRef;
+    }
+
+    public String getRecordedBy() {
+        return recordedBy;
+    }
+
+    public String getPayeeMethod() {
+        return payeeMethod;
+    }
+
+    public String getPayeeVerifiedBy() {
+        return payeeVerifiedBy;
+    }
+
+    public BigDecimal getPayoutAmount() {
+        return payoutAmount;
+    }
+
+    public String getAllocationTrace() {
+        return allocationTrace;
+    }
+
+    public String getInstructionRef() {
+        return instructionRef;
     }
 
     public int getLineNo() {

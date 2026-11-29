@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.nsure.testsupport.PricingInputs;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,7 +39,7 @@ class PartnerWorkspacesApiTest {
         String client = customer("Gofaone Client", "gofaone.c@example.com");
         // Not yet in the agent's book: no quote.
         mockMvc.perform(json(post("/ops/portal/quote"), "agent", "{\"customerRef\":\"" + client
-                        + "\",\"product\":\"Term Life\",\"tier\":\"Silver\"}"))
+                        + "\",\"product\":\"Term Life\",\"tier\":\"Silver\"," + PricingInputs.fields(mockMvc, "Term Life") + "}"))
                 .andExpect(status().isNotFound());
         String ref = JsonPath.read(mockMvc.perform(json(post("/ops/portal/submissions"), "agent",
                         "{\"type\":\"NEW_APPLICATION\",\"customerRef\":\"" + client + "\",\"product\":\"Term Life\","
@@ -64,10 +65,10 @@ class PartnerWorkspacesApiTest {
                 .andExpect(jsonPath("$.arrears").isArray());
         // Now a client in the book: the agent prices cover with the real rating service.
         mockMvc.perform(json(post("/ops/portal/quote"), "agent", "{\"customerRef\":\"" + client
-                        + "\",\"product\":\"Term Life\",\"tier\":\"Silver\"}"))
+                        + "\",\"product\":\"Term Life\",\"tier\":\"Silver\"," + PricingInputs.fields(mockMvc, "Term Life") + "}"))
                 .andExpect(status().isOk());
         mockMvc.perform(json(post("/ops/portal/quote"), "lender", "{\"customerRef\":\"" + client
-                        + "\",\"product\":\"Term Life\",\"tier\":\"Silver\"}"))
+                        + "\",\"product\":\"Term Life\",\"tier\":\"Silver\"," + PricingInputs.fields(mockMvc, "Term Life") + "}"))
                 .andExpect(status().isForbidden());
     }
 

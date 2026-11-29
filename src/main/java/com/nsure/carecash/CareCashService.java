@@ -112,6 +112,13 @@ public class CareCashService {
     /** Payout instructions for Care Cash events are of this source type. */
     public static final String PAYOUT_SOURCE = "CARE_CASH";
 
+    private com.nsure.calculation.CalculationTraces traces;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void calculationTraces(com.nsure.calculation.CalculationTraces traces) {
+        this.traces = traces;
+    }
+
     public CareCashService(EntityManager em, PlatformSecurityContext security, Outbox outbox, ReferenceNumbers numbers,
             EvidenceChain audit, WorkflowHistory history, PolicyWorkflow workflow, PayoutService payouts,
             CareCashRules ruleSets, ClaimWorkflow claims) {
@@ -203,6 +210,11 @@ public class CareCashService {
         CareCashEvent e = calculate(p, body, user.getUsername());
         e.ref = numbers.next("CCE-", 6, () -> 0);
         em.persist(e);
+        // NS-SH03-005: the benefit's money calculation is kept as a replayable trace (not payable: a zero benefit).
+        if (traces != null) {
+            traces.record("CARE_CASH", e.ref, "carecash-benefit/1", parts(e), e.amount.toPlainString(),
+                    user.getUsername());
+        }
         return view(e);
     }
 
@@ -684,6 +696,7 @@ public class CareCashService {
                         + " (once per life).");
             } else {
                 e.amount = Money.of(BigDecimal.valueOf(r.i("accidentalDeathAmount")));
+                parts(e).put("fixedAmount", String.valueOf(r.i("accidentalDeathAmount")));
                 if ("AGGREGATE".equals(r.s("accidentalDeathLimit")) && daily.signum() > 0) {
                     // §07: AGGREGATE counts the benefit against the life's and policy's day limits as daily-benefit
                     // equivalent days, and pays only what those limits still allow.
@@ -695,12 +708,15 @@ public class CareCashService {
                     int allowed = Math.max(0, Math.min(days, Math.min(lifeLeft, policyLeft)));
                     if (allowed == 0) {
                         e.amount = Money.of(BigDecimal.ZERO);
+                        parts(e).remove("fixedAmount");
                         trace.add("Not payable: accidental death counts against the day limits (aggregate) and they"
                                 + " are exhausted.");
                         return finish(e, trace);
                     }
                     if (allowed < days) {
                         e.amount = Money.of(daily.multiply(BigDecimal.valueOf(allowed)));
+                        parts(e).remove("fixedAmount");
+                        parts(e).put("dailyMultiples", String.valueOf(allowed));
                     }
                     e.paidDays = allowed;
                     trace.add("Accidental death benefit " + Money.display(e.amount) + " (aggregate with the day limits: "
@@ -733,6 +749,7 @@ public class CareCashService {
             } else {
                 int paidBirths = "PER_BIRTH".equals(r.s("multipleBirths")) ? births : 1;
                 e.amount = Money.of(daily.multiply(BigDecimal.valueOf((long) r.i("maternityMultiple") * paidBirths)));
+                parts(e).put("dailyMultiples", String.valueOf((long) r.i("maternityMultiple") * paidBirths));
                 trace.add("Maternity: " + r.i("maternityMultiple") + " × daily benefit" + (paidBirths > 1 ? " × "
                         + paidBirths + " live births" : "") + " = " + Money.display(e.amount) + " (claim " + (had + 1)
                         + " of " + r.i("maternityMaxClaims") + ").");
@@ -763,12 +780,14 @@ public class CareCashService {
             }
             e.paidDays = 1;
             e.amount = Money.of(daily.multiply(BigDecimal.valueOf(r.i("dayCasePercent"))).divide(BigDecimal.valueOf(100)));
+            parts(e).put("dayCasePercent", String.valueOf(r.i("dayCasePercent")));
             trace.add("Day case (" + (e.procedureName == null ? "procedure not named" : e.procedureName) + "): "
                     + r.i("dayCasePercent") + "% of the daily benefit = " + Money.display(e.amount)
                     + "; counts 1 day against limits.");
             if (e.surgery) {
                 BigDecimal surgery = Money.of(daily.multiply(BigDecimal.valueOf(r.i("surgeryPercent"))).divide(BigDecimal.valueOf(100)));
                 e.amount = e.amount.add(surgery);
+                parts(e).put("surgeryPercent", String.valueOf(r.i("surgeryPercent")));
                 trace.add("Surgical benefit: " + r.i("surgeryPercent") + "% of the daily benefit, once per event = "
                         + Money.display(surgery) + ".");
             }
@@ -834,6 +853,9 @@ public class CareCashService {
         }
         int ward = payable - icu;
         BigDecimal total = daily.multiply(BigDecimal.valueOf(ward));
+        parts(e).put("wardDays", String.valueOf(ward)).put("icuDays", String.valueOf(icu))
+                .put("icuPercent", String.valueOf(r.i("icuPercent")));
+        int longStayMultiples = 0;
         trace.add(ward + " ward day(s) × " + Money.display(daily) + " = " + Money.display(total) + ".");
         if (icu > 0) {
             BigDecimal icuAmount = daily.multiply(BigDecimal.valueOf(r.i("icuPercent"))).divide(BigDecimal.valueOf(100))
@@ -845,6 +867,7 @@ public class CareCashService {
         if (e.surgery && !surgeryPaid) {
             BigDecimal surgery = daily.multiply(BigDecimal.valueOf(r.i("surgeryPercent"))).divide(BigDecimal.valueOf(100));
             total = total.add(surgery);
+            parts(e).put("surgeryPercent", String.valueOf(r.i("surgeryPercent")));
             trace.add("Surgical benefit (" + (e.procedureName == null ? "procedure not named" : e.procedureName) + "): "
                     + r.i("surgeryPercent") + "% of the daily benefit, once per event = " + Money.display(surgery) + ".");
         } else if (e.surgery) {
@@ -855,12 +878,14 @@ public class CareCashService {
         if (stay > r.i("longStay1Nights")) {
             BigDecimal uplift = daily.multiply(BigDecimal.valueOf(r.i("longStay1Multiple")));
             total = total.add(uplift);
+            longStayMultiples += r.i("longStay1Multiple");
             trace.add("Long stay beyond " + r.i("longStay1Nights") + " days (" + stay + " " + basis + "): "
                     + r.i("longStay1Multiple") + " × daily benefit = " + Money.display(uplift) + ".");
         }
         if (stay > r.i("longStay2Nights")) {
             BigDecimal uplift = daily.multiply(BigDecimal.valueOf(r.i("longStay2Multiple")));
             total = total.add(uplift);
+            longStayMultiples += r.i("longStay2Multiple");
             trace.add("Long stay beyond " + r.i("longStay2Nights") + " days: a further " + r.i("longStay2Multiple")
                     + " × daily benefit = " + Money.display(uplift) + ".");
         }
@@ -869,8 +894,22 @@ public class CareCashService {
             trace.add("Premium waiver: " + r.i("waiverMonths") + " months from the next unpaid premium, after "
                     + r.i("waiverAfterDays") + " or more consecutive admission days (applied on approval).");
         }
+        if (longStayMultiples > 0) {
+            parts(e).put("dailyMultiples", String.valueOf(longStayMultiples));
+        }
         e.amount = Money.of(total);
         return finish(e, trace);
+    }
+
+    /** NS-SH03-005: the formula inputs of the event's benefit, started with its daily benefit. */
+    private static com.fasterxml.jackson.databind.node.ObjectNode parts(CareCashEvent e) {
+        if (e.formula == null) {
+            e.formula = com.nsure.calculation.CalculationFormulas.object();
+            e.formula.put("dailyBenefit", e.dailyBenefit.toPlainString());
+            e.formula.put("eventType", e.eventType);
+            e.formula.put("ruleVersion", String.valueOf(e.ruleVersion));
+        }
+        return e.formula;
     }
 
     private static int cap(int days, int limit, String name, List<String> trace) {

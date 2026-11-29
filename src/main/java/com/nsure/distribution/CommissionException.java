@@ -24,6 +24,8 @@ public class CommissionException {
     public static final String NO_ASSIGNMENT = "NO_ASSIGNMENT";
     public static final String NO_RULE = "NO_RULE";
     public static final String NOT_IN_AGREEMENT = "NOT_IN_AGREEMENT";
+    /** NS-SH06-004: the rate plus overrides would exceed the maximum permitted total; nothing accrued. */
+    public static final String EXCEEDS_MAXIMUM = "EXCEEDS_MAXIMUM";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

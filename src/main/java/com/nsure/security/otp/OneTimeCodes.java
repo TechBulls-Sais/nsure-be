@@ -41,6 +41,8 @@ public class OneTimeCodes {
         CUSTOMER_SIGNUP,
         /** NS-SH01-005: proves a new email or phone belongs to the customer before the change is approved. */
         CONTACT_CHANGE,
+        /** NS-SH01-005: confirms a change of bank details or mandate account, sent to the contact already on record. */
+        PAYMENT_DETAILS_CHANGE,
         /** NS-SH11-001: account recovery, sent to the customer's verified mobile. */
         ACCOUNT_RECOVERY
     }
@@ -107,6 +109,7 @@ public class OneTimeCodes {
                         ? "Online sign-up is not available yet: no SMS or e-mail provider is connected. Please contact"
                                 + " us to open an account."
                         : purpose == Purpose.CONTACT_CHANGE || purpose == Purpose.ACCOUNT_RECOVERY
+                                || purpose == Purpose.PAYMENT_DETAILS_CHANGE
                         ? "No SMS or e-mail provider is connected to send the verification code."
                         : "Sign-in needs a one-time code, and no SMS or e-mail provider is connected to send it. Ask"
                                 + " your administrator.");

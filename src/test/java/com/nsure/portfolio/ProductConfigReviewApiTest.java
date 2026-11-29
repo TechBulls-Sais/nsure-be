@@ -31,7 +31,9 @@ class ProductConfigReviewApiTest {
     private static final String CONFIG = """
             {"name":"Review Life","code":"RV-01","status":"%s","benefits":["Death benefit"],"channels":["Customer portal"],
              "rules":{"ageBasis":"LAST_BIRTHDAY","cessationAge":70,"lapseAfterMissedPremiums":2,"coolingOffDays":30,
-                      "refundOnCancellation":"FULL_WITHIN_COOLING_OFF"}}
+                      "refundOnCancellation":"FULL_WITHIN_COOLING_OFF",
+                      "benefits":[{"code":"DEATH","event":"DEATH","basis":"SUM_ASSURED_PERCENT","value":100}],
+                      "claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}}
             """;
 
     @Autowired

@@ -49,6 +49,9 @@ public class CareCashEvent {
     int waiverMonths;
     @Column(nullable = false, length = 3000)
     String trace;
+    /** NS-SH03-005: the money parts of the benefit, recorded as the carecash-benefit/1 formula's inputs. */
+    @jakarta.persistence.Transient
+    com.fasterxml.jackson.databind.node.ObjectNode formula;
     @Column(nullable = false, length = 20)
     String status;
     @Column(name = "created_by", nullable = false, length = 100)
