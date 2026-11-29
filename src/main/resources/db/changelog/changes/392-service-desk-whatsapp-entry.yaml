@@ -1,0 +1,15 @@
+databaseChangeLog:
+  - changeSet:
+      id: 392-service-desk-whatsapp-entry
+      author: nsure
+      comment: >
+        NS-SH10-001 with AT-SH09B-03: the service desk workflows' entry rule (361) listed the four staff channels but not
+        WHATSAPP, which the desk also takes: a WhatsApp reply from a customer's verified number opens a service request on
+        that channel. The enforced rule refused it, so verified inbound WhatsApp messages could not be linked to a case.
+        The rule now admits every channel the desk takes. Only definitions still on the seeded rule are changed, and
+        each definition version keeps the rule of its definition, as in 361.
+      changes:
+        - sql:
+            sql: |
+              UPDATE wf_definition SET entry_rule = 'channel in PORTAL,PHONE,EMAIL,WALK_IN,WHATSAPP' WHERE code IN ('SERVICE_REQUEST', 'COMPLAINT') AND entry_rule = 'channel in PORTAL,PHONE,EMAIL,WALK_IN';
+              UPDATE wf_definition_version SET entry_rule = 'channel in PORTAL,PHONE,EMAIL,WALK_IN,WHATSAPP' WHERE code IN ('SERVICE_REQUEST', 'COMPLAINT') AND entry_rule = 'channel in PORTAL,PHONE,EMAIL,WALK_IN';

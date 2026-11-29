@@ -593,3 +593,9 @@ databaseChangeLog:
   - include:
       file: changes/390-performance-indexes.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/391-demo-release-benefit-claim-billing-rules.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/392-service-desk-whatsapp-entry.yaml
+      relativeToChangelogFile: true

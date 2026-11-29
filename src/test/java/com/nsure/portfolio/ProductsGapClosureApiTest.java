@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nsure.testsupport.PricingInputs;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -49,6 +50,8 @@ class ProductsGapClosureApiTest {
     private JdbcTemplate jdbc;
 
     private int people;
+
+    private final Map<String, String> pricingInputs = new java.util.HashMap<>();
 
     // ── demo data completeness ───────────────────────────────────────────────────────────────────
 
@@ -99,7 +102,7 @@ class ProductsGapClosureApiTest {
                         product, age);
                 String term = terms.isEmpty() ? "" : ",\"termYears\":" + terms.get(terms.size() - 1);
                 String body = "{\"product\":\"" + product + "\",\"tier\":\"" + tier + "\",\"dateOfBirth\":\""
-                        + LocalDate.now().minusYears(age).minusDays(30) + "\"" + term + "}";
+                        + LocalDate.now().minusYears(age).minusDays(30) + "\"" + term + "," + inputs(product) + "}";
                 MvcResult result = mockMvc.perform(json(post("/portfolio/calculation-test"), "actuary", body)).andReturn();
                 assertThat(result.getResponse().getStatus()).as(product + " " + tier + " age " + age + ": "
                         + result.getResponse().getContentAsString()).isEqualTo(200);
@@ -110,7 +113,7 @@ class ProductsGapClosureApiTest {
             }
             // One day too old is refused, never priced from a nearby band.
             String tooOld = "{\"product\":\"" + product + "\",\"tier\":\"" + tier + "\",\"dateOfBirth\":\""
-                    + LocalDate.now().minusYears(ages[1] + 1) + "\"}";
+                    + LocalDate.now().minusYears(ages[1] + 1) + "\"," + inputs(product) + "}";
             mockMvc.perform(json(post("/portfolio/calculation-test"), "actuary", tooOld))
                     .andExpect(status().is4xxClientError());
         }
@@ -161,7 +164,8 @@ class ProductsGapClosureApiTest {
     @Test
     void termLifeElectsCashbackOrReturnOfPremiumAndOnlyTheElectedBenefitIsPaid() throws Exception {
         String customer = customer(36);
-        String quote = "{\"customerRef\":\"" + customer + "\",\"product\":\"Term Life\",\"tier\":\"Bronze\"";
+        String quote = "{\"customerRef\":\"" + customer + "\",\"product\":\"Term Life\",\"tier\":\"Bronze\","
+                + inputs("Term Life");
         // Priced with the plan: 12% (cashback) or 25% (return of premium) of the plan premium of 230.
         mockMvc.perform(json(post("/portfolio/quote"), "admin", quote + ",\"options\":[\"CASHBACK\"]}"))
                 .andExpect(status().isOk())
@@ -221,7 +225,7 @@ class ProductsGapClosureApiTest {
         // Gold covers adults for the 50,000 funeral maximum (RT-00003 v2), never 100,000.
         String customer = customer(40);
         mockMvc.perform(json(post("/portfolio/quote"), "admin", "{\"customerRef\":\"" + customer
-                        + "\",\"product\":\"Family Funeral\",\"tier\":\"Gold\"}"))
+                        + "\",\"product\":\"Family Funeral\",\"tier\":\"Gold\"," + inputs("Family Funeral") + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.cover").value(50000))
                 .andExpect(jsonPath("$.rateTableVersion").value("RT-00003-v2"))
@@ -231,7 +235,8 @@ class ProductsGapClosureApiTest {
                 + " ('RT-00001', 'RT-00002', 'RT-00003') and v.status = 'PUBLISHED'", BigDecimal.class))
                 .isLessThanOrEqualTo(new BigDecimal("50000"));
         // Additional life cover up to 250,000, rated per 1,000 by age (40-44: 1.05).
-        String silver = "{\"customerRef\":\"" + customer + "\",\"product\":\"Family Funeral\",\"tier\":\"Silver\"";
+        String silver = "{\"customerRef\":\"" + customer + "\",\"product\":\"Family Funeral\",\"tier\":\"Silver\","
+                + inputs("Family Funeral");
         mockMvc.perform(json(post("/portfolio/quote"), "admin", silver
                         + ",\"options\":[{\"code\":\"ADDITIONAL_LIFE\",\"coverAmount\":100000}]}"))
                 .andExpect(status().isOk())
@@ -309,12 +314,12 @@ class ProductsGapClosureApiTest {
         String customer = customer(35);
         // The term is a rating factor: 297.50 (20-year basis, age 35-39) x 1.42 for 15 years.
         mockMvc.perform(json(post("/portfolio/quote"), "admin", "{\"customerRef\":\"" + customer
-                        + "\",\"product\":\"Endowment\",\"tier\":\"Standard\",\"termYears\":15}"))
+                        + "\",\"product\":\"Endowment\",\"tier\":\"Standard\",\"termYears\":15," + inputs("Endowment") + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.termYears").value(15))
                 .andExpect(jsonPath("$.premium").value(422.45));
         mockMvc.perform(json(post("/portfolio/quote"), "admin", "{\"customerRef\":\"" + customer(58)
-                        + "\",\"product\":\"Endowment\",\"tier\":\"Standard\",\"termYears\":20}"))
+                        + "\",\"product\":\"Endowment\",\"tier\":\"Standard\",\"termYears\":20," + inputs("Endowment") + "}"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.message").value(containsString("past the latest age of 75")));
         String policy = policy(customer, "Endowment", "Standard", ",\"termYears\":15");
@@ -450,6 +455,20 @@ class ProductsGapClosureApiTest {
         Map<String, Object> uw = jdbc.queryForList("select min_entry_age mn, max_entry_age mx from uw_rule_set where"
                 + " product = ? or product is null order by product", product).get(0);
         return new int[] {((Number) uw.get("mn")).intValue(), ((Number) uw.get("mx")).intValue()};
+    }
+
+    /**
+     * NS-SH03-001 (ws4): a price names its effective date, currency and product version; read from what is in force, as
+     * the quote screens do.
+     */
+    private String inputs(String product) throws Exception {
+        return pricingInputs.computeIfAbsent(product, p -> {
+            try {
+                return PricingInputs.fields(mockMvc, p);
+            } catch (Exception ex) {
+                throw new IllegalStateException(ex);
+            }
+        });
     }
 
     private String customer(int age) throws Exception {

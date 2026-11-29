@@ -251,7 +251,7 @@ class PlatformGapClosureApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.case.status").value("RESOLVED"));
         mockMvc.perform(json(put("/ops/workflow/definitions/SERVICE_REQUEST"), "admin",
-                        "{\"entryRule\":\"channel in PORTAL,PHONE,EMAIL,WALK_IN\",\"evidenceTypes\":\"\"}"))
+                        "{\"entryRule\":\"channel in PORTAL,PHONE,EMAIL,WALK_IN,WHATSAPP\",\"evidenceTypes\":\"\"}"))
                 .andExpect(status().isOk());
 
         // Authority limit: a manual journal above it goes to an escalation holder; the module action is refused.

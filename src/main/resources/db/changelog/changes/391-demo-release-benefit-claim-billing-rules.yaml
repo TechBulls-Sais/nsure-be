@@ -1,0 +1,57 @@
+databaseChangeLog:
+  # Integration of ws2 (demo releases, 320) with ws4 (NS-SH02-001): a release now needs typed benefits, the claim
+  # calculation and the billing rules. The 24 demo releases were seeded before those checks existed, so they failed
+  # their own checklist. They get the typed form of the benefits they already describe in free text, with the values
+  # the rest of the seed data uses:
+  # - Term Life: death (sum assured, the plan's 3-month waiting period) and accidental death (sum assured, no waiting).
+  #   Cashback and return of premium stay per-policy options (riders, ONE_OF), never typed benefits on every policy.
+  # - Whole of Life: death, and the cashback of 10 monthly premiums after 36 months (prod_benefit_rule).
+  # - Family Funeral: funeral on death (6-month waiting period) and accidental death at double the funeral cover from
+  #   day one (prod_claim_feature: multiplier 2, 0 waiting days).
+  # - Care Cash: hospital cash as a daily benefit of the plan's cover (illness wait 3 months); accidental death, a fixed
+  #   25,000 with no waiting, only on daily tiers of 1,000 and above (cc_rule_set accidentalDeathAmount/MinDaily).
+  # - Individual Credit: death and permanent disability. Tap Cover: funeral (6-month waiting period).
+  # - Endowment: death (sum assured; the maturity and savings account are contractual benefit rules, not insured events).
+  # Every one: claim calculation SUM_ASSURED_LESS_ARREARS (claim-benefit/1), billed in advance, daily proration
+  # (proration-daily/1). Only configurations still without typed benefits are touched.
+  - changeSet:
+      id: 391-demo-release-benefit-claim-billing-rules
+      author: nsure
+      context: demo
+      changes:
+        - sql:
+            sql: |
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"DEATH","event":"DEATH","basis":"SUM_ASSURED_PERCENT","value":100,"waitingMonths":3},{"code":"ACCIDENTAL_DEATH","event":"ACCIDENTAL_DEATH","basis":"SUM_ASSURED_PERCENT","value":100,"waitingMonths":0}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref IN ('CFG-TL-BRZ', 'CFG-TL-SLV', 'CFG-TL-GLD') AND rules NOT LIKE '%"benefits"%';
+
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"DEATH","event":"DEATH","basis":"SUM_ASSURED_PERCENT","value":100,"waitingMonths":3},{"code":"CASHBACK","event":"SURVIVAL","basis":"FIXED","value":3600,"waitingMonths":36}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref = 'CFG-WOL-BRZ' AND rules NOT LIKE '%"benefits"%';
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"DEATH","event":"DEATH","basis":"SUM_ASSURED_PERCENT","value":100,"waitingMonths":3},{"code":"CASHBACK","event":"SURVIVAL","basis":"FIXED","value":6800,"waitingMonths":36}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref = 'CFG-WOL-SLV' AND rules NOT LIKE '%"benefits"%';
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"DEATH","event":"DEATH","basis":"SUM_ASSURED_PERCENT","value":100,"waitingMonths":3},{"code":"CASHBACK","event":"SURVIVAL","basis":"FIXED","value":12600,"waitingMonths":36}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref = 'CFG-WOL-GLD' AND rules NOT LIKE '%"benefits"%';
+
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"FUNERAL","event":"DEATH","basis":"SUM_ASSURED_PERCENT","value":100,"waitingMonths":6},{"code":"ACCIDENTAL_DEATH","event":"ACCIDENTAL_DEATH","basis":"SUM_ASSURED_PERCENT","value":200,"waitingMonths":0}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref IN ('CFG-FUN-BRZ', 'CFG-FUN-SLV', 'CFG-FUN-GLD') AND rules NOT LIKE '%"benefits"%';
+
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"HOSPITAL_CASH","event":"HOSPITALISATION","basis":"DAILY_BENEFIT","value":250,"waitingMonths":3}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref = 'CFG-CC-STR' AND rules NOT LIKE '%"benefits"%';
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"HOSPITAL_CASH","event":"HOSPITALISATION","basis":"DAILY_BENEFIT","value":500,"waitingMonths":3}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref = 'CFG-CC-BRZ' AND rules NOT LIKE '%"benefits"%';
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"HOSPITAL_CASH","event":"HOSPITALISATION","basis":"DAILY_BENEFIT","value":1000,"waitingMonths":3},{"code":"ACCIDENTAL_DEATH","event":"ACCIDENTAL_DEATH","basis":"FIXED","value":25000,"waitingMonths":0}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref = 'CFG-CC-SLV' AND rules NOT LIKE '%"benefits"%';
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"HOSPITAL_CASH","event":"HOSPITALISATION","basis":"DAILY_BENEFIT","value":1500,"waitingMonths":3},{"code":"ACCIDENTAL_DEATH","event":"ACCIDENTAL_DEATH","basis":"FIXED","value":25000,"waitingMonths":0}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref = 'CFG-CC-SPL' AND rules NOT LIKE '%"benefits"%';
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"HOSPITAL_CASH","event":"HOSPITALISATION","basis":"DAILY_BENEFIT","value":2000,"waitingMonths":3},{"code":"ACCIDENTAL_DEATH","event":"ACCIDENTAL_DEATH","basis":"FIXED","value":25000,"waitingMonths":0}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref = 'CFG-CC-GLD' AND rules NOT LIKE '%"benefits"%';
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"HOSPITAL_CASH","event":"HOSPITALISATION","basis":"DAILY_BENEFIT","value":3000,"waitingMonths":3},{"code":"ACCIDENTAL_DEATH","event":"ACCIDENTAL_DEATH","basis":"FIXED","value":25000,"waitingMonths":0}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref = 'CFG-CC-PLT' AND rules NOT LIKE '%"benefits"%';
+
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"DEATH","event":"DEATH","basis":"SUM_ASSURED_PERCENT","value":100,"waitingMonths":3},{"code":"DISABILITY","event":"PERMANENT_DISABILITY","basis":"SUM_ASSURED_PERCENT","value":100,"waitingMonths":3}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref IN ('CFG-CRD-BRZ', 'CFG-CRD-SLV', 'CFG-CRD-GLD') AND rules NOT LIKE '%"benefits"%';
+
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"FUNERAL","event":"DEATH","basis":"SUM_ASSURED_PERCENT","value":100,"waitingMonths":6}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref IN ('CFG-TAP-SLV', 'CFG-TAP-GLD', 'CFG-TAP-PLT') AND rules NOT LIKE '%"benefits"%';
+
+              UPDATE ins_product_config SET rules = CONCAT(SUBSTRING(rules, 1, LENGTH(rules) - 1), ',"benefits":[{"code":"DEATH","event":"DEATH","basis":"SUM_ASSURED_PERCENT","value":100,"waitingMonths":3}],"claimCalculation":"SUM_ASSURED_LESS_ARREARS","billingTiming":"IN_ADVANCE","prorationBasis":"DAILY"}')
+              WHERE record_ref IN ('CFG-END-STR', 'CFG-END-STD', 'CFG-END-PLS') AND rules NOT LIKE '%"benefits"%';

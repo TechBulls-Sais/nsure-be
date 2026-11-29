@@ -169,7 +169,9 @@ public class ProductOptions {
         Integer requestedTerm = term(body);
         List<Integer> saleable = termOptions(product);
         if (requestedTerm != null && !saleable.isEmpty() && !saleable.contains(requestedTerm)) {
-            throw new com.nsure.common.exception.InvalidFieldException("termYears", product + " is sold with terms of "
+            // A well-formed term the product does not sell breaks a product rule (422), as at application capture; only
+            // a term that is not a number of years is an invalid request (400).
+            throw new IllegalArgumentException(product + " is sold with terms of "
                     + saleable.stream().map(String::valueOf).reduce((a, b) -> a + ", " + b).orElse("") + " years.");
         }
         Integer termYears = requestedTerm != null ? requestedTerm

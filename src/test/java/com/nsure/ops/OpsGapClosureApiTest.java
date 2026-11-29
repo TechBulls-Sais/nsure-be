@@ -305,8 +305,14 @@ class OpsGapClosureApiTest {
                     + " t.product_id where p.name = ? order by t.display_order", String.class, product);
             List<Integer> versions = jdbc.queryForList("select version_no from ins_product_version where product_name = ?"
                     + " and approval_status = 'APPROVED'", Integer.class, product);
+            // NS-SH03-001 (ws4): a price names its effective date and currency; this release's, as a screen sends them.
+            String inForceInputs = mockMvc.perform(get("/portfolio/pricing-inputs").param("product", product)
+                    .with(signedIn("admin", "password"))).andExpect(status().isOk()).andReturn().getResponse()
+                    .getContentAsString();
+            String dateAndCurrency = ",\"effectiveDate\":\"" + JsonPath.read(inForceInputs, "$.effectiveDate")
+                    + "\",\"currency\":\"" + JsonPath.read(inForceInputs, "$.currency") + "\"";
             for (Integer version : versions.isEmpty() ? java.util.Collections.<Integer>singletonList(null) : versions) {
-                String body = "{\"product\":\"" + product + "\",\"dateOfBirth\":\"1985-06-15\""
+                String body = "{\"product\":\"" + product + "\",\"dateOfBirth\":\"1985-06-15\"" + dateAndCurrency
                         + (tiers.isEmpty() ? "" : ",\"tier\":\"" + tiers.get(0) + "\"")
                         + (version == null ? "" : ",\"productVersion\":" + version) + "}";
                 int answer = mockMvc.perform(json(post("/portfolio/calculation-test"), "admin", body))
