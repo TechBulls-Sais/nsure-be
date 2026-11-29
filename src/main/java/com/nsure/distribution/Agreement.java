@@ -65,6 +65,10 @@ public class Agreement {
     @Column(nullable = false, length = 20)
     private String status;
 
+    /** NS-DAT-002: the last day this version applies (inclusive); set when the next version replaces it. */
+    @Column(name = "effective_to")
+    private LocalDate effectiveTo;
+
     @Column(length = 500)
     private String note;
 
@@ -113,6 +117,21 @@ public class Agreement {
 
     void supersede() {
         this.status = SUPERSEDED;
+    }
+
+    /** Superseded by a version that starts on {@code nextFrom}: this one applies up to the day before. */
+    void supersedeFrom(LocalDate nextFrom) {
+        this.status = SUPERSEDED;
+        this.effectiveTo = nextFrom.minusDays(1);
+    }
+
+    public LocalDate getEffectiveTo() {
+        return effectiveTo;
+    }
+
+    /** The version's business-date period (NS-DAT-002). */
+    public com.nsure.common.EffectivePeriods.Period period() {
+        return new com.nsure.common.EffectivePeriods.Period(ref + " v" + version, effectiveFrom, effectiveTo);
     }
 
     /** No products listed means every product. */

@@ -88,6 +88,10 @@ public class WorkOwnershipGuard implements HandlerInterceptor, WebMvcConfigurer 
                             + " them to release it, or a supervisor to assign it to you.");
                 }
             }
+            // NS-SH10-001: the workflow definition's roles, authority limit and entry criteria apply to the action.
+            if (auth.getPrincipal() instanceof com.nsure.security.domain.AppUser user) {
+                queue.getObject().authorise(keys, user);
+            }
             return true;
         }
         return true;

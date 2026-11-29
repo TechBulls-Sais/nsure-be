@@ -1,0 +1,28 @@
+databaseChangeLog:
+  - changeSet:
+      id: 361-enforced-workflow-rules
+      author: nsure
+      comment: >
+        NS-SH10-001: the enforceable parts of a workflow definition. entry_rule is a machine-checked condition list
+        (the description stays in entry_criteria), escalation_roles may act above the authority limit (ASSIGN_WORK when
+        empty), evidence_types are the document types that must be on file before the work completes (the description
+        stays in required_evidence). Every version keeps them. The service desk workflows admit the four channels the
+        desk takes; a claim decision is worked by approvers and rejecters (the module's own codes for that step).
+      changes:
+        - addColumn:
+            tableName: wf_definition
+            columns:
+              - column: {name: entry_rule, type: varchar(500)}
+              - column: {name: escalation_roles, type: varchar(300)}
+              - column: {name: evidence_types, type: varchar(300)}
+        - addColumn:
+            tableName: wf_definition_version
+            columns:
+              - column: {name: entry_rule, type: varchar(500)}
+              - column: {name: escalation_roles, type: varchar(300)}
+              - column: {name: evidence_types, type: varchar(300)}
+        - sql:
+            sql: |
+              UPDATE wf_definition SET entry_rule = 'channel in PORTAL,PHONE,EMAIL,WALK_IN' WHERE code IN ('SERVICE_REQUEST', 'COMPLAINT');
+              UPDATE wf_definition SET roles = 'APPROVE_CLAIM,REJECT_CLAIM' WHERE code = 'CLAIM_DECISION' AND roles = 'APPROVE_CLAIM';
+              UPDATE wf_definition_version SET entry_rule = (SELECT d.entry_rule FROM wf_definition d WHERE d.code = wf_definition_version.code AND d.version_no = wf_definition_version.version_no), roles = (SELECT d.roles FROM wf_definition d WHERE d.code = wf_definition_version.code AND d.version_no = wf_definition_version.version_no) WHERE EXISTS (SELECT 1 FROM wf_definition d WHERE d.code = wf_definition_version.code AND d.version_no = wf_definition_version.version_no);

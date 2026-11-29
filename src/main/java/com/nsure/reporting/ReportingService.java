@@ -56,6 +56,11 @@ public class ReportingService {
         channels.addAll(jdbc.query("select record_ref, name from dist_intermediary order by name", (rs, n) ->
                 Map.of("value", rs.getString(1), "label", rs.getString(2) + " · " + rs.getString(1))));
         dimensions.put("intermediaries", channels);
+        // NS-SH13-002: product terms versions in use and the scheme benefit categories.
+        dimensions.put("productVersions", jdbc.query("select distinct version_no from ins_product_version order by"
+                + " version_no", (rs, n) -> Map.of("value", String.valueOf(rs.getInt(1)), "label", "v" + rs.getInt(1))));
+        dimensions.put("categories", jdbc.query("select distinct category_code from grp_benefit_category order by"
+                + " category_code", (rs, n) -> Map.of("value", rs.getString(1), "label", rs.getString(1))));
         dimensions.put("schemes", jdbc.query("select record_ref, name from ins_scheme order by name", (rs, n) ->
                 Map.of("value", rs.getString(1), "label", rs.getString(2) + " · " + rs.getString(1))));
         return new ReportViews.ManagementReport(built, LocalDateTime.now(),

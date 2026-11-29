@@ -350,10 +350,17 @@ public class CommissionEventHandler implements DomainEventHandler {
                 .findFirst();
     }
 
+    /**
+     * The agreement version that applied on {@code day} (NS-DAT-002): the latest approved version whose period holds
+     * the day. A version superseded later still applies to the days before its successor started.
+     */
     static Optional<Agreement> activeAgreement(EntityManager em, Intermediary intermediary, LocalDate day) {
-        return em.createQuery("select a from Agreement a where a.intermediary = :i and a.status = :active"
-                        + " and a.effectiveFrom <= :day order by a.version desc", Agreement.class)
-                .setParameter("i", intermediary).setParameter("active", Agreement.ACTIVE).setParameter("day", day)
+        return em.createQuery("select a from Agreement a where a.intermediary = :i and a.status in :statuses"
+                        + " and a.effectiveFrom <= :day and (a.effectiveTo is null or a.effectiveTo >= :day)"
+                        + " order by a.version desc", Agreement.class)
+                .setParameter("i", intermediary)
+                .setParameter("statuses", java.util.List.of(Agreement.ACTIVE, Agreement.SUPERSEDED))
+                .setParameter("day", day)
                 .setMaxResults(1).getResultStream().findFirst();
     }
 

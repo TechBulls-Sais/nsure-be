@@ -40,6 +40,11 @@ public class PaymentCallbacks {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentCallbacks.class);
 
+    static final String PAYMENT_CALLBACK_CONTRACT = "payment.callback";
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ContractRegistry contracts;
+
     private final PaymentNotifications notifications;
     private final ProviderStatusClient providerStatus;
     private final PlatformSecurityContext security;
@@ -71,6 +76,10 @@ public class PaymentCallbacks {
      */
     public IntegrationViews.InboundView callback(String raw, String signature, String timestamp) {
         JsonNode body = verified(raw, signature, timestamp);
+        if (contracts != null) {
+            // NS-SH12-006: the signed body against the active payment.callback contract version.
+            contracts.require(PAYMENT_CALLBACK_CONTRACT, body);
+        }
         String status = body.hasNonNull("status") ? body.get("status").asText().toUpperCase(Locale.ROOT) : "";
         if (!"SETTLED".equals(status)) {
             throw new IllegalArgumentException("Only settlement callbacks (status SETTLED) confirm a payment; "

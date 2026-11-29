@@ -76,7 +76,50 @@ public class OperationsReportSections {
             long evidence = sql.count("select count(*) from uw_evidence e where e.status = 'REQUESTED'");
             long overdue = sql.count("select count(*) from uw_evidence e where e.status = 'REQUESTED' and e.due_date < ?",
                     com.nsure.common.BusinessTime.today());
+            // BP-KPI: quote-to-issue time and manual touches per policy, for the policies issued (cover started) in
+            // the period. Quote time is the quote's first version; issue is the policy's first workflow entry. A
+            // manual touch is a staff action recorded in the audit evidence on the policy, its application or its
+            // underwriting case (portal, partner, integration and system actions are not manual touches).
+            ReportFilter.Sql issuedCohort = f.policies(f.hasPeriod() ? "p.cover_start_date" : null);
+            List<Double> quoteToIssueDays = sql.jdbc().query("select (select min(q.created_at) from nb_quote q where"
+                    + " q.record_ref = p.quote_ref), (select min(l.performed_at) from workflow_log l where"
+                    + " l.entity_type = 'Policy' and l.entity_ref = p.record_ref) from ins_policy p where p.quote_ref is"
+                    + " not null and" + issuedCohort.where(), (rs, n) -> {
+                        java.sql.Timestamp quoted = rs.getTimestamp(1);
+                        java.sql.Timestamp issuedAt = rs.getTimestamp(2);
+                        return quoted == null || issuedAt == null ? null
+                                : Duration.between(quoted.toLocalDateTime(), issuedAt.toLocalDateTime()).toMinutes()
+                                        / 1440.0;
+                    }, issuedCohort.params()).stream().filter(java.util.Objects::nonNull)
+                    .filter(d -> d >= 0).sorted().toList();
+            BigDecimal averageQuoteToIssue = quoteToIssueDays.isEmpty() ? null : BigDecimal.valueOf(quoteToIssueDays
+                    .stream().mapToDouble(Double::doubleValue).average().orElse(0)).setScale(1,
+                    java.math.RoundingMode.HALF_UP);
+            BigDecimal medianQuoteToIssue = quoteToIssueDays.isEmpty() ? null : BigDecimal.valueOf(quoteToIssueDays
+                    .get(quoteToIssueDays.size() / 2)).setScale(1, java.math.RoundingMode.HALF_UP);
+            long cohortPolicies = sql.count("select count(*) from ins_policy p where" + issuedCohort.where(),
+                    issuedCohort.params());
+            List<Object> touchArgs = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                touchArgs.addAll(issuedCohort.args());
+            }
+            long touches = sql.count("select count(*) from audit_evidence e where e.channel = 'STAFF' and"
+                    + " (e.entity_ref in (select p.record_ref from ins_policy p where" + issuedCohort.where() + ")"
+                    + " or e.entity_ref in (select p.application_ref from ins_policy p where p.application_ref is not"
+                    + " null and" + issuedCohort.where() + ") or e.entity_ref in (select u.record_ref from uw_case u"
+                    + " join ins_policy p on p.application_ref = u.application_ref where" + issuedCohort.where() + "))",
+                    touchArgs.toArray());
+            BigDecimal touchesPerPolicy = cohortPolicies == 0 ? null : BigDecimal.valueOf(touches)
+                    .divide(BigDecimal.valueOf(cohortPolicies), 1, java.math.RoundingMode.HALF_UP);
             List<Metric> metrics = List.of(
+                    new Metric("Quote to issue (average)", averageQuoteToIssue, "DAYS", null, quoteToIssueDays.isEmpty()
+                            ? "No policy issued from a quote" + (f.hasPeriod() ? " in the period" : "")
+                            : "Median " + medianQuoteToIssue + " days over " + quoteToIssueDays.size() + " policies",
+                            "quote_to_issue_days", null, null),
+                    new Metric("Manual touches per policy", touchesPerPolicy, "AVERAGE", touchesPerPolicy != null
+                            && touchesPerPolicy.compareTo(BigDecimal.valueOf(5)) > 0 ? "watch" : null, touches
+                            + " staff actions on " + cohortPolicies + " policies" + (f.hasPeriod() ? " issued in the period"
+                            : ""), "manual_touches_per_policy", null, null),
                     Metric.count("Quotes", quotes).tone(null, quotesAccepted + " accepted").defined("quotes", "nb.quotes"),
                     Metric.count("Applications submitted", submitted).defined("applications_submitted", "nb.submitted"),
                     Metric.count("Policies issued from applications", issued).defined("new_business", "nb.issued"),
@@ -138,7 +181,7 @@ public class OperationsReportSections {
                     Metric.count("Receipts in suspense", suspense).tone(suspense > 0 ? "watch" : "good", null));
             return new Section("collections", "Arrears and collections", "INDIVIDUAL", 14, metrics,
                     List.of(new Breakdown("Instalments by status", byStatus)), LocalDateTime.now(), null,
-                    List.of("PERIOD", "PRODUCT", "CHANNEL"), List.of());
+                    List.of("PERIOD", "PRODUCT", "PRODUCT_VERSION", "CHANNEL"), List.of());
         };
     }
 
@@ -197,7 +240,7 @@ public class OperationsReportSections {
                     Metric.percent("Claims ratio", percent(claims, premium))
                             .tone(null, "Claims paid ÷ premium collected" + (f.hasPeriod() ? " in the period" : ""))
                             .defined("claims_ratio", "claims.paid")),
-                    List.of(), LocalDateTime.now(), null, List.of("PERIOD", "PRODUCT", "CHANNEL"), List.of());
+                    List.of(), LocalDateTime.now(), null, List.of("PERIOD", "PRODUCT", "PRODUCT_VERSION", "CHANNEL"), List.of());
         };
     }
 }

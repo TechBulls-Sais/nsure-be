@@ -507,6 +507,16 @@ databaseChangeLog:
       file: changes/334-group-gap-demo.yaml
       relativeToChangelogFile: true
   - include:
+      file: changes/361-enforced-workflow-rules.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/362-extract-templates-and-actuarial-posting.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/363-effective-dated-agreements.yaml
+      relativeToChangelogFile: true
+  - include:
       file: changes/390-performance-indexes.yaml
       file: changes/330-group-invoice-benefit-lines.yaml
+      file: changes/360-interface-contracts-and-manifests.yaml
       relativeToChangelogFile: true

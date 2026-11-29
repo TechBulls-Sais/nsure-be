@@ -578,8 +578,12 @@ public class GroupRating {
             categoryLives.merge(l.category(), 1, Integer::sum);
         }
         BigDecimal techTotal = technical.signum() == 0 ? BigDecimal.ONE : technical;
+        // NS-DAT-003: category shares of the office premium at the configured rounding stage (TOTAL: they add up to it).
+        List<String> shareCodes = new ArrayList<>(categoryPremium.keySet());
+        List<BigDecimal> shares = Money.lines(shareCodes.stream().map(code -> office.multiply(categoryPremium.get(code))
+                .divide(techTotal, 10, RoundingMode.HALF_UP)).toList());
         categoryPremium.forEach((code, p) -> {
-            BigDecimal share = office.multiply(p).divide(techTotal, 2, RoundingMode.HALF_UP);
+            BigDecimal share = shares.get(shareCodes.indexOf(code));
             BigDecimal sa = categorySa.getOrDefault(code, BigDecimal.ZERO);
             Map<String, Object> c = new LinkedHashMap<>();
             c.put("category", code);

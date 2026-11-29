@@ -13,9 +13,15 @@ import java.util.Map;
  * business with no intermediary) and a group scheme. Stock measures (in force, open) are as at the time shown.
  * Each method returns a SQL condition with its parameters, written for both H2 and MySQL.
  */
-public record ReportFilter(LocalDate from, LocalDate to, String product, String intermediary, String scheme) {
+public record ReportFilter(LocalDate from, LocalDate to, String product, String intermediary, String scheme,
+        Integer productVersion, String category) {
 
     public static final String DIRECT = "DIRECT";
+
+    /** The five original dimensions; product version and scheme category unset. */
+    public ReportFilter(LocalDate from, LocalDate to, String product, String intermediary, String scheme) {
+        this(from, to, product, intermediary, scheme, null, null);
+    }
 
     public static ReportFilter none() {
         return new ReportFilter(null, null, null, null, null);
@@ -27,8 +33,21 @@ public record ReportFilter(LocalDate from, LocalDate to, String product, String 
         if (from != null && to != null && to.isBefore(from)) {
             throw new InvalidFieldException("to", "The period ends before it starts.");
         }
+        // NS-SH13-002: the product terms version a policy was issued under, and a group scheme's benefit category.
+        Integer version = null;
+        String rawVersion = blank(params.get("productVersion"));
+        if (rawVersion != null) {
+            try {
+                version = Integer.valueOf(rawVersion.replaceFirst("^[vV]", ""));
+            } catch (NumberFormatException e) {
+                throw new InvalidFieldException("productVersion", "productVersion must be a version number, e.g. 2.");
+            }
+            if (version < 1) {
+                throw new InvalidFieldException("productVersion", "productVersion must be 1 or more.");
+            }
+        }
         return new ReportFilter(from, to, blank(params.get("product")), blank(params.get("intermediary")),
-                blank(params.get("scheme")));
+                blank(params.get("scheme")), version, blank(params.get("category")));
     }
 
     public boolean hasPeriod() {
@@ -50,6 +69,12 @@ public record ReportFilter(LocalDate from, LocalDate to, String product, String 
         if (scheme != null) {
             out.add("Scheme " + scheme);
         }
+        if (productVersion != null) {
+            out.add("Product version v" + productVersion);
+        }
+        if (category != null) {
+            out.add("Scheme category " + category);
+        }
         return out;
     }
 
@@ -68,6 +93,11 @@ public record ReportFilter(LocalDate from, LocalDate to, String product, String 
         if (product != null) {
             w.append(" and p.product = ?");
             a.add(product);
+        }
+        if (productVersion != null) {
+            w.append(" and exists (select 1 from ins_product_version pv where pv.id = p.product_version_id and"
+                    + " pv.version_no = ?)");
+            a.add(productVersion);
         }
         if (intermediary != null) {
             if (DIRECT.equals(intermediary)) {
@@ -91,8 +121,8 @@ public record ReportFilter(LocalDate from, LocalDate to, String product, String 
     public Sql viaPolicy(String policyColumn, String periodColumn) {
         StringBuilder w = new StringBuilder(" 1 = 1");
         List<Object> a = new ArrayList<>();
-        if (product != null || intermediary != null) {
-            Sql p = new ReportFilter(null, null, product, intermediary, null).policies(null);
+        if (product != null || intermediary != null || productVersion != null) {
+            Sql p = new ReportFilter(null, null, product, intermediary, null, productVersion, null).policies(null);
             w.append(" and exists (select 1 from ins_policy p where p.record_ref = ").append(policyColumn)
                     .append(" and").append(p.where()).append(")");
             a.addAll(p.args());
@@ -128,6 +158,10 @@ public record ReportFilter(LocalDate from, LocalDate to, String product, String 
         if (scheme != null) {
             w.append(" and s.record_ref = ?");
             a.add(scheme);
+        }
+        if (category != null) {
+            w.append(" and exists (select 1 from grp_benefit_category bc where bc.id = m.category_id and bc.category_code = ?)");
+            a.add(category);
         }
         period(w, a, periodColumn);
         return new Sql(w.toString(), a);

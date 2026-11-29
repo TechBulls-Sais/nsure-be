@@ -61,6 +61,39 @@ public class PlatformService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.nsure.reporting.MetricDictionary dictionary;
 
+    /**
+     * NS-AIG-002: the staff portfolio scope (NS-SH11-002). An assistant reads, and its log shows, only records inside
+     * the requester's book; a record outside it is the same 404 as a record that does not exist.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.nsure.portfolio.PortfolioScope portfolioScope;
+
+    private com.nsure.portfolio.PortfolioScope.Access book() {
+        return portfolioScope == null ? null : portfolioScope.access();
+    }
+
+    /** Whether the requester's book holds an assistant subject (application, claim or customer). */
+    private boolean inBook(com.nsure.portfolio.PortfolioScope.Access book, String useCase, String subjectRef) {
+        if (book == null || subjectRef == null) {
+            return true;
+        }
+        return switch (useCase == null ? "" : useCase) {
+            case "APPLICATION_CHECK" -> em.createQuery("select a from InsuranceApplication a where a.ref = :ref",
+                    InsuranceApplication.class).setParameter("ref", subjectRef).getResultStream().findFirst()
+                    .map(book::allowsApplication).orElse(true);
+            case "CLAIM_SUMMARY" -> em.createQuery("select c from InsuranceClaim c where c.ref = :ref",
+                    InsuranceClaim.class).setParameter("ref", subjectRef).getResultStream().findFirst()
+                    .map(book::allowsClaim).orElse(true);
+            default -> book.allowsCustomer(subjectRef);
+        };
+    }
+
+    private void requireInBook(String useCase, String subjectRef, String label) {
+        if (!inBook(book(), useCase, subjectRef)) {
+            throw new NotFoundException(label + " " + subjectRef + " not found");
+        }
+    }
+
     /** Duplicate matching and steward-approved merges (SH01, work package e). */
     @org.springframework.beans.factory.annotation.Autowired
     private com.nsure.portfolio.PartyService partyMaster;
@@ -361,6 +394,9 @@ public class PlatformService {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("ref", rs.getString("record_ref"));
             m.put("extractType", rs.getString("extract_type"));
+            m.put("template", rs.getString("template_code"));
+            m.put("templateVersion", rs.getObject("template_version"));
+            m.put("scheduleId", rs.getObject("schedule_id"));
             m.put("schemaVersion", rs.getString("schema_version"));
             m.put("asOf", rs.getDate("as_of").toLocalDate());
             m.put("parameters", rs.getString("parameters"));
@@ -383,8 +419,26 @@ public class PlatformService {
      */
     @Transactional
     public Map<String, Object> extract(JsonNode body) {
-        AppUser user = user("READ_REPORT");
-        String type = required(body, "extractType").toUpperCase(Locale.ROOT);
+        return produce(user("READ_REPORT"), body, null);
+    }
+
+    /** The extract templates and schedules (NS-SH13-006, EXT-ACT). */
+    @org.springframework.beans.factory.annotation.Autowired
+    private ExtractTemplates templates;
+
+    /**
+     * Produces an extract for {@code user} (the signed-in user, or a schedule's owner when {@code scheduleId} is set).
+     * {template?} names an approved extract template (its base dataset, columns or aggregation and schema version are
+     * data, NS-SH13-006); {asOf?} is the as-of date the data is taken at (EXT-ACT): only records that existed by then,
+     * a policy's status as it stood then (from its effective-dated history) and durations to then.
+     */
+    @Transactional
+    public Map<String, Object> produce(AppUser user, JsonNode body, Long scheduleId) {
+        user.validateHasPermissionTo("READ_REPORT");
+        String templateCode = optional(body, "template");
+        ExtractTemplates.Template template = templateCode != null ? templates.approved(templateCode.trim())
+                : templates.approved(required(body, "extractType").toUpperCase(Locale.ROOT));
+        String type = template.baseType();
         if (!EXTRACT_SCHEMAS.containsKey(type)) {
             throw new IllegalArgumentException("extractType must be POLICIES, PREMIUMS, CLAIMS, COMMISSIONS or REINSURANCE.");
         }
@@ -420,7 +474,14 @@ public class PlatformService {
         }
         java.util.function.Predicate<LocalDate> inPeriod = d -> d == null ? from == null && to == null
                 : (from == null || !d.isBefore(from)) && (to == null || !d.isAfter(to));
-        LocalDate today = com.nsure.common.BusinessTime.today();
+        LocalDate runDate = com.nsure.common.BusinessTime.today();
+        LocalDate asOfRequested = optionalDate(body, "asOf");
+        if (asOfRequested != null && asOfRequested.isAfter(runDate)) {
+            throw new IllegalArgumentException("The as-of date cannot be in the future.");
+        }
+        // EXT-ACT: the data as at the chosen date; records dated after it are left out.
+        LocalDate today = asOfRequested == null ? runDate : asOfRequested;
+        java.util.function.Predicate<LocalDate> byAsOf = d -> d == null || !d.isAfter(today);
         List<Map<String, Object>> rows = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
         switch (type) {
@@ -430,12 +491,15 @@ public class PlatformService {
                     if (!inPeriod.test(p.getCoverStartDate()) && (from != null || to != null)) {
                         continue;
                     }
+                    if (!byAsOf.test(p.getCoverStartDate())) {
+                        continue;
+                    }
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("policyRef", p.getRef());
                     r.put("customerRef", mask ? "masked" : p.getCustomerRef());
                     r.put("product", p.getProduct());
                     r.put("plan", p.getTier());
-                    r.put("status", p.getStatus());
+                    r.put("status", asOfRequested == null ? p.getStatus() : statusAsOf(p, today));
                     r.put("coverStart", p.getCoverStartDate());
                     r.put("sumAssured", p.getAmount());
                     r.put("monthlyPremium", p.getPremium());
@@ -458,6 +522,9 @@ public class PlatformService {
                     if (!inPeriod.test((LocalDate) p[1]) && (from != null || to != null)) {
                         continue;
                     }
+                    if (!byAsOf.test((LocalDate) p[1])) {
+                        continue;
+                    }
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("policyRef", p[0]);
                     r.put("periodStart", p[1]);
@@ -477,6 +544,9 @@ public class PlatformService {
                         InsuranceClaim.class).getResultList()) {
                     LocalDate event = claimDate(c.getEventDate());
                     if (!inPeriod.test(event) && (from != null || to != null)) {
+                        continue;
+                    }
+                    if (!byAsOf.test(event)) {
                         continue;
                     }
                     Map<String, Object> r = new LinkedHashMap<>();
@@ -505,6 +575,9 @@ public class PlatformService {
                     if (!inPeriod.test(on) && (from != null || to != null)) {
                         continue;
                     }
+                    if (!byAsOf.test(on)) {
+                        continue;
+                    }
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("commissionRef", column(c, "record_ref"));
                     r.put("policyRef", column(c, "policy_ref"));
@@ -531,6 +604,9 @@ public class PlatformService {
                     if (!inPeriod.test(on) && (from != null || to != null)) {
                         continue;
                     }
+                    if (!byAsOf.test(on)) {
+                        continue;
+                    }
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("cessionRef", column(c, "record_ref"));
                     r.put("treatyRef", column(c, "treaty_ref"));
@@ -550,18 +626,24 @@ public class PlatformService {
             }
             default -> throw new IllegalStateException(type);
         }
+        // NS-SH13-006: the template shapes the rows (its columns, filter or aggregation) and names the schema version.
+        ExtractTemplates.Shaped shaped = templates.shape(template, rows, total);
+        rows = shaped.rows();
+        total = shaped.controlTotal();
         Integer count = jdbc.queryForObject("select count(*) from rpt_extract_run", Integer.class);
         String ref = String.format("EXT-%05d", (count == null ? 0 : count) + 1);
         String checksum = sha256(rows.toString());
         total = Money.of(total);
-        String schema = EXTRACT_SCHEMAS.get(type);
+        String schema = template.schemaVersion();
         String parameters = "periodFrom=" + (from == null ? "" : from) + ";periodTo=" + (to == null ? "" : to)
-                + ";masked=" + mask;
+                + ";asOf=" + today + ";masked=" + mask + ";template=" + template.code() + " v" + template.version()
+                + (scheduleId == null ? "" : ";schedule=" + scheduleId);
         jdbc.update("insert into rpt_extract_run (record_ref, extract_type, as_of, record_count, control_total, checksum,"
-                + " run_by, run_at, schema_version, parameters, corrects_ref, correction_reason)"
-                + " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", ref, type, today, rows.size(), total, checksum,
-                user.getUsername(), LocalDateTime.now(), schema, parameters, correctsRef == null ? null : correctsRef.trim(),
-                correctionReason == null ? null : correctionReason.trim());
+                + " run_by, run_at, schema_version, parameters, corrects_ref, correction_reason, template_code,"
+                + " template_version, schedule_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", ref, type, today,
+                rows.size(), total, checksum, user.getUsername(), LocalDateTime.now(), schema, parameters,
+                correctsRef == null ? null : correctsRef.trim(), correctionReason == null ? null : correctionReason.trim(),
+                template.code(), template.version(), scheduleId);
         audit.record(user.getUsername(), correctsRef == null ? "Data extract produced" : "Data extract corrected",
                 "Extract", ref, type + " " + schema + ": " + rows.size() + " records, control total " + total
                         + (correctsRef == null ? "" : "; corrects " + correctsRef + ": " + correctionReason)
@@ -569,6 +651,9 @@ public class PlatformService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ref", ref);
         out.put("extractType", type);
+        out.put("template", template.code());
+        out.put("templateVersion", template.version());
+        out.put("templateKind", template.kind());
         out.put("schemaVersion", schema);
         out.put("asOf", today);
         out.put("parameters", parameters);
@@ -579,6 +664,17 @@ public class PlatformService {
         out.put("masked", mask);
         out.put("rows", rows);
         return out;
+    }
+
+    /**
+     * EXT-ACT: a policy's status as it stood on {@code asOf}: the last state its effective-dated history records on or
+     * before that day, else its current status.
+     */
+    private String statusAsOf(InsurancePolicy p, LocalDate asOf) {
+        List<String> states = jdbc.queryForList("select new_state from workflow_log where entity_type = 'Policy' and"
+                + " entity_ref = ? and new_state is not null and effective_date <= ? order by effective_date desc, id"
+                + " desc", String.class, p.getRef(), asOf);
+        return states.isEmpty() ? p.getStatus() : states.get(0);
     }
 
     /** A claim event date as stored (ISO yyyy-MM-dd), or null when it is not one. */
@@ -655,7 +751,8 @@ public class PlatformService {
         jdbc.query("select code, review_permission from ai_use_case", rs -> {
             permissions.put(rs.getString(1), rs.getString(2));
         });
-        return jdbc.query("select * from ai_interaction order by id desc", (rs, n) -> {
+        com.nsure.portfolio.PortfolioScope.Access book = book();
+        List<Map<String, Object>> rows = jdbc.query("select * from ai_interaction order by id desc", (rs, n) -> {
             Map<String, Object> m = interaction(rs);
             String needed = permissions.getOrDefault(rs.getString("use_case"), "READ_CUSTOMER");
             if (!user.hasPermissionTo(needed)) {
@@ -665,6 +762,16 @@ public class PlatformService {
             }
             return m;
         });
+        // NS-AIG-002: an output about a record outside the reader's portfolio is withheld too.
+        for (Map<String, Object> m : rows) {
+            if (!Boolean.TRUE.equals(m.get("withheld"))
+                    && !inBook(book, (String) m.get("useCase"), (String) m.get("subjectRef"))) {
+                m.put("output", List.of("[Withheld: the subject is outside your portfolio]"));
+                m.put("finalText", null);
+                m.put("withheld", true);
+            }
+        }
+        return rows;
     }
 
     /** What an application still needs, each finding with where it comes from. */
@@ -674,6 +781,7 @@ public class PlatformService {
         InsuranceApplication app = em.createQuery("select a from InsuranceApplication a where a.ref = :ref",
                 InsuranceApplication.class).setParameter("ref", applicationRef).getResultStream().findFirst()
                 .orElseThrow(() -> new NotFoundException("Application " + applicationRef + " not found"));
+        requireInBook("APPLICATION_CHECK", app.getRef(), "Application");
         List<String> lines = new ArrayList<>();
         List<String> sources = new ArrayList<>();
         List<String> rules = new ArrayList<>();
@@ -746,6 +854,7 @@ public class PlatformService {
         InsuranceClaim claim = em.createQuery("select c from InsuranceClaim c where c.ref = :ref", InsuranceClaim.class)
                 .setParameter("ref", claimRef).getResultStream().findFirst()
                 .orElseThrow(() -> new NotFoundException("Claim " + claimRef + " not found"));
+        requireInBook("CLAIM_SUMMARY", claim.getRef(), "Claim");
         List<String> lines = new ArrayList<>();
         List<String> rules = new ArrayList<>();
         int checks = 4;
@@ -809,6 +918,7 @@ public class PlatformService {
     public Map<String, Object> draftMessage(JsonNode body) {
         AppUser user = user("READ_CUSTOMER");
         CustomerAccount c = customer(text(body, "customerRef"));
+        requireInBook("DRAFT_MESSAGE", c.getRef(), "Customer");
         String purpose = required(body, "purpose").toUpperCase(Locale.ROOT);
         String eventType = DRAFT_TEMPLATES.get(purpose);
         if (eventType == null) {
@@ -882,8 +992,11 @@ public class PlatformService {
     public Map<String, Object> riskIndicators(String customerRef) {
         AppUser user = user("READ_CUSTOMER");
         CustomerAccount c = customer(customerRef);
+        requireInBook("RISK_SCORE", c.getRef(), "Customer");
+        com.nsure.portfolio.PortfolioScope.Access book = book();
         List<InsurancePolicy> policies = em.createQuery("select p from InsurancePolicy p where p.customerRef = :ref",
-                InsurancePolicy.class).setParameter("ref", c.getRef()).getResultList();
+                InsurancePolicy.class).setParameter("ref", c.getRef()).getResultList().stream()
+                .filter(p -> book == null || book.allowsPolicy(p)).toList();
         long lapsedOrOff = policies.stream().filter(p -> Set.of("Lapsed", "Active - No Cover", "Cancelled")
                 .contains(p.getStatus())).count();
         Integer claims = jdbc.queryForObject("select count(*) from ins_claim where customer_ref = ?", Integer.class,
@@ -919,8 +1032,8 @@ public class PlatformService {
     public Map<String, Object> review(Long id, JsonNode body) {
         AppUser user = security.authenticatedUser();
         Map<String, Object> row = jdbc.query("select i.use_case, i.requested_by, i.review_status, i.output,"
-                + " u.review_permission, u.four_eyes from ai_interaction i join ai_use_case u on u.code = i.use_case"
-                + " where i.id = ?", rs -> {
+                + " u.review_permission, u.four_eyes, i.subject_ref from ai_interaction i join ai_use_case u on u.code ="
+                + " i.use_case where i.id = ?", rs -> {
                     if (!rs.next()) {
                         return null;
                     }
@@ -931,9 +1044,10 @@ public class PlatformService {
                     m.put("output", rs.getString(4));
                     m.put("permission", rs.getString(5));
                     m.put("fourEyes", rs.getBoolean(6));
+                    m.put("subject", rs.getString(7));
                     return m;
                 }, id);
-        if (row == null) {
+        if (row == null || !inBook(book(), (String) row.get("useCase"), (String) row.get("subject"))) {
             throw new NotFoundException("Assistant output " + id + " not found");
         }
         user.validateHasPermissionTo((String) row.get("permission"));
@@ -1003,7 +1117,8 @@ public class PlatformService {
                     m.put("sent", rs.getString(5));
                     return m;
                 }, id);
-        if (row == null || !"DRAFT_MESSAGE".equals(row.get("useCase"))) {
+        if (row == null || !"DRAFT_MESSAGE".equals(row.get("useCase"))
+                || !inBook(book(), "DRAFT_MESSAGE", (String) row.get("customer"))) {
             throw new NotFoundException("Draft " + id + " not found");
         }
         if (row.get("sent") != null) {

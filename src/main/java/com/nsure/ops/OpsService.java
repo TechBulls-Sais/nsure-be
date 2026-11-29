@@ -356,23 +356,50 @@ public class OpsService {
                 }
             }
         }
+        // NS-SH10-001: the enforced parts — a machine-checked entry rule, who acts above the authority limit and the
+        // document types that must be on file — are validated here before they can route or block work.
+        String entryRule = clearable(body, "entryRule", (String) d.get("entryRule"));
+        String syntax = WorkflowRules.syntaxProblem(entryRule);
+        if (syntax != null) {
+            throw new IllegalArgumentException("Entry rule: " + syntax + ".");
+        }
+        String escalation = clearable(body, "escalationRoles", (String) d.get("escalationRoles"));
+        for (String code2 : WorkflowRules.codes(escalation)) {
+            if (!com.nsure.security.domain.PermissionCatalog.isKnown(code2)) {
+                throw new IllegalArgumentException("Unknown permission code " + code2 + " in escalationRoles.");
+            }
+        }
+        String evidence = clearable(body, "evidenceTypes", (String) d.get("evidenceTypes"));
+        if (evidence != null && evidence.length() > 300) {
+            throw new IllegalArgumentException("Keep the evidence types to 300 characters.");
+        }
         // NS-SH10-001: the version moves on and the new version is kept beside the earlier ones; running service
         // cases keep the version (and SLA) they were opened under.
         jdbc.update("update wf_definition set name = ?, team = ?, sla_hours = ?, steps = ?, priority = ?,"
-                + " entry_criteria = ?, roles = ?, authority_limit = ?, required_evidence = ?,"
+                + " entry_criteria = ?, roles = ?, authority_limit = ?, required_evidence = ?, entry_rule = ?,"
+                + " escalation_roles = ?, evidence_types = ?,"
                 + " version_no = version_no + 1, updated_by = ?, updated_at = ? where code = ?",
                 textOr(body, "name", (String) d.get("name")), textOr(body, "team", (String) d.get("team")), sla,
                 textOr(body, "steps", (String) d.get("steps")), priority,
                 textOr(body, "entryCriteria", (String) d.get("entryCriteria")), roles, limit,
-                textOr(body, "requiredEvidence", (String) d.get("requiredEvidence")), user.getUsername(),
-                LocalDateTime.now(), code);
+                textOr(body, "requiredEvidence", (String) d.get("requiredEvidence")), blankToNull(entryRule),
+                blankToNull(escalation), blankToNull(evidence), user.getUsername(), LocalDateTime.now(), code);
         jdbc.update("insert into wf_definition_version (code, version_no, name, team, sla_hours, priority, steps,"
-                + " entry_criteria, roles, authority_limit, required_evidence, changed_by, changed_at) select code,"
-                + " version_no, name, team, sla_hours, priority, steps, entry_criteria, roles, authority_limit,"
-                + " required_evidence, updated_by, updated_at from wf_definition where code = ?", code);
+                + " entry_criteria, roles, authority_limit, required_evidence, entry_rule, escalation_roles,"
+                + " evidence_types, changed_by, changed_at) select code, version_no, name, team, sla_hours, priority,"
+                + " steps, entry_criteria, roles, authority_limit, required_evidence, entry_rule, escalation_roles,"
+                + " evidence_types, updated_by, updated_at from wf_definition where code = ?", code);
         audit.record(user.getUsername(), "Workflow definition changed", "Workflow", code,
                 "SLA " + sla + "h, priority " + priority);
         return workflow();
+    }
+
+    /** The field's text; an explicit empty value clears it; absent keeps {@code fallback}. */
+    private static String clearable(JsonNode body, String field, String fallback) {
+        if (body == null || !body.has(field)) {
+            return fallback;
+        }
+        return body.get(field).isNull() || body.get(field).asText().isBlank() ? null : body.get(field).asText().trim();
     }
 
     /** {workStartHour, workEndHour, workingDays, holidays}: the business calendar SLA times are counted in. */

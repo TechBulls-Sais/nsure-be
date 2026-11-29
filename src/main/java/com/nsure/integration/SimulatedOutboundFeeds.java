@@ -27,18 +27,23 @@ public class SimulatedOutboundFeeds {
     static final String PARTNER_WEBHOOKS = "partner.webhooks";
     static final String REINSURER_FEED = "reinsurer.bordereau-feed";
 
+    /** NS-SH12-006: the envelope every outbound feed sends, registered as a versioned contract. */
+    static final String ENVELOPE_CONTRACT = "outbound.event-envelope";
+
     @Bean
     DomainEventHandler partnerWebhookFeed(JdbcTemplate jdbc,
-            @Value("${nsure.integration.webhook-signing-secret:local-partner-webhook-secret}") String secret) {
-        return new Feed(jdbc, secret, PARTNER_WEBHOOKS, "PARTNER_WEBHOOKS", Set.of(Events.POLICY_ISSUED,
+            @Value("${nsure.integration.webhook-signing-secret:local-partner-webhook-secret}") String secret,
+            org.springframework.beans.factory.ObjectProvider<ContractRegistry> contracts) {
+        return new Feed(jdbc, secret, PARTNER_WEBHOOKS, "PARTNER_WEBHOOKS", contracts, Set.of(Events.POLICY_ISSUED,
                 Events.COVER_LAPSED, Events.POLICY_REINSTATED, Events.POLICY_TERMINATED, Events.MEMBER_COVER_AUTHORISED,
                 Events.CLAIM_PAYMENT_SETTLED));
     }
 
     @Bean
     DomainEventHandler reinsurerBordereauFeed(JdbcTemplate jdbc,
-            @Value("${nsure.integration.webhook-signing-secret:local-partner-webhook-secret}") String secret) {
-        return new Feed(jdbc, secret, REINSURER_FEED, "REINSURER", Set.of(Events.BORDEREAU_SUBMITTED));
+            @Value("${nsure.integration.webhook-signing-secret:local-partner-webhook-secret}") String secret,
+            org.springframework.beans.factory.ObjectProvider<ContractRegistry> contracts) {
+        return new Feed(jdbc, secret, REINSURER_FEED, "REINSURER", contracts, Set.of(Events.BORDEREAU_SUBMITTED));
     }
 
     /** One simulated outbound transmission per event, idempotent on the event id. */
@@ -49,8 +54,11 @@ public class SimulatedOutboundFeeds {
         private final String name;
         private final String interfaceCode;
         private final Set<String> types;
+        private final org.springframework.beans.factory.ObjectProvider<ContractRegistry> contracts;
 
-        Feed(JdbcTemplate jdbc, String secret, String name, String interfaceCode, Set<String> types) {
+        Feed(JdbcTemplate jdbc, String secret, String name, String interfaceCode,
+                org.springframework.beans.factory.ObjectProvider<ContractRegistry> contracts, Set<String> types) {
+            this.contracts = contracts;
             this.jdbc = jdbc;
             this.secret = secret.getBytes(StandardCharsets.UTF_8);
             this.name = name;
@@ -78,11 +86,24 @@ public class SimulatedOutboundFeeds {
             String envelope = "{\"eventId\":\"" + event.eventId() + "\",\"eventType\":\"" + event.eventType()
                     + "\",\"aggregateRef\":\"" + event.aggregateRef() + "\",\"occurredAt\":\"" + event.occurredAt()
                     + "\",\"data\":" + event.data() + "}";
+            // NS-SH12-006: nothing leaves that does not match the active envelope contract; a mismatch fails the
+            // delivery (it is retried, then dead-lettered with this reason) instead of reaching the partner.
+            ContractRegistry registry = contracts == null ? null : contracts.getIfAvailable();
+            Integer contractVersion = null;
+            if (registry != null) {
+                try {
+                    registry.require(ENVELOPE_CONTRACT, new com.fasterxml.jackson.databind.ObjectMapper().readTree(envelope));
+                } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                    throw new IllegalStateException("The outbound envelope is not valid JSON", e);
+                }
+                contractVersion = registry.activeVersion(ENVELOPE_CONTRACT);
+            }
             jdbc.update("insert into int_outbound_message (interface_code, handler_name, event_id, event_type,"
-                    + " aggregate_ref, payload_hash, signature, ack_ref, transmitted_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    + " aggregate_ref, payload_hash, signature, ack_ref, transmitted_at, contract_version) values (?, ?,"
+                    + " ?, ?, ?, ?, ?, ?, ?, ?)",
                     interfaceCode, name, event.eventId(), event.eventType(), event.aggregateRef(), sha256(envelope),
                     "sha256=" + hmac(envelope), "ACK-" + event.eventId().substring(0, 8).toUpperCase(Locale.ROOT),
-                    LocalDateTime.now());
+                    LocalDateTime.now(), contractVersion == null ? null : ENVELOPE_CONTRACT + " v" + contractVersion);
         }
 
         private String hmac(String body) {

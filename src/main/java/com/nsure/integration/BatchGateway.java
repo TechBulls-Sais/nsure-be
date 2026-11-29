@@ -38,10 +38,36 @@ public class BatchGateway {
     /** Census file schema versions this build reads. */
     static final List<String> CENSUS_SCHEMAS = List.of("census-1");
 
+    static final String CENSUS_CONTRACT = "census.batch";
+    static final String MANIFEST_CONTRACT = "batch.manifest";
+
+    /**
+     * The other inbound batch types (NS-SH12-002): the schema versions each reads, the interface it arrives on, the
+     * permission that may send it and the row field its control total adds up (null: the count is the control).
+     */
+    record BatchType(String code, List<String> schemas, String interfaceCode, String permission, String controlField) {
+    }
+
+    static final Map<String, BatchType> BATCH_TYPES = Map.of(
+            "LENDER_FILE", new BatchType("LENDER_FILE", List.of("lender-2.0"), "EMPLOYER_LENDER", "PROCESS_CENSUS",
+                    "balance"),
+            "MIGRATION", new BatchType("MIGRATION", List.of("migration-1"), "MIGRATION", "MIGRATE_DATA", null));
+
     private final JdbcTemplate jdbc;
     private final PlatformSecurityContext security;
     private final CensusService census;
     private final ObjectMapper mapper;
+
+    /** NS-SH12-006: payloads are checked against the active contract version before anything is staged. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ContractRegistry contracts;
+
+    /** The modules that take the other inbound batch types once their manifest is right (NS-SH12-002). */
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.nsure.grouplife.GroupCreditService> lenderFiles;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.nsure.migration.MigrationService> migration;
 
     public BatchGateway(JdbcTemplate jdbc, PlatformSecurityContext security, CensusService census, ObjectMapper mapper) {
         this.jdbc = jdbc;
@@ -72,6 +98,10 @@ public class BatchGateway {
         String checksum = sha256(csv);
         BigDecimal total = salaryTotal(lines);
         List<String> problems = new ArrayList<>();
+        if (contracts != null) {
+            // NS-SH12-006: the payload against the active census.batch contract version.
+            contracts.check(CENSUS_CONTRACT, body).forEach(e -> problems.add("Contract " + CENSUS_CONTRACT + ": " + e));
+        }
         String schema = text(manifest, "schemaVersion");
         if (schema == null || !CENSUS_SCHEMAS.contains(schema)) {
             problems.add("Schema version " + schema + " is not supported (supported: " + CENSUS_SCHEMAS + ")");
@@ -141,6 +171,142 @@ public class BatchGateway {
         return acknowledgement(ref, false);
     }
 
+    /**
+     * {targetRef?, entityType? (MIGRATION), rows:[…], manifest: {schemaVersion, source, externalBatchId, createdOn,
+     * asOf, recordCount, currency?, controlTotal, checksum}}: any other inbound batch (NS-SH12-002). The checksum is
+     * the SHA-256 of the rows as compact JSON; the control total adds up the type's control field (lender balances; a
+     * migration batch's total is its row count). The manifest is checked against its contract and the content before
+     * anything reaches the owning module; a mismatch is rejected whole and kept with the reasons.
+     */
+    @Transactional
+    public Map<String, Object> receive(String typeCode, JsonNode body) {
+        BatchType type = BATCH_TYPES.get(typeCode == null ? "" : typeCode.toUpperCase(Locale.ROOT).replace('-', '_'));
+        if (type == null) {
+            throw new NotFoundException("Batch type " + typeCode + " is not received here; types: CENSUS (census),"
+                    + " " + String.join(", ", new java.util.TreeSet<>(BATCH_TYPES.keySet())) + ".");
+        }
+        AppUser user = security.authenticatedUser();
+        user.validateHasPermissionTo(type.permission());
+        JsonNode manifest = body.path("manifest");
+        if (!manifest.isObject()) {
+            throw new InvalidFieldException("manifest", "A batch needs its manifest.");
+        }
+        JsonNode rows = body.path("rows");
+        if (!rows.isArray()) {
+            throw new InvalidFieldException("rows", "rows must be a list.");
+        }
+        String target = text(body, "targetRef");
+        if ("LENDER_FILE".equals(type.code()) && target == null) {
+            throw new InvalidFieldException("targetRef", "Name the lender scheme the file is for.");
+        }
+        List<String> problems = new ArrayList<>();
+        if (contracts != null) {
+            contracts.check(MANIFEST_CONTRACT, manifest).forEach(e -> problems.add("Contract " + MANIFEST_CONTRACT + ": "
+                    + e));
+        }
+        String checksum = sha256(canonical(rows));
+        int count = rows.size();
+        BigDecimal total = BigDecimal.ZERO;
+        int line = 0;
+        for (JsonNode row : rows) {
+            line++;
+            if (type.controlField() != null && row.hasNonNull(type.controlField())) {
+                try {
+                    total = total.add(new BigDecimal(row.get(type.controlField()).asText().trim()));
+                } catch (NumberFormatException ignored) {
+                    problems.add("Row " + line + ": " + type.controlField() + " is not a number");
+                }
+            }
+        }
+        total = type.controlField() == null ? BigDecimal.valueOf(count).setScale(2) : total.setScale(2,
+                RoundingMode.HALF_UP);
+        String schema = text(manifest, "schemaVersion");
+        if (schema == null || !type.schemas().contains(schema)) {
+            problems.add("Schema version " + schema + " is not supported (supported: " + type.schemas() + ")");
+        }
+        Integer declared = manifest.hasNonNull("recordCount") ? manifest.get("recordCount").asInt() : null;
+        if (declared == null || declared != count) {
+            problems.add("The manifest declares " + declared + " record(s) but the batch holds " + count);
+        }
+        String declaredChecksum = text(manifest, "checksum");
+        if (declaredChecksum == null || !declaredChecksum.equalsIgnoreCase(checksum)) {
+            problems.add("The checksum does not match the rows (SHA-256 " + checksum + ")");
+        }
+        BigDecimal declaredTotal = null;
+        if (manifest.hasNonNull("controlTotal")) {
+            try {
+                declaredTotal = new BigDecimal(manifest.get("controlTotal").asText().trim()).setScale(2,
+                        RoundingMode.HALF_UP);
+                if (declaredTotal.compareTo(total) != 0) {
+                    problems.add("The control total " + declaredTotal.toPlainString() + " does not match the rows ("
+                            + total.toPlainString() + ")");
+                }
+            } catch (NumberFormatException e) {
+                problems.add("The control total is not a number");
+            }
+        }
+        String currency = text(manifest, "currency") == null ? null : text(manifest, "currency").toUpperCase(Locale.ROOT);
+        if (currency != null && !com.nsure.common.InsurerCurrency.code().equals(currency)) {
+            problems.add("Currency " + currency + " is not the installation currency "
+                    + com.nsure.common.InsurerCurrency.code());
+        }
+        String external = text(manifest, "externalBatchId");
+        String source = text(manifest, "source");
+        Integer n = jdbc.queryForObject("select count(*) from int_batch_receipt", Integer.class);
+        String ref = String.format("BR-%05d", (n == null ? 0 : n) + 1);
+        String staged = null;
+        String outcome = null;
+        String status = "REJECTED";
+        if (problems.isEmpty()) {
+            Map<String, Object> result;
+            if ("LENDER_FILE".equals(type.code())) {
+                ObjectNode file = mapper.createObjectNode();
+                file.put("fileReference", external);
+                file.put("schemaVersion", "2.0");
+                if (text(manifest, "asOf") != null) {
+                    file.put("asOfDate", text(manifest, "asOf"));
+                }
+                ObjectNode control = file.putObject("controlTotals");
+                control.put("rowCount", count);
+                control.put("totalBalance", total);
+                file.set("rows", rows);
+                result = lenderFiles.getObject().updateFile(target, file);
+                staged = external;
+            } else {
+                ObjectNode batch = mapper.createObjectNode();
+                batch.put("entityType", text(body, "entityType"));
+                batch.put("sourceSystem", source);
+                batch.put("externalBatchId", external);
+                batch.set("rows", rows);
+                result = migration.getObject().stage(batch);
+                staged = String.valueOf(result.get("ref"));
+                target = text(body, "entityType");
+            }
+            status = "STAGED";
+            outcome = clip(String.valueOf(result.get("status")) + (result.get("reconciliation") == null ? ""
+                    : " " + result.get("reconciliation")), 1000);
+        }
+        jdbc.update("insert into int_batch_receipt (record_ref, interface_code, batch_type, target_ref, schema_version,"
+                + " source, external_batch_id, created_on, as_of, declared_count, actual_count, currency, declared_total,"
+                + " actual_total, declared_checksum, actual_checksum, corrects_ref, status, problems, staged_ref,"
+                + " received_by, received_at, outcome) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                + " ?, ?, ?, ?)", ref, type.interfaceCode(), type.code(), target == null ? "-" : target, schema, source,
+                external, text(manifest, "createdOn"), text(manifest, "asOf"), declared, count, currency,
+                declaredTotal, total, declaredChecksum, checksum, text(body, "correctsRef"), status,
+                problems.isEmpty() ? null : clip(String.join("; ", problems), 1000), staged, user.getUsername(),
+                LocalDateTime.now(), outcome);
+        return acknowledgement(ref, false);
+    }
+
+    /** The rows as compact JSON: what the sender hashes for the manifest checksum. */
+    private String canonical(JsonNode rows) {
+        try {
+            return mapper.writeValueAsString(rows);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalArgumentException("rows are not valid JSON");
+        }
+    }
+
     /** Every receipt, newest first. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> receipts() {
@@ -189,8 +355,13 @@ public class BatchGateway {
         out.put("stagedRef", v(r, "staged_ref"));
         out.put("receivedBy", v(r, "received_by"));
         out.put("receivedAt", v(r, "received_at"));
+        out.put("outcome", v(r, "outcome"));
         Object staged = v(r, "staged_ref");
-        if (staged != null) {
+        if (staged != null && !"CENSUS".equals(v(r, "batch_type"))) {
+            out.put("accepted", v(r, "actual_count"));
+            out.put("rejected", 0);
+            out.put("pending", 0);
+        } else if (staged != null) {
             Map<String, Object> batch = jdbc.queryForList("select batch_status, total_rows, valid_rows, invalid_rows,"
                     + " accepted_rows, rejected_rows from grp_census_batch where record_ref = ?", staged).stream()
                     .findFirst().orElse(Map.of());

@@ -258,9 +258,24 @@ public class DistributionControls {
         if (user.getUsername().equalsIgnoreCase(agreement.getCreatedBy())) {
             throw new NoAuthorizationException("You drafted agreement " + ref + "; someone else must activate it.");
         }
-        em.createQuery("select a from Agreement a where a.intermediary = :i and a.status = :active", Agreement.class)
-                .setParameter("i", agreement.getIntermediary()).setParameter("active", Agreement.ACTIVE)
-                .getResultStream().forEach(Agreement::supersede);
+        // NS-DAT-002: the version in force ends the day before the new one starts; a new version may not start
+        // before the one it replaces (that period already applied), and no two versions' periods overlap.
+        List<Agreement> active = em.createQuery("select a from Agreement a where a.intermediary = :i and a.status ="
+                + " :active", Agreement.class).setParameter("i", agreement.getIntermediary())
+                .setParameter("active", Agreement.ACTIVE).getResultList();
+        for (Agreement current : active) {
+            if (agreement.getEffectiveFrom().isBefore(current.getEffectiveFrom())) {
+                throw new ConflictException("Agreement " + ref + " starts " + agreement.getEffectiveFrom() + ", before "
+                        + current.getRef() + " v" + current.getVersion() + " (from " + current.getEffectiveFrom()
+                        + ") it would replace. Versions never overlap; start the new version on or after that date.");
+            }
+            current.supersedeFrom(agreement.getEffectiveFrom());
+        }
+        com.nsure.common.EffectivePeriods.requireNoOverlap("Agreement", em.createQuery("select a from Agreement a"
+                + " where a.intermediary = :i and a.status in :statuses and a.id <> :id and a.effectiveTo is not null",
+                Agreement.class).setParameter("i", agreement.getIntermediary())
+                .setParameter("statuses", List.of(Agreement.SUPERSEDED)).setParameter("id", agreement.getId())
+                .getResultStream().map(Agreement::period).toList(), agreement.period());
         agreement.activate(user.getUsername());
         return view(agreement);
     }
