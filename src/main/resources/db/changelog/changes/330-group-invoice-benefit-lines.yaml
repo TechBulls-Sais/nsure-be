@@ -1,0 +1,25 @@
+databaseChangeLog:
+  # NS-GL05-001: the benefit-level breakdown of a member's invoice line. The category rate prices the member's whole
+  # package; each benefit the category has on the billing date gets its share, weighted by the approved rate table's
+  # technical premium for the member's age (or by sum assured where a benefit has no approved table). The shares add
+  # up to the line's premium. Lines issued before this changeset keep the category code in benefit_code and have no
+  # breakdown rows.
+  - changeSet:
+      id: 330-group-invoice-line-benefit
+      author: nsure
+      changes:
+        - createTable:
+            tableName: grp_invoice_line_benefit
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_grp_invoice_line_benefit}}
+              - column: {name: invoice_line_id, type: bigint, constraints: {nullable: false, foreignKeyName: fk_grp_line_benefit_line, references: grp_invoice_line(id)}}
+              - column: {name: benefit_type, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: sum_assured, type: 'decimal(15,2)', constraints: {nullable: false}}
+              - column: {name: share_percent, type: 'decimal(7,4)', constraints: {nullable: false}}
+              - column: {name: premium, type: 'decimal(15,2)', constraints: {nullable: false}}
+              - column: {name: weight_basis, type: varchar(120), constraints: {nullable: false}}
+        - createIndex:
+            tableName: grp_invoice_line_benefit
+            indexName: ix_grp_invoice_line_benefit_line
+            columns:
+              - column: {name: invoice_line_id}

@@ -1,0 +1,27 @@
+databaseChangeLog:
+  # NS-GL05-004: the member's arrears history. A suspension or cancellation for unpaid member premium is recorded
+  # with its unpaid line, reason, who and when; one held back by a disputed line, unallocated sponsor money or a
+  # disability benefit in payment (cover continuing during disability) is recorded as ESCALATED with what blocked it.
+  - changeSet:
+      id: 333-group-member-arrears-action
+      author: nsure
+      changes:
+        - createTable:
+            tableName: grp_member_arrears_action
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_grp_member_arrears_action}}
+              - column: {name: member_id, type: bigint, constraints: {nullable: false}}
+              - column: {name: scheme_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: invoice_ref, type: varchar(20)}
+              - column: {name: action_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: outcome, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: effective_date, type: date}
+              - column: {name: reason, type: varchar(500), constraints: {nullable: false}}
+              - column: {name: blockers, type: varchar(500)}
+              - column: {name: acted_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: acted_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: grp_member_arrears_action
+            indexName: ix_grp_member_arrears_member
+            columns:
+              - column: {name: member_id}

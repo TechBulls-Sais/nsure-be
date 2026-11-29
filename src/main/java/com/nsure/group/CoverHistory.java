@@ -47,8 +47,9 @@ public class CoverHistory {
 
     public String prorationText() {
         return MID_MONTH.equals(prorationBasis)
-                ? "Mid-month: a whole month for cover in force on the 15th (demo basis)"
-                : "Daily: cover x rate per mille x days covered / days in month (demo basis)";
+                ? "Mid-month: a whole month for each month's cover in force on its 15th (demo basis)"
+                : "Daily: cover x monthly rate per mille x days covered / days in that month, summed over the"
+                        + " months of the billing period (demo basis)";
     }
 
     // ── cover periods ──────────────────────────────────────────────────────────────────────────────
@@ -215,7 +216,7 @@ public class CoverHistory {
 
     // ── pricing ────────────────────────────────────────────────────────────────────────────────────
 
-    /** What a member's cover earns over [start, end] of a billing month on the configured proration basis. */
+    /** What a member's cover earns over [start, end] of a billing period on the configured proration basis. */
     record Priced(BigDecimal premium, int daysCovered, BigDecimal cover, BigDecimal rate, String categoryCode) {
     }
 
@@ -224,14 +225,22 @@ public class CoverHistory {
                 loadingPercent.divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP))).setScale(4, RoundingMode.HALF_UP);
     }
 
+    /**
+     * Prices [start, end], which may span several calendar months (a quarterly, half-yearly or annual invoice,
+     * NS-GL05-001). The category rate is a monthly rate per mille, so each calendar month in the period earns
+     * cover x rate / 1000 for a full month: on the DAILY basis each covered day earns 1 / (days in that month) of it,
+     * on the MID_MONTH basis a slice in force on that month's 15th earns the whole month. A full quarter is therefore
+     * three months' premium, and part-period cover is prorated month by month.
+     */
     Priced price(SchemeMember member, List<MemberCoverPeriod> periods, Map<Long, List<CategoryVersion>> versions,
-            LocalDate start, LocalDate end, int daysInPeriod) {
-        BigDecimal sum = BigDecimal.ZERO;
+            LocalDate start, LocalDate end) {
+        // Per calendar month: the sum of cover x rate over the covered days (DAILY), or cover x rate x days in the
+        // month for the slice in force on the 15th (MID_MONTH); divided by the month's length at the end.
+        Map<java.time.YearMonth, BigDecimal> byMonth = new java.util.TreeMap<>();
         int days = 0;
         BigDecimal lastCover = BigDecimal.ZERO.setScale(2);
         BigDecimal lastRate = member.ratePerMille();
         String lastCategory = member.getCategory().getCode();
-        LocalDate mid = start.withDayOfMonth(Math.min(15, start.lengthOfMonth()));
         for (MemberCoverPeriod p : periods) {
             if (SchemeMember.DECLINED.equals(p.getStatus()) || p.getAcceptedCover().signum() <= 0) {
                 continue;
@@ -253,17 +262,33 @@ public class CoverHistory {
                 lastCover = p.getAcceptedCover();
                 lastRate = rate;
                 lastCategory = p.getCategoryCode();
+                java.time.YearMonth month = java.time.YearMonth.from(d);
                 if (MID_MONTH.equals(prorationBasis)) {
-                    if (d.equals(mid)) {
-                        sum = sum.add(p.getAcceptedCover().multiply(rate).multiply(BigDecimal.valueOf(daysInPeriod)));
+                    if (d.getDayOfMonth() == Math.min(15, d.lengthOfMonth())) {
+                        byMonth.merge(month, p.getAcceptedCover().multiply(rate)
+                                .multiply(BigDecimal.valueOf(d.lengthOfMonth())), BigDecimal::add);
                     }
                 } else {
-                    sum = sum.add(p.getAcceptedCover().multiply(rate));
+                    byMonth.merge(month, p.getAcceptedCover().multiply(rate), BigDecimal::add);
                 }
             }
         }
-        BigDecimal premium = sum.divide(BigDecimal.valueOf(1000L * daysInPeriod), 2, RoundingMode.HALF_UP);
+        BigDecimal sum = BigDecimal.ZERO;
+        for (Map.Entry<java.time.YearMonth, BigDecimal> e : byMonth.entrySet()) {
+            sum = sum.add(e.getValue().divide(BigDecimal.valueOf(e.getKey().lengthOfMonth()), 10, RoundingMode.HALF_UP));
+        }
+        BigDecimal premium = sum.divide(BigDecimal.valueOf(1000L), 2, RoundingMode.HALF_UP);
         return new Priced(premium, days, lastCover, lastRate, lastCategory);
+    }
+
+    /** Calendar months a billing frequency covers (NS-GL05-001). */
+    static int months(String billingFrequency) {
+        return switch (billingFrequency == null ? "MONTHLY" : billingFrequency) {
+            case "QUARTERLY" -> 3;
+            case "SEMI_ANNUAL" -> 6;
+            case "ANNUAL" -> 12;
+            default -> 1;
+        };
     }
 
     /** A full month's premium on the member's cover in force on the day (for previews and the dashboard). */

@@ -185,6 +185,29 @@ public class GroupRating {
                 .orElse(tables.isEmpty() ? null : tables.get(0));
     }
 
+    /** One life's annual technical premium on a benefit from the approved rate table (for invoice breakdowns). */
+    record LifeRate(BigDecimal premium, String source) {
+    }
+
+    /**
+     * The approved table's annual technical premium for one life on the benefit (sum-assured tables preferred), or
+     * null when the benefit has no approved table or no band for the age. The invoice uses it only to apportion a
+     * member's billed premium between benefits (NS-GL05-001); it never prices the invoice.
+     */
+    LifeRate lifeRate(String benefit, int age, BigDecimal salary, BigDecimal sumAssured) {
+        RateTable t = approvedTable(benefit, "SUM_ASSURED");
+        if (t == null) {
+            return null;
+        }
+        RateBand band = bands(t).stream().filter(b -> age >= b.ageFrom && age <= b.ageTo).findFirst().orElse(null);
+        if (band == null) {
+            return null;
+        }
+        BigDecimal p = premiumFor(t.ratingBasis, new Life(age, salary, sumAssured == null ? BigDecimal.ZERO : sumAssured,
+                null, null), band.rate, 1);
+        return new LifeRate(p, t.code + " v" + t.versionNo);
+    }
+
     private List<RateBand> bands(RateTable t) {
         return em.createQuery("select b from GroupRateBand b where b.table = :t order by b.ageFrom", RateBand.class)
                 .setParameter("t", t).getResultList();

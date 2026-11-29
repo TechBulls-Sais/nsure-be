@@ -1,0 +1,52 @@
+databaseChangeLog:
+  # PACK-CI: the critical-illness condition catalogue, per condition-set version. Sets are nested (CORE within
+  # COMPREHENSIVE within EXTENSIVE): min_set is the narrowest set that covers a condition. Conditions in one
+  # related_group share one payment; payout_percent is the share of the CI sum assured the condition pays (an
+  # early-stage condition pays part, leaving the balance for a later related major condition).
+  - changeSet:
+      id: 332-group-ci-condition
+      author: nsure
+      changes:
+        - createTable:
+            tableName: grp_ci_condition
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_grp_ci_condition}}
+              - column: {name: set_version, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: condition_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: condition_name, type: varchar(150), constraints: {nullable: false}}
+              - column: {name: min_set, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: related_group, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: payout_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: definition, type: varchar(300)}
+        - addUniqueConstraint:
+            tableName: grp_ci_condition
+            columnNames: set_version, condition_code
+            constraintName: uk_grp_ci_condition
+  # The illustrative DEMO-2026.1 version the product rule CONDITION_SET_VERSION points to (changeset 137). It is
+  # loaded in every installation because claims validate against it; the insurer publishes its own lists as a new
+  # version and points the product rule at it (D09).
+  - changeSet:
+      id: 332-group-ci-conditions-demo-2026-1
+      author: nsure
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO grp_ci_condition (set_version, condition_code, condition_name, min_set, related_group, payout_percent, definition)
+              SELECT 'DEMO-2026.1', c.code, c.name, c.min_set, c.grp, c.pct, c.def FROM (
+                SELECT 'CANCER_MAJOR' code, 'Cancer - major' name, 'CORE' min_set, 'CANCER' grp, 100.00 pct, 'Malignant tumour with invasion of tissue (demo wording)' def UNION ALL
+                SELECT 'HEART_ATTACK', 'Heart attack', 'CORE', 'CARDIAC', 100.00, 'Death of heart muscle confirmed by ECG and enzymes (demo wording)' UNION ALL
+                SELECT 'CORONARY_BYPASS', 'Coronary artery bypass surgery', 'CORE', 'CARDIAC', 100.00, 'Open-heart bypass grafting (demo wording)' UNION ALL
+                SELECT 'STROKE', 'Stroke with permanent symptoms', 'CORE', 'CEREBROVASCULAR', 100.00, 'Cerebrovascular event with lasting deficit (demo wording)' UNION ALL
+                SELECT 'KIDNEY_FAILURE', 'Kidney failure', 'CORE', 'RENAL', 100.00, 'End-stage renal failure needing dialysis (demo wording)' UNION ALL
+                SELECT 'CANCER_EARLY', 'Cancer - early stage', 'COMPREHENSIVE', 'CANCER', 25.00, 'Carcinoma in situ or early-stage tumour (demo wording)' UNION ALL
+                SELECT 'HEART_VALVE', 'Heart valve surgery', 'COMPREHENSIVE', 'CARDIAC', 100.00, 'Replacement or repair of a heart valve (demo wording)' UNION ALL
+                SELECT 'ORGAN_TRANSPLANT', 'Major organ transplant', 'COMPREHENSIVE', 'TRANSPLANT', 100.00, 'Transplant of heart, lung, liver, kidney or pancreas (demo wording)' UNION ALL
+                SELECT 'MULTIPLE_SCLEROSIS', 'Multiple sclerosis', 'COMPREHENSIVE', 'NEUROLOGICAL', 100.00, 'Definite diagnosis with lasting impairment (demo wording)' UNION ALL
+                SELECT 'PARALYSIS', 'Paralysis of limbs', 'COMPREHENSIVE', 'PARALYSIS', 100.00, 'Total and permanent loss of use of two limbs (demo wording)' UNION ALL
+                SELECT 'MOTOR_NEURONE', 'Motor neurone disease', 'EXTENSIVE', 'NEUROLOGICAL', 100.00, 'Definite diagnosis by a neurologist (demo wording)' UNION ALL
+                SELECT 'PARKINSONS', 'Parkinson''s disease', 'EXTENSIVE', 'NEUROLOGICAL', 100.00, 'Idiopathic, with loss of activities of daily living (demo wording)' UNION ALL
+                SELECT 'BLINDNESS', 'Blindness', 'EXTENSIVE', 'SENSORY', 100.00, 'Permanent loss of sight in both eyes (demo wording)' UNION ALL
+                SELECT 'DEAFNESS', 'Deafness', 'EXTENSIVE', 'SENSORY', 100.00, 'Permanent loss of hearing in both ears (demo wording)' UNION ALL
+                SELECT 'BENIGN_BRAIN_TUMOUR', 'Benign brain tumour', 'EXTENSIVE', 'NEUROLOGICAL', 100.00, 'Removed or causing permanent deficit (demo wording)'
+              ) c
+              WHERE NOT EXISTS (SELECT 1 FROM grp_ci_condition x WHERE x.set_version = 'DEMO-2026.1')

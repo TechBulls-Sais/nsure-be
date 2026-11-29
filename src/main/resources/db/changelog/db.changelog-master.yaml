@@ -495,5 +495,18 @@ databaseChangeLog:
       file: changes/232-remaining-audit-gaps.yaml
       relativeToChangelogFile: true
   - include:
+      file: changes/331-group-claim-packs.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/332-group-ci-conditions.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/333-group-member-arrears.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/334-group-gap-demo.yaml
+      relativeToChangelogFile: true
+  - include:
       file: changes/390-performance-indexes.yaml
+      file: changes/330-group-invoice-benefit-lines.yaml
       relativeToChangelogFile: true

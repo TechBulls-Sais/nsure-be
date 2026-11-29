@@ -227,9 +227,10 @@ class GroupBenefitPacksApiTest {
         return scheme;
     }
 
+    /** PACK-CI: a claim names a catalogue condition; {@code group} picks the group's major condition (CANCER_MAJOR). */
     private static String ci(String member, LocalDate diagnosis, int amount, String group) {
         return "{\"memberKey\":\"" + member + "\",\"benefitType\":\"CRITICAL_ILLNESS\",\"eventDate\":\"" + diagnosis
-                + "\",\"amount\":" + amount + ",\"conditionGroup\":\"" + group + "\"}";
+                + "\",\"amount\":" + amount + ",\"conditionCode\":\"" + group + "_MAJOR\"}";
     }
 
     private static String family(String life, String extra, int amount) {

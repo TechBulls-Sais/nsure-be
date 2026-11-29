@@ -82,9 +82,20 @@ public class InvoiceLine {
         this.acceptedCover = acceptedCover;
     }
 
-    /** The benefit this line charges (the category, until a member carries more than one benefit). */
+    /**
+     * The benefits this line charges, abbreviated (e.g. "GLA,LSD,CI"); each benefit's share is an
+     * {@link InvoiceLineBenefit} (NS-GL05-001). Lines issued before the breakdown carry the category code.
+     */
     @Column(name = "benefit_code", length = 40)
     private String benefitCode;
+
+    void benefits(String code) {
+        this.benefitCode = code;
+    }
+
+    public String getBenefitCode() {
+        return benefitCode;
+    }
 
     /** What the sponsor has paid against this member's line (member-level allocation, NS-GL05-003). */
     @Column(name = "paid_amount", nullable = false, precision = 15, scale = 2)

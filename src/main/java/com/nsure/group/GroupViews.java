@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /** Response shapes for the group administration API. Amounts are BWP with two decimals. */
 public final class GroupViews {
@@ -219,7 +220,19 @@ public final class GroupViews {
             List<AdjustmentView> adjustments,
             // The proration basis and rate source the invoice was priced on (NS-GL05-001).
             String prorationBasis,
-            String rateSource) {
+            String rateSource,
+            // NS-GL05-001: the calendar months the invoice bills and the billing frequency they come from.
+            int months,
+            String billingFrequency) {
+    }
+
+    /** One benefit's share of a member's invoice line (NS-GL05-001). */
+    public record InvoiceLineBenefitView(
+            String benefitType,
+            BigDecimal sumAssured,
+            BigDecimal sharePercent,
+            BigDecimal premium,
+            String basis) {
     }
 
     /** A supplementary debit or credit on an issued invoice, with its member lines against the original lines. */
@@ -266,7 +279,10 @@ public final class GroupViews {
             String disputeStatus,
             String disputeNote,
             Long lineId,
-            BigDecimal paidAmount) {
+            BigDecimal paidAmount,
+            // NS-GL05-001: the benefits the line charges and each one's share of its premium.
+            String benefitCode,
+            List<InvoiceLineBenefitView> benefits) {
     }
 
     public record ReceiptView(
@@ -313,7 +329,10 @@ public final class GroupViews {
             BigDecimal escalationPercent,
             LocalDate survivalConfirmedOn,
             BigDecimal acceleratedAmount,
-            LocalDate reinstatedOn) {
+            LocalDate reinstatedOn,
+            // The pack rules applied (PACK-IP/CI/FAM/GLA): earnings basis, partial income, rehabilitation, schedule
+            // totals and recovery; the catalogue condition; funeral support payee; death evidence; cover continuity.
+            Map<String, Object> detail) {
     }
 
     /** The allocation just made (or the existing one for a repeated reference) and the invoice after it. */
