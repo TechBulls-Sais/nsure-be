@@ -37,8 +37,13 @@ public class ReportingController {
     }
 
     /** {kind: DRILL | SECTION, key, filters...}: a logged export. */
+    // NS-REL-001: report exports follow the reports.export feature flag (by role).
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.nsure.deployment.FeatureFlags featureFlags;
+
     @PostMapping("/exports")
     public Map<String, Object> export(@RequestBody JsonNode body) {
+        featureFlags.require("reports.export", null);
         return exports.export(body);
     }
 

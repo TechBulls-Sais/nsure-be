@@ -94,7 +94,21 @@ public final class DocumentIntake {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+        return read(bytes, file.getOriginalFilename());
+    }
+
+    /**
+     * The same checks on bytes that did not come through a form (NS-SH09A-004 / NS-SH09B-006: attachments on inbound
+     * Email/WhatsApp messages): at most 10 MB, PDF, JPG or PNG by content, agreeing with the name.
+     */
+    public static Upload read(byte[] bytes, String originalName) {
+        if (bytes == null || bytes.length == 0) {
+            throw new IllegalArgumentException("Choose a file to upload.");
+        }
+        if (bytes.length > MAX_BYTES) {
+            throw new IllegalArgumentException("Files can be at most 10 MB.");
+        }
+        String name = originalName == null ? "" : originalName;
         name = name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1)
                 .replaceAll("[\\p{Cntrl}\"]", "").trim();
         if (name.length() > 255) {

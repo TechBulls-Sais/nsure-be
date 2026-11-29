@@ -25,6 +25,7 @@ public class ServicingJobs {
         ServicingViews.RunResult reviews = servicing.runLifeReviews("system");
         ServicingViews.RunResult benefits = servicing.runBenefits("system");
         ServicingViews.RunResult ended = servicing.endCoverAtTerm("system");
+        com.nsure.ops.jobs.JobContext.processed((long) reviews.created() + benefits.created() + ended.created());
         if (ended.created() > 0) {
             LOG.info("servicing: cover ended at term on {}", ended.refs());
         }

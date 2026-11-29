@@ -1,0 +1,4 @@
+{
+  "note": "RFP text not available to the build team: FR-* IDs could not be mapped. When the RFP is supplied, map each FR-* ID to the NS-*/AT-* IDs that answer it, e.g. \"FR-012\": [\"NS-SH04-001\", \"AT-SH04-01\"].",
+  "map": {}
+}

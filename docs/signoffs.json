@@ -1,0 +1,4 @@
+{
+  "note": "Acceptance record of the definition of done (NS-QA-001): one entry per approval {requirement, role (Product owner | Actuarial | Finance | Compliance | Security | Operations), approver, date (yyyy-MM-dd), evidence (CI run, UAT script, document)}. Approvals are given by the insurer's named people after UAT; none is recorded yet.",
+  "signoffs": []
+}

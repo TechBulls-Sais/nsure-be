@@ -1,0 +1,32 @@
+databaseChangeLog:
+  - changeSet:
+      id: 379-insurer-exit-export
+      author: nsure
+      comment: >
+        NS-NFR-009: the insurer exit export — a scoped package of records, documents, relationships, configuration and
+        audit evidence with a SHA-256 per file and a reconciliation report — and its run register. Only Super Admin
+        holds EXPORT_INSURER_DATA; each run is audit evidence.
+      changes:
+        - createTable:
+            tableName: ops_exit_export
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: scope, type: varchar(200), constraints: {nullable: false}}
+              - column: {name: file_count, type: int, constraints: {nullable: false}}
+              - column: {name: record_count, type: bigint, constraints: {nullable: false}}
+              - column: {name: document_count, type: int, constraints: {nullable: false}}
+              - column: {name: package_sha256, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: reconciled, type: boolean, constraints: {nullable: false}}
+              - column: {name: reason, type: varchar(500), constraints: {nullable: false}}
+              - column: {name: run_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: run_at, type: timestamp(6), constraints: {nullable: false}}
+        - sql:
+            sql: |
+              INSERT INTO app_permission (permission_group, code, entity_name, action_name, can_maker_checker, function_name)
+              SELECT 'platform', 'EXPORT_INSURER_DATA', 'INSURER_DATA', 'EXPORT', FALSE, 'Take the insurer exit export (records, documents, configuration, audit)'
+              WHERE NOT EXISTS (SELECT 1 FROM app_permission x WHERE x.code = 'EXPORT_INSURER_DATA');
+              INSERT INTO app_role_permission (role_id, permission_id)
+              SELECT r.id, p.id FROM app_role r JOIN app_permission p ON p.code = 'EXPORT_INSURER_DATA'
+              WHERE r.name = 'Super Admin'
+                AND NOT EXISTS (SELECT 1 FROM app_role_permission x WHERE x.role_id = r.id AND x.permission_id = p.id);

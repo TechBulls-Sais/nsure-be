@@ -1,0 +1,4 @@
+{
+  "note": "Open and closed defects against requirement IDs (NS-QA-002). One entry per defect: {id, requirement, severity (S1-S4), title, status (OPEN | FIXED | CLOSED), raisedBy, raisedOn, link}. The trace matrix lists entries whose status is not CLOSED. Keep in step with the issue tracker.",
+  "defects": []
+}

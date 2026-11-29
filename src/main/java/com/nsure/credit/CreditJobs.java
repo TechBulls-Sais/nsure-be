@@ -21,6 +21,7 @@ public class CreditJobs {
     @Scheduled(cron = "${nsure.credit.term-end-cron:0 45 1 * * *}")
     public void endExpiredTerms() {
         List<String> ended = credit.endExpiredTerms();
+        com.nsure.ops.jobs.JobContext.processed(ended.size());
         if (!ended.isEmpty()) {
             LOG.info("credit term end: cover ended on {} loans: {}", ended.size(), ended);
         }

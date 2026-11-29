@@ -25,6 +25,7 @@ public class WorkflowJobs {
     @Scheduled(cron = "${nsure.workflow.expire-cron:0 5 * * * *}")
     public void expireUnpaidPolicies() {
         List<String> expired = policies.expireUnpaid();
+        com.nsure.ops.jobs.JobContext.processed(expired.size());
         if (!expired.isEmpty()) {
             LOG.info("expire_unpaid_policies: expired {} policies: {}", expired.size(), expired);
         }
@@ -33,6 +34,7 @@ public class WorkflowJobs {
     @Scheduled(cron = "${nsure.workflow.lapse-cron:0 15 1 * * *}")
     public void lapsePolicies() {
         List<String> lapsed = policies.lapseOverdue();
+        com.nsure.ops.jobs.JobContext.processed(lapsed.size());
         if (!lapsed.isEmpty()) {
             LOG.info("auto_lapse_policies: lapsed {} policies: {}", lapsed.size(), lapsed);
         }
@@ -42,6 +44,7 @@ public class WorkflowJobs {
     @Scheduled(cron = "${nsure.workflow.application-expiry-cron:0 25 1 * * *}")
     public void expireIdleApplications() {
         List<String> expired = applications.expireIdle();
+        com.nsure.ops.jobs.JobContext.processed(expired.size());
         if (!expired.isEmpty()) {
             LOG.info("expire_idle_applications: expired {} applications: {}", expired.size(), expired);
         }

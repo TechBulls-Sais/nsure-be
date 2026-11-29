@@ -1,0 +1,27 @@
+databaseChangeLog:
+  - changeSet:
+      id: 377-feature-flags
+      author: nsure
+      comment: >
+        NS-REL-001: controlled feature configuration. A flag is on or off, and when on may be limited to named products
+        and/or named roles (comma-separated; empty = all). The backend refuses a flagged action outside its scope and the
+        workspace hides it. Changes are made with MANAGE_CONFIG, are audited and appear in the release manifest. Both
+        seeded flags are on for every product and role, so nothing changes until the insurer decides otherwise.
+      changes:
+        - createTable:
+            tableName: ops_feature_flag
+            columns:
+              - column: {name: flag_key, type: varchar(60), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: description, type: varchar(300), constraints: {nullable: false}}
+              - column: {name: enabled, type: boolean, constraints: {nullable: false}}
+              - column: {name: products, type: varchar(500)}
+              - column: {name: roles, type: varchar(500)}
+              - column: {name: row_version, type: bigint, defaultValueNumeric: 0, constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: updated_at, type: timestamp(6), constraints: {nullable: false}}
+        - sql:
+            sql: |
+              INSERT INTO ops_feature_flag (flag_key, description, enabled, products, roles, row_version, updated_by, updated_at)
+              VALUES ('portal.quote', 'Customers may quote and buy in the customer portal (limit to products to stage a launch)', TRUE, NULL, NULL, 0, 'system', CURRENT_TIMESTAMP);
+              INSERT INTO ops_feature_flag (flag_key, description, enabled, products, roles, row_version, updated_by, updated_at)
+              VALUES ('reports.export', 'Management report CSV exports (limit to roles to restrict who may take data out)', TRUE, NULL, NULL, 0, 'system', CURRENT_TIMESTAMP);

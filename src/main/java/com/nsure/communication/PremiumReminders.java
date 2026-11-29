@@ -47,6 +47,7 @@ public class PremiumReminders {
     @Scheduled(cron = "${nsure.communications.reminder-cron:0 0 7 * * *}")
     public void scheduled() {
         Integer published = tx.execute(status -> remind("system"));
+        com.nsure.ops.jobs.JobContext.processed(published == null ? 0 : published);
         if (published != null && published > 0) {
             log.info("Premium reminders: {} published", published);
         }

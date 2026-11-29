@@ -27,12 +27,23 @@ public class SimulatedOutboundFeeds {
     static final String PARTNER_WEBHOOKS = "partner.webhooks";
     static final String REINSURER_FEED = "reinsurer.bordereau-feed";
 
+    /**
+     * NS-NFR-010: with {@code nsure.integration.partner-webhook-url} set, the signed envelope is POSTed to that endpoint
+     * through {@link OutboundHttp} (bounded timeouts, retries and circuit breaker); a provider that does not answer
+     * leaves the delivery TRANSIENT for the dispatcher to retry. Unset (the default), the transmission stays simulated.
+     */
     @Bean
     DomainEventHandler partnerWebhookFeed(JdbcTemplate jdbc,
-            @Value("${nsure.integration.webhook-signing-secret:local-partner-webhook-secret}") String secret) {
-        return new Feed(jdbc, secret, PARTNER_WEBHOOKS, "PARTNER_WEBHOOKS", Set.of(Events.POLICY_ISSUED,
+            @Value("${nsure.integration.webhook-signing-secret:local-partner-webhook-secret}") String secret,
+            @Value("${nsure.integration.partner-webhook-url:}") String url, OutboundHttp http) {
+        Feed feed = new Feed(jdbc, secret, PARTNER_WEBHOOKS, "PARTNER_WEBHOOKS", Set.of(Events.POLICY_ISSUED,
                 Events.COVER_LAPSED, Events.POLICY_REINSTATED, Events.POLICY_TERMINATED, Events.MEMBER_COVER_AUTHORISED,
                 Events.CLAIM_PAYMENT_SETTLED));
+        if (url != null && !url.isBlank()) {
+            feed.endpoint = java.net.URI.create(url.trim());
+            feed.http = http;
+        }
+        return feed;
     }
 
     @Bean
@@ -49,6 +60,9 @@ public class SimulatedOutboundFeeds {
         private final String name;
         private final String interfaceCode;
         private final Set<String> types;
+        /** A real endpoint, when configured; otherwise the transmission is simulated. */
+        java.net.URI endpoint;
+        OutboundHttp http;
 
         Feed(JdbcTemplate jdbc, String secret, String name, String interfaceCode, Set<String> types) {
             this.jdbc = jdbc;
@@ -78,11 +92,20 @@ public class SimulatedOutboundFeeds {
             String envelope = "{\"eventId\":\"" + event.eventId() + "\",\"eventType\":\"" + event.eventType()
                     + "\",\"aggregateRef\":\"" + event.aggregateRef() + "\",\"occurredAt\":\"" + event.occurredAt()
                     + "\",\"data\":" + event.data() + "}";
+            String signature = "sha256=" + hmac(envelope);
+            String ack = "ACK-" + event.eventId().substring(0, 8).toUpperCase(Locale.ROOT);
+            if (endpoint != null && http != null) {
+                OutboundHttp.Response answer = http.postJson(interfaceCode, endpoint, envelope,
+                        java.util.Map.of("X-Nsure-Signature", signature, "X-Nsure-Event-Id", event.eventId()), true);
+                if (answer.status() >= 300) {
+                    throw new IllegalStateException("The partner endpoint refused the event: HTTP " + answer.status());
+                }
+                ack = answer.ackRef().length() > 40 ? answer.ackRef().substring(0, 40) : answer.ackRef();
+            }
             jdbc.update("insert into int_outbound_message (interface_code, handler_name, event_id, event_type,"
                     + " aggregate_ref, payload_hash, signature, ack_ref, transmitted_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     interfaceCode, name, event.eventId(), event.eventType(), event.aggregateRef(), sha256(envelope),
-                    "sha256=" + hmac(envelope), "ACK-" + event.eventId().substring(0, 8).toUpperCase(Locale.ROOT),
-                    LocalDateTime.now());
+                    signature, ack, LocalDateTime.now());
         }
 
         private String hmac(String body) {

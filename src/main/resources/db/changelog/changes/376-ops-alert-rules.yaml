@@ -1,0 +1,72 @@
+databaseChangeLog:
+  - changeSet:
+      id: 376-ops-alert-rules
+      author: nsure
+      comment: >
+        NS-NFR-007: operational alert rules (failed jobs, blocked chain steps, backup failures or a stale backup,
+        unposted finance events, payment outcomes left unknown) with a threshold, an owning team, who is notified and
+        who it escalates to when nobody acknowledges it in time; the alerts raised from them; and the backup and
+        restore-drill runs reported by the ops/recovery scripts. The thresholds are demo defaults awaiting the
+        insurer's operations decisions.
+      changes:
+        - createTable:
+            tableName: ops_alert_rule
+            columns:
+              - column: {name: code, type: varchar(40), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: description, type: varchar(300), constraints: {nullable: false}}
+              - column: {name: threshold, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: unit, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: owner_team, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: notify_permission, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: escalate_after_minutes, type: int, constraints: {nullable: false}}
+              - column: {name: escalate_permission, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: enabled, type: boolean, constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: updated_at, type: timestamp(6), constraints: {nullable: false}}
+        - createTable:
+            tableName: ops_alert
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: rule_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: observed, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: detail, type: varchar(1000), constraints: {nullable: false}}
+              - column: {name: owner_team, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: raised_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: acknowledged_by, type: varchar(100)}
+              - column: {name: acknowledged_at, type: timestamp(6)}
+              - column: {name: escalated_at, type: timestamp(6)}
+              - column: {name: resolved_at, type: timestamp(6)}
+        - createIndex:
+            tableName: ops_alert
+            indexName: ix_ops_alert_rule_status
+            columns:
+              - column: {name: rule_code}
+              - column: {name: status}
+        - createTable:
+            tableName: ops_backup_run
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: run_ref, type: varchar(80), constraints: {nullable: false, unique: true}}
+              - column: {name: kind, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: started_at, type: timestamp(6)}
+              - column: {name: finished_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: detail, type: varchar(1000)}
+              - column: {name: sha256, type: varchar(64)}
+              - column: {name: source_file, type: varchar(255), constraints: {nullable: false}}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - sql:
+            sql: |
+              INSERT INTO ops_alert_rule (code, description, threshold, unit, owner_team, notify_permission, escalate_after_minutes, escalate_permission, enabled, updated_by, updated_at)
+              VALUES ('FAILED_JOBS', 'Scheduled job runs that failed in the last 24 hours', 1, 'failed runs', 'Operations', 'MANAGE_INTEGRATION', 60, 'GRANT_EMERGENCY_ACCESS', TRUE, 'system', CURRENT_TIMESTAMP);
+              INSERT INTO ops_alert_rule (code, description, threshold, unit, owner_team, notify_permission, escalate_after_minutes, escalate_permission, enabled, updated_by, updated_at)
+              VALUES ('BLOCKED_CHAIN', 'Daily chain steps blocked today by a predecessor or unposted input', 1, 'blocked steps', 'Operations', 'MANAGE_INTEGRATION', 60, 'GRANT_EMERGENCY_ACCESS', TRUE, 'system', CURRENT_TIMESTAMP);
+              INSERT INTO ops_alert_rule (code, description, threshold, unit, owner_team, notify_permission, escalate_after_minutes, escalate_permission, enabled, updated_by, updated_at)
+              VALUES ('BACKUP_FAILED', 'Backup, binlog shipping or restore-drill runs reported as failed in the last 24 hours', 1, 'failed runs', 'Infrastructure', 'MANAGE_INTEGRATION', 30, 'GRANT_EMERGENCY_ACCESS', TRUE, 'system', CURRENT_TIMESTAMP);
+              INSERT INTO ops_alert_rule (code, description, threshold, unit, owner_team, notify_permission, escalate_after_minutes, escalate_permission, enabled, updated_by, updated_at)
+              VALUES ('BACKUP_STALE', 'Minutes since the last successful binlog shipment (RPO 15 minutes)', 30, 'minutes', 'Infrastructure', 'MANAGE_INTEGRATION', 30, 'GRANT_EMERGENCY_ACCESS', FALSE, 'system', CURRENT_TIMESTAMP);
+              INSERT INTO ops_alert_rule (code, description, threshold, unit, owner_team, notify_permission, escalate_after_minutes, escalate_permission, enabled, updated_by, updated_at)
+              VALUES ('UNPOSTED_EVENTS', 'Finance events not posted to the subledger after 60 minutes, plus open posting exceptions', 1, 'events', 'Finance Operations', 'MANAGE_FINANCE', 120, 'APPROVE_JOURNAL', TRUE, 'system', CURRENT_TIMESTAMP);
+              INSERT INTO ops_alert_rule (code, description, threshold, unit, owner_team, notify_permission, escalate_after_minutes, escalate_permission, enabled, updated_by, updated_at)
+              VALUES ('PAYMENT_UNKNOWN', 'Payment confirmations and payouts whose outcome is unknown', 1, 'payments', 'Finance Operations', 'MANAGE_FINANCE', 60, 'APPROVE_JOURNAL', TRUE, 'system', CURRENT_TIMESTAMP);

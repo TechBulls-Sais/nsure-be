@@ -86,13 +86,24 @@ public class PortfolioController {
 
     @PostMapping("/shop")
     public PortfolioViews.ShopView buy(@RequestBody JsonNode body) {
+        portalFeature(body);
         return portfolio.buy(body);
     }
 
     /** Saves the customer's application without sending it. A saved application is not cover (NS-UX-001). */
     @PostMapping("/shop/applications/draft")
     public PortfolioViews.ShopView saveShopDraft(@RequestBody JsonNode body) {
+        portalFeature(body);
         return portfolio.saveShopDraft(body);
+    }
+
+    // NS-REL-001: portal quotes and purchases follow the portal.quote feature flag (by product).
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.nsure.deployment.FeatureFlags featureFlags;
+
+    private void portalFeature(JsonNode body) {
+        featureFlags.require("portal.quote", body == null || !body.hasNonNull("product") ? null
+                : body.get("product").asText());
     }
 
     @PostMapping("/customers/{ref}/edd")
@@ -204,6 +215,7 @@ public class PortfolioController {
 
     @PostMapping("/shop/quote")
     public PortfolioViews.QuoteView shopQuote(@RequestBody JsonNode body) {
+        portalFeature(body);
         return portfolio.shopQuote(body);
     }
 

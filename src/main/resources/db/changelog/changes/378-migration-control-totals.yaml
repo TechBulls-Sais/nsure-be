@@ -1,0 +1,34 @@
+databaseChangeLog:
+  - changeSet:
+      id: 378-migration-control-totals
+      author: nsure
+      comment: >
+        NS-MIG-001: financial control totals on migration batches (the total the legacy extract declares for the batch's
+        money field, the total staged from valid rows and the total loaded, which must agree), and the opening balance
+        of each migrated policy (paid-to date, arrears and suspense carried from the legacy system).
+      changes:
+        - addColumn:
+            tableName: mig_batch
+            columns:
+              - column: {name: control_field, type: varchar(40)}
+              - column: {name: declared_row_count, type: int}
+              - column: {name: declared_total, type: 'decimal(19,2)'}
+              - column: {name: staged_total, type: 'decimal(19,2)'}
+              - column: {name: loaded_total, type: 'decimal(19,2)'}
+        - addColumn:
+            tableName: mig_row
+            columns:
+              - column: {name: amount, type: 'decimal(19,2)'}
+              - column: {name: loaded_amount, type: 'decimal(19,2)'}
+        - createTable:
+            tableName: mig_opening_balance
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: paid_to_date, type: date, constraints: {nullable: false}}
+              - column: {name: arrears_amount, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: suspense_amount, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: batch_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: legacy_id, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: loaded_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: loaded_at, type: timestamp(6), constraints: {nullable: false}}

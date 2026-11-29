@@ -147,6 +147,8 @@ public enum PermissionCatalog {
     MANAGE_FRAUD_REFERRAL(null),
     // NS-DAT-001 / NS-MIG-001: staged legacy loads and external identifier mapping.
     MIGRATE_DATA(null),
+    // NS-NFR-009: the insurer exit export (records, documents, configuration, audit).
+    EXPORT_INSURER_DATA(null),
     READ_INTEGRATION(null),
     MANAGE_INTEGRATION(null),
     READ_REPORT(null),

@@ -40,9 +40,11 @@ public class JobService {
     private final PlatformSecurityContext security;
     private final EvidenceChain audit;
     private final Map<String, Job> jobs = new TreeMap<>();
+    private final JobRunRegistry registry;
 
     public JobService(ApplicationContext context, Environment env, JdbcTemplate jdbc, JobOwners owners,
-            PlatformSecurityContext security, EvidenceChain audit) {
+            PlatformSecurityContext security, EvidenceChain audit, JobRunRegistry registry) {
+        this.registry = registry;
         this.context = context;
         this.env = env;
         this.jdbc = jdbc;
@@ -90,7 +92,8 @@ public class JobService {
             v.put("schedule", job.schedule());
             v.put("owner", owners.ownerOf(job.name()));
             List<Map<String, Object>> last = query("select run_ref, status, started_at, duration_ms,"
-                    + " error_message, run_trigger from ops_job_run where job_name = ? order by started_at desc, id desc",
+                    + " error_message, run_trigger, records_processed, control_total from ops_job_run where job_name = ?"
+                    + " order by started_at desc, id desc",
                     job.name()).stream().limit(1).toList();
             v.put("lastRun", last.isEmpty() ? null : last.get(0));
             Long failures = jdbc.queryForObject("select count(*) from ops_job_run where job_name = ? and status = 'FAILED'"
@@ -107,7 +110,42 @@ public class JobService {
         out.put("jobsFailing", failing);
         out.put("runsToday", jdbc.queryForObject("select count(*) from ops_job_run where as_of = ?", Long.class,
                 java.sql.Date.valueOf(today)));
+        out.put("chainEnforced", registry.chainEnforced());
+        out.put("chain", chainToday(today));
+        out.put("unposted", OpsPositions.unposted(jdbc));
+        out.put("pendingApprovals", OpsPositions.pendingApprovals(jdbc));
         return out;
+    }
+
+    /** Each daily-chain step today: its predecessors, input cut-off, latest run with counts, and whether it may run. */
+    private List<Map<String, Object>> chainToday(LocalDate today) {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        for (JobRunRegistry.Step step : registry.chain()) {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("chain", step.chain());
+            v.put("step", step.stepNo());
+            v.put("job", step.job());
+            v.put("description", step.description());
+            v.put("dependsOn", step.dependsOn());
+            java.time.LocalDateTime cutoff = JobRunRegistry.cutoff(today, step.cutoffTime());
+            v.put("inputCutoff", cutoff);
+            v.put("requiresPostedInput", step.requiresPostedInput());
+            v.put("schedule", jobs.containsKey(step.job()) ? jobs.get(step.job()).schedule() : null);
+            List<Map<String, Object>> latest = query("select run_ref, status, run_trigger, started_at, duration_ms,"
+                    + " records_read, records_processed, records_failed, control_total, resumed_after, last_checkpoint,"
+                    + " error_message from ops_job_run where job_name = ? and as_of = ? order by started_at desc, id desc",
+                    step.job(), java.sql.Date.valueOf(today)).stream().limit(1).toList();
+            v.put("todayRun", latest.isEmpty() ? null : latest.get(0));
+            String blocked = registry.blockedBy(step, today, cutoff);
+            v.put("readyToRun", blocked == null);
+            v.put("waitingFor", blocked == null ? null : blocked.substring(blocked.indexOf(':') + 1));
+            List<Map<String, Object>> checkpoint = query("select checkpoint_key, records_processed, control_total,"
+                    + " updated_at from ops_job_checkpoint where job_name = ? and as_of = ?", step.job(),
+                    java.sql.Date.valueOf(today));
+            v.put("checkpoint", checkpoint.isEmpty() ? null : checkpoint.get(0));
+            steps.add(v);
+        }
+        return steps;
     }
 
     /** The run history, newest first, optionally of one job. */
@@ -120,7 +158,11 @@ public class JobService {
                         job.trim()).stream().limit(n).toList();
     }
 
-    /** {reason}: runs a job now (restart after a failure), recorded as a MANUAL run under the same lock. */
+    /**
+     * {reason, overrideDependencies?}: runs a job now (restart after a failure), recorded as a MANUAL run under the
+     * same lock. A daily-chain step whose predecessors have not succeeded today is refused (409) unless
+     * overrideDependencies is true; the override and its reason are on the run.
+     */
     public Map<String, Object> runNow(String name, JsonNode body) {
         AppUser user = security.authenticatedUser();
         user.validateHasPermissionTo("MANAGE_INTEGRATION");
@@ -132,22 +174,48 @@ public class JobService {
         if (reason.length() < 10) {
             throw new IllegalArgumentException("Give the reason for running " + name + " now (at least 10 characters).");
         }
-        audit.record(user.getUsername(), "Job run requested", "Job", name, reason);
+        boolean override = body.path("overrideDependencies").asBoolean(false);
+        if (!override && registry.chainEnforced()) {
+            JobRunRegistry.Step step = registry.step(name);
+            LocalDate today = com.nsure.common.BusinessTime.today();
+            String blocked = step == null ? null : registry.blockedBy(step, today,
+                    JobRunRegistry.cutoff(today, step.cutoffTime()));
+            if (blocked != null) {
+                throw new com.nsure.common.exception.ConflictException(blocked.substring(blocked.indexOf(':') + 1)
+                        + " Run the predecessor first, or override the dependency with a reason.");
+            }
+        }
+        audit.record(user.getUsername(), override ? "Job run requested (dependencies overridden)" : "Job run requested",
+                "Job", name, reason);
         JobRunRegistry.MANUAL.set(new String[] {user.getUsername(), reason.length() > 500 ? reason.substring(0, 500)
-                : reason});
+                : reason, "MANUAL", override ? "true" : null});
+        try {
+            call(job);
+        } finally {
+            JobRunRegistry.MANUAL.remove();
+        }
+        return runs(name, 1).stream().findFirst().orElseGet(Map::of);
+    }
+
+    /** Runs a catalogued job through its proxy (the registry records it under the trigger already set). */
+    void invoke(String name) {
+        Job job = jobs.get(name);
+        if (job != null) {
+            call(job);
+        }
+    }
+
+    private void call(Job job) {
         try {
             Method m = job.method();
             Method callable = AopUtils.selectInvocableMethod(m, job.bean().getClass());
             callable.setAccessible(true);
             callable.invoke(job.bean());
         } catch (InvocationTargetException failed) {
-            // Recorded as FAILED by the registry; the caller sees the latest run below.
+            // Recorded as FAILED by the registry; the caller sees the latest run.
         } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Could not run " + name, e);
-        } finally {
-            JobRunRegistry.MANUAL.remove();
+            throw new IllegalStateException("Could not run " + job.name(), e);
         }
-        return runs(name, 1).stream().findFirst().orElseGet(Map::of);
     }
 
     /** Rows with camelCase keys, whatever case the database reports its column labels in. */

@@ -494,3 +494,21 @@ databaseChangeLog:
   - include:
       file: changes/232-remaining-audit-gaps.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/375-job-chain-and-checkpoints.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/376-ops-alert-rules.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/377-feature-flags.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/378-migration-control-totals.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/379-insurer-exit-export.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: changes/380-inbound-attachments.yaml
+      relativeToChangelogFile: true
