@@ -81,13 +81,18 @@ class PerformanceGapClosureApiTest {
     void aPlanChangeIsVisibleInTheCachedCatalogueOnTheNextRead() throws Exception {
         assertThat(premium(read("admin", "/portfolio/products"), "Care Cash", "Gold")).isNotEqualTo(733);
         // The second read is served from the cache: no query beyond checking the caller's session.
-        String token = sessions.issue((AppUser) users.loadUserByUsername("admin")).token();
-        int signedInOnly = queries(token, "/me");
-        assertThat(queries(token, "/portfolio/products")).isEqualTo(signedInOnly);
+        int signedInOnly = queries("/me");
+        assertThat(queries("/portfolio/products")).isEqualTo(signedInOnly);
         assertThat(caches.getCache(Caches.PRODUCTS).get("staff")).isNotNull();
         read(null, "/public/products");
+        read("admin", "/admin/rate-tables");
+        read(null, "/reference/genders");
+        assertThat(caches.getCache(Caches.RATE_TABLES).get("summaries")).isNotNull();
 
         send("admin", put("/portfolio/products/Care Cash/tiers/Gold"), "{\"cover\":2000,\"premium\":733}", 200);
+        // A plan change evicts every catalogue view built from plans: products, rate tables, reference lists.
+        assertThat(caches.getCache(Caches.RATE_TABLES).get("summaries")).isNull();
+        assertThat(caches.getCache(Caches.REFERENCE).get("genders")).isNull();
 
         assertThat(premium(read("admin", "/portfolio/products"), "Care Cash", "Gold")).isEqualTo(733);
         String publicProducts = read(null, "/public/products");
@@ -216,7 +221,7 @@ class PerformanceGapClosureApiTest {
         Map<String, Integer> rowsBefore = new LinkedHashMap<>();
         for (String path : lists) {
             caches.getCacheNames().forEach(name -> caches.getCache(name).clear());
-            before.put(path, queries(token, path));
+            before.put(path, queries(path));
             rowsBefore.put(path, rows(token, path));
         }
         // Double the claims, applications, policies and receipts, each copy with its own reference.
@@ -227,7 +232,7 @@ class PerformanceGapClosureApiTest {
         Map<String, Integer> after = new LinkedHashMap<>();
         for (String path : lists) {
             caches.getCacheNames().forEach(name -> caches.getCache(name).clear());
-            after.put(path, queries(token, path));
+            after.put(path, queries(path));
         }
         for (String path : List.of("/portfolio/claims", "/portfolio/applications", "/portfolio/policies",
                 "/portfolio/receipts")) {
@@ -253,7 +258,12 @@ class PerformanceGapClosureApiTest {
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────
 
-    private int queries(String token, String path) throws Exception {
+    /**
+     * The SQL statements one GET costs. A new session is opened first (outside the count), so a session's once-a-minute
+     * last-seen update never lands in the measured request on a slow machine.
+     */
+    private int queries(String path) throws Exception {
+        String token = sessions.issue((AppUser) users.loadUserByUsername("admin")).token();
         SqlCounter.start();
         mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andExpect(status().isOk());
         return SqlCounter.stop().size();
