@@ -1,0 +1,118 @@
+databaseChangeLog:
+  - changeSet:
+      id: 362-extract-templates
+      author: nsure
+      comment: >
+        NS-SH13-006: extract templates and their schemas are versioned data (base dataset, columns or aggregation,
+        filter, schema version), approved by a second person. The five valuation datasets keep their schema versions;
+        two regulatory templates are demo layouts, not a regulator's forms. Runs name the template version and, when
+        scheduled, the schedule (EXT-ACT: scheduled extracts with an as-of rule).
+      changes:
+        - createTable:
+            tableName: rpt_extract_template
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_rpt_extract_template}}
+              - column: {name: template_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: version_no, type: int, constraints: {nullable: false}}
+              - column: {name: name, type: varchar(200), constraints: {nullable: false}}
+              - column: {name: kind, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: base_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: regulator, type: varchar(200)}
+              - column: {name: schema_version, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: definition_json, type: varchar(2000), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: change_note, type: varchar(500)}
+              - column: {name: proposed_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: proposed_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: approved_by, type: varchar(100)}
+              - column: {name: approved_at, type: timestamp(6)}
+        - addUniqueConstraint:
+            tableName: rpt_extract_template
+            columnNames: template_code, version_no
+            constraintName: uk_rpt_extract_template_version
+        - createTable:
+            tableName: rpt_extract_schedule
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_rpt_extract_schedule}}
+              - column: {name: template_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: frequency, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: as_of_rule, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: period_rule, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: next_run_on, type: date, constraints: {nullable: false}}
+              - column: {name: enabled, type: boolean, constraints: {nullable: false}}
+              - column: {name: owner, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: last_run_ref, type: varchar(20)}
+              - column: {name: last_run_at, type: timestamp(6)}
+              - column: {name: last_error, type: varchar(500)}
+        - addColumn:
+            tableName: rpt_extract_run
+            columns:
+              - column: {name: template_code, type: varchar(40)}
+              - column: {name: template_version, type: int}
+              - column: {name: schedule_id, type: bigint}
+        - sql:
+            sql: |
+              INSERT INTO rpt_extract_template (template_code, version_no, name, kind, base_type, regulator, schema_version, definition_json, status, change_note, proposed_by, proposed_at, approved_by, approved_at)
+              SELECT seed.c, 1, seed.n, seed.k, seed.b, seed.r, seed.s, seed.d, 'APPROVED', 'First governed version (from the earlier fixed extract layouts)', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP FROM (
+                SELECT 'REG-LIFE-INFORCE' c, 'Quarterly life return: in-force business by product (demo template)' n, 'REGULATORY' k, 'POLICIES' b, 'Demo layout in the style of a quarterly insurance return; not the regulator''s form (decision D13)' r, 'reg-life-inforce-1' s, '{"filter":{"status":["Active","Grace"]},"groupBy":["product"],"measures":[{"name":"policies","op":"count"},{"name":"sumAssured","op":"sum","column":"sumAssured"},{"name":"monthlyPremium","op":"sum","column":"monthlyPremium"}]}' d UNION ALL
+                SELECT 'REG-CLAIMS-REGISTER', 'Claims register (demo template)', 'REGULATORY', 'CLAIMS', 'Demo layout of a claims register return; not the regulator''s form (decision D13)', 'reg-claims-register-1', '{"columns":["claimRef","product","claimType","eventDate","status","claimedAmount","paidAmount"]}' UNION ALL
+                SELECT 'POLICIES', 'Policy valuation data', 'VALUATION', 'POLICIES', NULL, 'policies-2', '{}' UNION ALL
+                SELECT 'PREMIUMS', 'Premium movements', 'VALUATION', 'PREMIUMS', NULL, 'premiums-1', '{}' UNION ALL
+                SELECT 'CLAIMS', 'Claims valuation data', 'VALUATION', 'CLAIMS', NULL, 'claims-2', '{}' UNION ALL
+                SELECT 'COMMISSIONS', 'Commission and expense data', 'VALUATION', 'COMMISSIONS', NULL, 'commissions-1', '{}' UNION ALL
+                SELECT 'REINSURANCE', 'Reinsurance cessions', 'VALUATION', 'REINSURANCE', NULL, 'reinsurance-1', '{}'
+              ) seed WHERE NOT EXISTS (SELECT 1 FROM rpt_extract_template x WHERE x.template_code = seed.c);
+              UPDATE rpt_extract_run SET template_code = extract_type, template_version = 1 WHERE template_code IS NULL;
+  - changeSet:
+      id: 362-journey-kpis
+      author: nsure
+      comment: BP-KPI - quote-to-issue time and manual touches per policy, defined in the governed metric dictionary.
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO rpt_metric_definition (metric_key, version_no, name, definition, numerator, denominator, unit, currency, date_basis, time_basis, time_window, exclusions, owner, requires_approval, status, change_note, proposed_by, proposed_at, approved_by, approved_at)
+              SELECT seed.k, 1, seed.n, seed.d, seed.num, seed.den, seed.u, NULL, 'EVENT', seed.tb, 'Selected period', seed.ex, 'New Business', FALSE, 'APPROVED', 'First version (BP-KPI)', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP FROM (
+                SELECT 'quote_to_issue_days' k, 'Quote to issue time' n, 'Average days from a quote''s first version to the first record of the policy issued from it, for policies whose cover started in the period (the median is shown beside it).' d, 'Days from quote to issue, summed' num, 'Policies issued from a quote' den, 'DAYS' u, 'Quote creation; policy issue' tb, 'Policies not issued from a quote' ex UNION ALL
+                SELECT 'manual_touches_per_policy', 'Manual touches per policy', 'Staff actions recorded in the audit evidence on the policy, its application and its underwriting case, per policy whose cover started in the period. Portal, partner, integration and system actions are not manual touches.', 'Staff actions on the cohort', 'Policies in the cohort', 'AVERAGE', 'Cover start date', 'Portal, partner, integration and system actions'
+              ) seed WHERE NOT EXISTS (SELECT 1 FROM rpt_metric_definition x WHERE x.metric_key = seed.k);
+  - changeSet:
+      id: 362-actuarial-result-posting
+      author: nsure
+      comment: >
+        RFP-IFRS / EXT-ACT: an approved actuarial result set is posted once, as the movement of each line since the
+        previous posted set of its type, through Finance's approved posting rules. The accounts and rules below are demo
+        defaults awaiting the insurer's chart of accounts and IFRS 17 posting decisions (D07, D13).
+      changes:
+        - addColumn:
+            tableName: act_result_import
+            columns:
+              - column: {name: posted_by, type: varchar(100)}
+              - column: {name: posted_at, type: timestamp(6)}
+              - column: {name: posting_note, type: varchar(500)}
+              - column: {name: posted_events, type: int}
+              - column: {name: posted_from_ref, type: varchar(20)}
+        - sql:
+            sql: |
+              INSERT INTO fin_account (code, name, account_type, display_order)
+              SELECT seed.c, seed.n, seed.t, seed.o FROM (
+                SELECT '2400' c, 'Actuarial reserves (demo)' n, 'LIABILITY' t, 30 o UNION ALL
+                SELECT '2410', 'IBNR reserve (demo)', 'LIABILITY', 31 UNION ALL
+                SELECT '2420', 'Unearned premium reserve (demo)', 'LIABILITY', 32 UNION ALL
+                SELECT '2450', 'IFRS 17 contractual service margin (demo)', 'LIABILITY', 33 UNION ALL
+                SELECT '2460', 'IFRS 17 risk adjustment (demo)', 'LIABILITY', 34 UNION ALL
+                SELECT '2470', 'IFRS 17 best estimate liability (demo)', 'LIABILITY', 35 UNION ALL
+                SELECT '5400', 'Change in actuarial reserves (demo)', 'EXPENSE', 36 UNION ALL
+                SELECT '5410', 'IFRS 17 insurance contract liability movement (demo)', 'EXPENSE', 37
+              ) seed WHERE NOT EXISTS (SELECT 1 FROM fin_account x WHERE x.code = seed.c);
+              INSERT INTO fin_posting_rule (event_type, debit_account, credit_account, amount_field, business_domain,
+                description, status, version, updated_by, updated_at, effective_from, approval_status, approved_by, approved_at)
+              SELECT seed.e, seed.dr, seed.cr, 'amount', 'SHARED', seed.d, 'ACTIVE', 1, 'system', CURRENT_TIMESTAMP,
+                     DATE '2000-01-01', 'APPROVED', 'system', CURRENT_TIMESTAMP FROM (
+                SELECT 'ActuarialReservesMovement' e, '5400' dr, '2400' cr, 'Movement in approved actuarial reserves (demo rule)' d UNION ALL
+                SELECT 'ActuarialIbnrMovement', '5400', '2410', 'Movement in approved IBNR (demo rule)' UNION ALL
+                SELECT 'ActuarialUnearnedPremiumMovement', '5400', '2420', 'Movement in approved unearned premium (demo rule)' UNION ALL
+                SELECT 'ActuarialIfrs17CsmMovement', '5410', '2450', 'Movement in the approved IFRS 17 CSM (demo rule)' UNION ALL
+                SELECT 'ActuarialIfrs17RaMovement', '5410', '2460', 'Movement in the approved IFRS 17 risk adjustment (demo rule)' UNION ALL
+                SELECT 'ActuarialIfrs17BelMovement', '5410', '2470', 'Movement in the approved IFRS 17 BEL (demo rule)'
+              ) seed WHERE NOT EXISTS (SELECT 1 FROM fin_posting_rule x WHERE x.event_type = seed.e);

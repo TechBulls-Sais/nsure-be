@@ -132,6 +132,16 @@ public class RateVersionService {
         if (!reason.isEmpty() && actor.getUsername().equalsIgnoreCase(version.getCreatedBy())) {
             override = (override == null ? "" : override + " · ") + "Self-publish (break-glass): " + reason;
         }
+        // NS-DAT-002: two versions of one table never start on the same day (which one applied would be ambiguous).
+        for (RateTableVersion other : em.createQuery("select v from RateTableVersion v where v.rateTable = :table and"
+                + " v.status = :scheduled and v.id <> :id", RateTableVersion.class).setParameter("table", table)
+                .setParameter("scheduled", RateTableVersion.SCHEDULED).setParameter("id", version.getId())
+                .getResultList()) {
+            if (effective.equals(other.getEffectiveFrom())) {
+                throw new ConflictException(other.getLabel() + " is already scheduled to take effect on " + effective
+                        + ". Versions never overlap: choose another date or cancel " + other.getLabel() + " first.");
+            }
+        }
         version.approve(actor.getUsername(), effective, noticeIssuedAt, override);
         if (!effective.isAfter(today)) {
             publish(table, version, effective);

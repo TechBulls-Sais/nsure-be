@@ -296,29 +296,20 @@ public class PartyService {
         return request(ref);
     }
 
-    /** The other tables that hold a customer reference, moved under the merge's locks on both records. */
+    /**
+     * Every module that keeps a customer reference moves its own records (NS-ARC-002): the party master writes only
+     * the party's own tables (identity documents, addresses, identifiers, relationships) and asks each module, through
+     * {@link com.nsure.common.PartyReassignment}, to move the rest under the merge's locks on both records.
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private List<com.nsure.common.PartyReassignment> reassignments = List.of();
+
     private Map<String, Integer> moveReferences(CustomerAccount gone, CustomerAccount keep) {
         Map<String, Integer> moved = new LinkedHashMap<>();
-        moved.put("receipts", jdbc.update("update ins_receipt set customer_ref = ?, customer_name = ? where customer_ref"
-                + " = ?", keep.getRef(), keep.getName(), gone.getRef()));
-        moved.put("payment transactions", jdbc.update("update payment_transaction set customer_ref = ? where"
-                + " customer_ref = ?", keep.getRef(), gone.getRef()));
-        moved.put("premium payments", jdbc.update("update premium_payment set customer_ref = ? where customer_ref = ?",
-                keep.getRef(), gone.getRef()));
-        moved.put("instalments", jdbc.update("update bil_instalment set customer_ref = ?, row_version = row_version + 1"
-                + " where customer_ref = ?", keep.getRef(), gone.getRef()));
-        moved.put("quotes", jdbc.update("update nb_quote set customer_ref = ?, customer_name = ? where customer_ref = ?",
-                keep.getRef(), keep.getName(), gone.getRef()));
-        moved.put("underwriting cases", jdbc.update("update uw_case set customer_ref = ?, customer_name = ?,"
-                + " row_version = row_version + 1 where customer_ref = ?", keep.getRef(), keep.getName(), gone.getRef()));
-        moved.put("credit loans", jdbc.update("update crd_loan set customer_ref = ?, row_version = row_version + 1"
-                + " where customer_ref = ?", keep.getRef(), gone.getRef()));
-        moved.put("service cases", jdbc.update("update svc_case set customer_ref = ?, customer_name = ? where"
-                + " customer_ref = ?", keep.getRef(), keep.getName(), gone.getRef()));
-        moved.put("messages", jdbc.update("update com_message set customer_ref = ? where customer_ref = ?",
-                keep.getRef(), gone.getRef()));
-        moved.put("inbound messages", jdbc.update("update com_inbound set customer_ref = ? where customer_ref = ?",
-                keep.getRef(), gone.getRef()));
+        for (com.nsure.common.PartyReassignment module : reassignments) {
+            module.reassignParty(gone.getRef(), keep.getRef(), keep.getName())
+                    .forEach((label, n) -> moved.merge(label, n, Integer::sum));
+        }
         moved.put("identity documents", jdbc.update("update pty_identity_document set customer_ref = ? where"
                 + " customer_ref = ?", keep.getRef(), gone.getRef()));
         moved.put("addresses", jdbc.update("update pty_address set customer_ref = ? where customer_ref = ?",
@@ -328,10 +319,6 @@ public class PartyService {
         moved.put("relationships", jdbc.update("update pty_relationship set party_ref = ? where party_ref = ?",
                 keep.getRef(), gone.getRef()) + jdbc.update("update pty_relationship set related_ref = ? where"
                 + " related_kind = 'CUSTOMER' and related_ref = ?", keep.getRef(), gone.getRef()));
-        // A channel choice moves only where the survivor has none for that channel; the survivor's own choice stands.
-        moved.put("channel preferences", jdbc.update("update com_preference set customer_ref = ? where customer_ref = ?"
-                + " and channel not in (select p.channel from (select channel from com_preference where customer_ref = ?)"
-                + " p)", keep.getRef(), gone.getRef(), keep.getRef()));
         return moved;
     }
 

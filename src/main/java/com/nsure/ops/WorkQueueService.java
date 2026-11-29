@@ -167,18 +167,18 @@ public class WorkQueueService {
                     },
                     item -> "Action it in the owning module, then close it with a note", false),
             source("CLAIM", "claims", "select record_ref as ref, customer_name as subject, product as detail, lodged_at"
-                    + " as opened, status, policy_ref as contract_ref from ins_claim where status in ('Notified', 'Initiated', 'Evidence Pending',"
+                    + " as opened, status, policy_ref as contract_ref, amount, claim_type from ins_claim where status in ('Notified', 'Initiated', 'Evidence Pending',"
                     + " 'Under Review')", List.of("ASSESS_CLAIM", "REJECT_CLAIM"),
                     Map.of("Notified", "Confirm and register the notification", "Initiated", "Run the checks and assess",
                             "Under Review", "Complete the assessment",
                             "Evidence Pending", "Chase the requested evidence")),
             source("CLAIM_DECISION", "claims", "select record_ref as ref, customer_name as subject, product as detail,"
-                    + " lodged_at as opened, status, policy_ref as contract_ref, recommended_by as maker from ins_claim"
-                    + " where status = 'Recommended'", List.of("APPROVE_CLAIM", "REJECT_CLAIM"),
+                    + " lodged_at as opened, status, policy_ref as contract_ref, recommended_by as maker, amount,"
+                    + " claim_type from ins_claim where status = 'Recommended'", List.of("APPROVE_CLAIM", "REJECT_CLAIM"),
                     Map.of("Recommended", "Approve or reject the recommendation")),
             source("CLAIM_PAYOUT", "claims", "select record_ref as ref, customer_name as subject, product as detail,"
-                    + " lodged_at as opened, status, policy_ref as contract_ref from ins_claim where status in"
-                    + " ('Approved', 'Payout Sent', 'Payout Failed')", List.of("SETTLE_CLAIM"),
+                    + " lodged_at as opened, status, policy_ref as contract_ref, amount, claim_type from ins_claim where"
+                    + " status in ('Approved', 'Payout Sent', 'Payout Failed')", List.of("SETTLE_CLAIM"),
                     // NS-SH10-006: a failed payout stays here as retryable work, never as a completed claim.
                     Map.of("Approved", "Send the payout", "Payout Sent", "Confirm the payout or record that it failed",
                             "Payout Failed", "Retry the failed payout")),
@@ -187,7 +187,8 @@ public class WorkQueueService {
             new Source("COMPLAINT", "service-desk", serviceCases("COMPLAINT"),
                     item -> List.of("MANAGE_SERVICE_CASE"), WorkQueueService::serviceCaseNext, true),
             source("MANUAL_JOURNAL", "finance", "select record_ref as ref, description as subject, amount as detail,"
-                    + " made_at as opened, status, made_by as maker from fin_manual_journal where status = 'PENDING'",
+                    + " made_at as opened, status, made_by as maker, amount from fin_manual_journal where status ="
+                    + " 'PENDING'",
                     List.of("APPROVE_JOURNAL"), Map.of("PENDING", "Approve or reject the journal")),
             source("TREATY", "reinsurance", "select record_ref as ref, name as subject, reinsurer as detail, created_at"
                     + " as opened, status, created_by as maker from ri_treaty where status = 'DRAFT'",
@@ -209,8 +210,8 @@ public class WorkQueueService {
 
     private static String serviceCases(String type) {
         return "select record_ref as ref, customer_name as subject, category as detail, opened_at as opened, status,"
-                + " linked_ref as contract_ref, priority as item_priority, owner as module_owner, due_at as module_due"
-                + " from svc_case where case_type = '" + type + "' and status in ('OPEN', 'IN_PROGRESS', 'PAUSED')";
+                + " linked_ref as contract_ref, priority as item_priority, owner as module_owner, due_at as module_due,"
+                + " channel, category, case_type from svc_case where case_type = '" + type + "' and status in ('OPEN', 'IN_PROGRESS', 'PAUSED')";
     }
 
     private static String serviceCaseNext(Map<String, Object> item) {
@@ -366,11 +367,29 @@ public class WorkQueueService {
         return raised;
     }
 
+    /**
+     * NS-SH10-001: refuses (403) a module action on open queue work when the workflow definition does not let the
+     * signed-in user work it (its roles, its authority limit, or its entry criteria needing a supervisor). Work that
+     * is not open in the queue is left to the module.
+     */
+    @Transactional(readOnly = true)
+    public void authorise(List<String> keys, AppUser user) {
+        for (Item item : items()) {
+            if (!keys.contains(item.key())) {
+                continue;
+            }
+            String why = WorkflowRules.refusal(item.rule(), user, item.amount(), item.entryFailures().isEmpty());
+            if (why != null) {
+                throw new NoAuthorizationException(item.label() + ": " + why);
+            }
+        }
+    }
+
     // ── internals ─────────────────────────────────────────────────────────────────────────────────
 
     /** An open item: its key, workflow, reference, who may act on it, who made it (if an approval) and its view. */
     private record Item(String key, String workflow, String ref, Source source, List<String> actors, String maker,
-            Map<String, Object> view) {
+            Map<String, Object> view, WorkflowRules.Rule rule, java.math.BigDecimal amount, List<String> entryFailures) {
 
         String label() {
             return view.get("workflowName") + " " + ref;
@@ -452,8 +471,22 @@ public class WorkQueueService {
                 view.put("nextAction", source.nextAction().apply(r));
                 view.put("approval", APPROVALS.contains(source.workflow()));
                 view.put("steps", d.get("steps"));
+                // NS-SH10-001: the definition's entry rule, roles and authority limit route the item.
+                WorkflowRules.Rule rule = WorkflowRules.of(d);
+                java.math.BigDecimal amount = r.get("amount") instanceof java.math.BigDecimal a ? a
+                        : r.get("amount") instanceof Number n ? new java.math.BigDecimal(n.toString()) : null;
+                List<String> entry = WorkflowRules.entryFailures(rule.entryRule(), r);
+                view.put("amount", amount);
+                view.put("entryCriteriaMet", entry.isEmpty());
+                view.put("entryFailures", entry);
+                view.put("authorityLimit", rule.authorityLimit());
+                view.put("overAuthorityLimit", rule.overLimit(amount));
+                view.put("workflowRoles", rule.roles());
+                view.put("routedTo", !entry.isEmpty() ? "Supervisor triage (outside the entry criteria)"
+                        : rule.overLimit(amount) ? "Above the authority limit: " + String.join(" or ", rule.escalationRoles())
+                        : String.valueOf(d.get("team")));
                 items.add(new Item(key, source.workflow(), ref, source, source.actors().apply(r),
-                        (String) r.get("maker"), view));
+                        (String) r.get("maker"), view, rule, amount, entry));
             }
         }
         items.sort(Comparator
@@ -491,6 +524,9 @@ public class WorkQueueService {
     /** Holds a code the module's own action checks for this step, and did not make the change it approves. */
     private static boolean canAct(AppUser user, Item item) {
         if (item.maker() != null && item.maker().equalsIgnoreCase(user.getUsername())) {
+            return false;
+        }
+        if (WorkflowRules.refusal(item.rule(), user, item.amount(), item.entryFailures().isEmpty()) != null) {
             return false;
         }
         for (String code : item.actors()) {

@@ -36,6 +36,19 @@ public class ActuarialResults {
 
     static final Set<String> RESULT_TYPES = Set.of("RESERVES", "IBNR", "UNEARNED_PREMIUM", "IFRS17_CSM",
             "IFRS17_RA", "IFRS17_BEL", "EXPERIENCE_STUDY");
+    /**
+     * RFP-IFRS: the event each result type posts its movements under; Finance's approved posting rule for that event
+     * type decides the accounts. Experience studies are information only and never post.
+     */
+    static final Map<String, String> POSTING_EVENTS = Map.of("RESERVES", "ActuarialReservesMovement", "IBNR",
+            "ActuarialIbnrMovement", "UNEARNED_PREMIUM", "ActuarialUnearnedPremiumMovement", "IFRS17_CSM",
+            "ActuarialIfrs17CsmMovement", "IFRS17_RA", "ActuarialIfrs17RaMovement", "IFRS17_BEL",
+            "ActuarialIfrs17BelMovement");
+
+    /** Publishes the movements; the subledger posts them asynchronously through the outbox. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.nsure.integration.Outbox outbox;
+
     static final String SUBMITTED = "SUBMITTED";
     static final String APPROVED = "APPROVED";
     static final String REJECTED = "REJECTED";
@@ -174,6 +187,83 @@ public class ActuarialResults {
         return view(find(ref));
     }
 
+    /**
+     * {note}: turns an approved result set into journals (RFP-IFRS, EXT-ACT). Each line's movement since the result set
+     * of the same type last posted (a line no longer reported moves to zero) is published as the result type's posting
+     * event, and the subledger journals it with Finance's approved posting rule in force on the day — or raises a
+     * financial exception when there is none. A set is posted once, by someone holding MANAGE_FINANCE who neither
+     * submitted nor approved it.
+     */
+    @Transactional
+    public Map<String, Object> post(String ref, JsonNode body) {
+        AppUser user = user("MANAGE_FINANCE");
+        Map<String, Object> row = find(ref);
+        if (!APPROVED.equals(col(row, "status"))) {
+            throw new ConflictException(ref + " is " + String.valueOf(col(row, "status")).toLowerCase(Locale.ROOT)
+                    + "; only approved results are posted.");
+        }
+        if (col(row, "posted_at") != null) {
+            throw new ConflictException(ref + " was already posted by " + col(row, "posted_by") + ".");
+        }
+        String type = String.valueOf(col(row, "result_type"));
+        String eventType = POSTING_EVENTS.get(type);
+        if (eventType == null) {
+            throw new IllegalArgumentException(type + " results are information only and are not posted.");
+        }
+        if (user.getUsername().equalsIgnoreCase(String.valueOf(col(row, "submitted_by")))
+                || user.getUsername().equalsIgnoreCase(String.valueOf(col(row, "decided_by")))) {
+            throw new NoAuthorizationException("You submitted or approved " + ref + "; someone else in Finance posts it.");
+        }
+        String note = text(body, "note", false);
+        Map<String, Object> previous = jdbc.queryForList("select * from act_result_import where result_type = ? and"
+                + " status = ? and posted_at is not null and record_ref <> ? order by posted_at desc, id desc", type,
+                APPROVED, ref).stream().findFirst().orElse(null);
+        Map<String, BigDecimal> before = new LinkedHashMap<>();
+        if (previous != null) {
+            for (Map<String, Object> l : jdbc.queryForList("select product, measure, amount from act_result_line where"
+                    + " import_id = ?", col(previous, "id"))) {
+                before.merge(col(l, "product") + "|" + col(l, "measure"), (BigDecimal) col(l, "amount"),
+                        BigDecimal::add);
+            }
+        }
+        Map<String, BigDecimal> now = new LinkedHashMap<>();
+        for (Map<String, Object> l : jdbc.queryForList("select product, measure, amount from act_result_line where"
+                + " import_id = ? order by id", col(row, "id"))) {
+            now.merge(col(l, "product") + "|" + col(l, "measure"), (BigDecimal) col(l, "amount"), BigDecimal::add);
+        }
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>(now.keySet());
+        keys.addAll(before.keySet());
+        int events = 0;
+        BigDecimal net = BigDecimal.ZERO;
+        for (String key : keys) {
+            BigDecimal movement = Money.of(now.getOrDefault(key, BigDecimal.ZERO)
+                    .subtract(before.getOrDefault(key, BigDecimal.ZERO)));
+            if (movement.signum() == 0) {
+                continue;
+            }
+            String[] parts = key.split("\\|", 2);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("resultRef", ref);
+            data.put("resultType", type);
+            data.put("product", parts[0]);
+            data.put("measure", parts[1]);
+            data.put("amount", movement.toPlainString());
+            data.put("valuationDate", String.valueOf(col(row, "valuation_date")));
+            data.put("previousRef", previous == null ? null : col(previous, "record_ref"));
+            outbox.publish(eventType, ref, data, user.getUsername());
+            events++;
+            net = net.add(movement);
+        }
+        jdbc.update("update act_result_import set posted_by = ?, posted_at = ?, posting_note = ?, posted_events = ?,"
+                + " posted_from_ref = ? where record_ref = ?", user.getUsername(), LocalDateTime.now(), note, events,
+                previous == null ? null : col(previous, "record_ref"), ref);
+        audit.record(user.getUsername(), "Actuarial results posted", "ActuarialResult", ref, events + " movement(s)"
+                + " under " + eventType + ", net " + Money.of(net).toPlainString()
+                + (previous == null ? " (first posting of " + type + ")" : " since " + col(previous, "record_ref"))
+                + (note == null ? "" : ": " + note));
+        return view(find(ref));
+    }
+
     private Map<String, Object> find(String ref) {
         List<Map<String, Object>> rows = jdbc.queryForList("select * from act_result_import where record_ref = ?", ref);
         if (rows.isEmpty()) {
@@ -196,6 +286,23 @@ public class ActuarialResults {
         v.put("submittedBy", col(row, "submitted_by"));
         v.put("decidedBy", col(row, "decided_by"));
         v.put("decisionNote", col(row, "decision_note"));
+        v.put("postingEvent", POSTING_EVENTS.get(String.valueOf(col(row, "result_type"))));
+        v.put("postedBy", col(row, "posted_by"));
+        v.put("postedAt", col(row, "posted_at") == null ? null : String.valueOf(col(row, "posted_at")));
+        v.put("postedEvents", col(row, "posted_events"));
+        v.put("postedFromRef", col(row, "posted_from_ref"));
+        v.put("journals", jdbc.query("select record_ref, event_type, amount, period_code, status from fin_journal where"
+                + " source_ref = ? order by id", (rs, n) -> {
+                    Map<String, Object> j = new LinkedHashMap<>();
+                    j.put("ref", rs.getString(1));
+                    j.put("eventType", rs.getString(2));
+                    j.put("amount", rs.getBigDecimal(3));
+                    j.put("period", rs.getString(4));
+                    j.put("status", rs.getString(5));
+                    return j;
+                }, col(row, "record_ref")));
+        v.put("exceptions", jdbc.queryForObject("select count(*) from fin_exception where source_ref = ? and"
+                + " status = 'OPEN'", Integer.class, col(row, "record_ref")));
         Object id = col(row, "id");
         List<Map<String, Object>> lines = new ArrayList<>();
         for (Map<String, Object> l : jdbc.queryForList("select product, measure, amount from act_result_line where"

@@ -311,6 +311,8 @@ public final class ApiAccessRules {
             // ── audit log and maker-checker inbox ──────────────────────────────────────────────────────
             rule(GET, "/audits", anyOf("READ_AUDIT")),
             rule(GET, "/audits/*", anyOf("READ_AUDIT")),
+            // NS-UX-004: before/after values and the effect of a change waiting for its checker.
+            rule(GET, "/audits/*/impact", anyOf("READ_AUDIT")),
             rule(GET, "/audits/evidence/verify", anyOf("READ_AUDIT")),
             rule(GET, "/audits/evidence/retention", anyOf("READ_AUDIT")),
             rule(GET, "/audits/evidence/export", anyOf("READ_AUDIT")),
@@ -553,6 +555,17 @@ public final class ApiAccessRules {
             rule(GET, "/platform/actuarial-results/*", anyOf("READ_REPORT")),
             rule(POST, "/platform/actuarial-results", anyOf("MANAGE_METRIC")),
             rule(POST, "/platform/actuarial-results/*/decision", anyOf("APPROVE_METRIC")),
+            // RFP-IFRS: approved results journalled through Finance's posting rules; NS-SH13-006 / EXT-ACT templates
+            // and schedules; NS-DAT-002 effective-dating check.
+            rule(POST, "/platform/actuarial-results/*/posting", anyOf("MANAGE_FINANCE")),
+            rule(GET, "/platform/extract-templates", anyOf("READ_REPORT")),
+            rule(POST, "/platform/extract-templates/*/versions", anyOf("MANAGE_METRIC")),
+            rule(POST, "/platform/extract-templates/*/versions/*/approval", anyOf("APPROVE_METRIC")),
+            rule(GET, "/platform/extract-schedules", anyOf("READ_REPORT")),
+            rule(POST, "/platform/extract-schedules", anyOf("MANAGE_METRIC")),
+            rule(POST, "/platform/extract-schedules/*/run", anyOf("MANAGE_METRIC")),
+            rule(POST, "/platform/extract-schedules/*/status", anyOf("MANAGE_METRIC")),
+            rule(GET, "/platform/versioned-data", anyOf("READ_REPORT")),
             rule(GET, "/platform/assistants/log", anyOf("READ_AUDIT")),
             rule(GET, "/platform/assistants/changes", staff()),
             rule(GET, "/platform/assistants/monitoring", staff()),
@@ -719,6 +732,11 @@ public final class ApiAccessRules {
             rule(POST, "/integration/screening/*/disposition", anyOf("DISPOSE_SCREENING")),
             // §11 batch contract: census batches with a manifest, and their acknowledgement.
             rule(POST, "/integration/batches/census", anyOf("PROCESS_CENSUS")),
+            // NS-SH12-002 other inbound batch types (the service checks the type's own code); NS-SH12-006 contracts.
+            rule(POST, "/integration/batches/*", anyOf("PROCESS_CENSUS", "MIGRATE_DATA")),
+            rule(POST, "/integration/contracts/*/versions", anyOf("MANAGE_INTEGRATION")),
+            rule(POST, "/integration/contracts/*/versions/*/approval", anyOf("MANAGE_INTEGRATION")),
+            rule(POST, "/integration/contracts/*/validation", anyOf("READ_INTEGRATION")),
             rule(GET, "/integration/batch-receipts/*/acknowledgement", anyOf("READ_INTEGRATION", "PROCESS_CENSUS")),
             rule(GET, "/integration/**", anyOf("READ_INTEGRATION")),
             rule(POST, "/integration/outbox/dispatch", anyOf("MANAGE_INTEGRATION")),

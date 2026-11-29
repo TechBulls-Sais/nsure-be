@@ -1,0 +1,136 @@
+databaseChangeLog:
+  # NS-SH12-006: a versioned contract (and mapping) per interface payload, checked for backward compatibility and
+  # validated where payloads cross the boundary. NS-SH12-002: manifests for every batch type, inbound and outbound.
+  - changeSet:
+      id: 360-interface-contracts
+      author: nsure
+      comment: >
+        Versioned interface contracts: fields, mapping and sample per version, proposed by one person and approved by
+        another; the ACTIVE version is what payloads are validated against.
+      changes:
+        - createTable:
+            tableName: int_contract
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_int_contract}}
+              - column: {name: contract_code, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: version_no, type: int, constraints: {nullable: false}}
+              - column: {name: direction, type: varchar(10), constraints: {nullable: false}}
+              - column: {name: interface_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: description, type: varchar(300), constraints: {nullable: false}}
+              - column: {name: schema_json, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: mapping_json, type: varchar(2000)}
+              - column: {name: sample_json, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: compatibility, type: varchar(1000)}
+              - column: {name: proposed_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: proposed_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: approved_by, type: varchar(100)}
+              - column: {name: approved_at, type: timestamp(6)}
+              - column: {name: effective_from, type: date}
+        - addUniqueConstraint:
+            tableName: int_contract
+            columnNames: contract_code, version_no
+            constraintName: uk_int_contract_version
+        - insert:
+            tableName: int_contract
+            columns:
+              - column: {name: contract_code, value: census.batch}
+              - column: {name: version_no, valueNumeric: 1}
+              - column: {name: direction, value: INBOUND}
+              - column: {name: interface_code, value: EMPLOYER_LENDER}
+              - column: {name: description, value: "Employer census batch with its manifest (spec section 11 batch contract)"}
+              - column: {name: schema_json, value: "{\"fields\": [{\"path\": \"schemeRef\", \"type\": \"string\", \"required\": true}, {\"path\": \"csv\", \"type\": \"string\", \"required\": true}, {\"path\": \"mode\", \"type\": \"string\", \"required\": false}, {\"path\": \"correctsRef\", \"type\": \"string\", \"required\": false}, {\"path\": \"manifest\", \"type\": \"object\", \"required\": true}, {\"path\": \"manifest.schemaVersion\", \"type\": \"string\", \"required\": true}, {\"path\": \"manifest.source\", \"type\": \"string\", \"required\": true}, {\"path\": \"manifest.externalBatchId\", \"type\": \"string\", \"required\": true}, {\"path\": \"manifest.createdOn\", \"type\": \"date\", \"required\": false}, {\"path\": \"manifest.asOf\", \"type\": \"date\", \"required\": false}, {\"path\": \"manifest.recordCount\", \"type\": \"integer\", \"required\": true}, {\"path\": \"manifest.currency\", \"type\": \"string\", \"required\": false}, {\"path\": \"manifest.controlTotal\", \"type\": \"number\", \"required\": true}, {\"path\": \"manifest.checksum\", \"type\": \"string\", \"required\": true}]}"}
+              - column: {name: mapping_json, value: "{\"scheme\": \"schemeRef\", \"file\": \"csv\"}"}
+              - column: {name: sample_json, value: "{\"schemeRef\": \"SCH-001\", \"mode\": \"PARTIAL\", \"csv\": \"memberKey,firstName,lastName,dateOfBirth,gender,salary,category,action\\nE-1,Kagiso,Molefe,1985-02-01,M,12000,STAFF,JOIN\", \"manifest\": {\"schemaVersion\": \"census-1\", \"source\": \"Employer HR system\", \"externalBatchId\": \"HR-SAMPLE-1\", \"createdOn\": \"2026-11-20\", \"asOf\": \"2026-11-01\", \"recordCount\": 1, \"currency\": \"BWP\", \"controlTotal\": \"12000.00\", \"checksum\": \"0000000000000000000000000000000000000000000000000000000000000000\"}}"}
+              - column: {name: status, value: ACTIVE}
+              - column: {name: compatibility, value: First version}
+              - column: {name: proposed_by, value: system}
+              - column: {name: proposed_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: approved_by, value: system}
+              - column: {name: approved_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: effective_from, valueDate: "2026-01-01"}
+        - insert:
+            tableName: int_contract
+            columns:
+              - column: {name: contract_code, value: batch.manifest}
+              - column: {name: version_no, valueNumeric: 1}
+              - column: {name: direction, value: INBOUND}
+              - column: {name: interface_code, value: EMPLOYER_LENDER}
+              - column: {name: description, value: "Manifest of any other inbound batch (lender files, migration batches)"}
+              - column: {name: schema_json, value: "{\"fields\": [{\"path\": \"schemaVersion\", \"type\": \"string\", \"required\": true}, {\"path\": \"source\", \"type\": \"string\", \"required\": true}, {\"path\": \"externalBatchId\", \"type\": \"string\", \"required\": true}, {\"path\": \"createdOn\", \"type\": \"date\", \"required\": false}, {\"path\": \"asOf\", \"type\": \"date\", \"required\": false}, {\"path\": \"recordCount\", \"type\": \"integer\", \"required\": true}, {\"path\": \"currency\", \"type\": \"string\", \"required\": false}, {\"path\": \"controlTotal\", \"type\": \"number\", \"required\": true}, {\"path\": \"checksum\", \"type\": \"string\", \"required\": true}]}"}
+              - column: {name: mapping_json, value: "{\"batchId\": \"externalBatchId\", \"rowCount\": \"recordCount\"}"}
+              - column: {name: sample_json, value: "{\"schemaVersion\": \"lender-2.0\", \"source\": \"Lender loan system\", \"externalBatchId\": \"LND-SAMPLE-1\", \"createdOn\": \"2026-11-20\", \"asOf\": \"2026-11-01\", \"recordCount\": 1, \"currency\": \"BWP\", \"controlTotal\": \"15000.00\", \"checksum\": \"0000000000000000000000000000000000000000000000000000000000000000\"}"}
+              - column: {name: status, value: ACTIVE}
+              - column: {name: compatibility, value: First version}
+              - column: {name: proposed_by, value: system}
+              - column: {name: proposed_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: approved_by, value: system}
+              - column: {name: approved_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: effective_from, valueDate: "2026-01-01"}
+        - insert:
+            tableName: int_contract
+            columns:
+              - column: {name: contract_code, value: payment.callback}
+              - column: {name: version_no, valueNumeric: 1}
+              - column: {name: direction, value: INBOUND}
+              - column: {name: interface_code, value: BANK_PAYMENTS}
+              - column: {name: description, value: "Signed payment settlement callback from the payment provider"}
+              - column: {name: schema_json, value: "{\"fields\": [{\"path\": \"provider\", \"type\": \"string\", \"required\": true}, {\"path\": \"providerTransactionId\", \"type\": \"string\", \"required\": true}, {\"path\": \"policyRef\", \"type\": \"string\", \"required\": true}, {\"path\": \"amount\", \"type\": \"number\", \"required\": true}, {\"path\": \"currency\", \"type\": \"string\", \"required\": false}, {\"path\": \"method\", \"type\": \"string\", \"required\": false}, {\"path\": \"status\", \"type\": \"string\", \"required\": true}]}"}
+              - column: {name: mapping_json, value: "{\"providerTransactionId\": \"providerReference\"}"}
+              - column: {name: sample_json, value: "{\"provider\": \"OrangeMoney\", \"providerTransactionId\": \"OM-SAMPLE-1\", \"policyRef\": \"POL-1001\", \"amount\": \"150.00\", \"currency\": \"BWP\", \"method\": \"Mobile money\", \"status\": \"SETTLED\"}"}
+              - column: {name: status, value: ACTIVE}
+              - column: {name: compatibility, value: First version}
+              - column: {name: proposed_by, value: system}
+              - column: {name: proposed_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: approved_by, value: system}
+              - column: {name: approved_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: effective_from, valueDate: "2026-01-01"}
+        - insert:
+            tableName: int_contract
+            columns:
+              - column: {name: contract_code, value: outbound.event-envelope}
+              - column: {name: version_no, valueNumeric: 1}
+              - column: {name: direction, value: OUTBOUND}
+              - column: {name: interface_code, value: PARTNER_WEBHOOKS}
+              - column: {name: description, value: "Envelope of every outbound partner webhook and reinsurer bordereau transmission"}
+              - column: {name: schema_json, value: "{\"fields\": [{\"path\": \"eventId\", \"type\": \"string\", \"required\": true}, {\"path\": \"eventType\", \"type\": \"string\", \"required\": true}, {\"path\": \"aggregateRef\", \"type\": \"string\", \"required\": true}, {\"path\": \"occurredAt\", \"type\": \"string\", \"required\": true}, {\"path\": \"data\", \"type\": \"object\", \"required\": true}]}"}
+              - column: {name: sample_json, value: "{\"eventId\": \"0b6c3c1e-0000-4000-8000-000000000001\", \"eventType\": \"PolicyIssued\", \"aggregateRef\": \"POL-1001\", \"occurredAt\": \"2026-11-20T10:15:00\", \"data\": {\"policyRef\": \"POL-1001\", \"product\": \"Tap Cover\"}}"}
+              - column: {name: status, value: ACTIVE}
+              - column: {name: compatibility, value: First version}
+              - column: {name: proposed_by, value: system}
+              - column: {name: proposed_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: approved_by, value: system}
+              - column: {name: approved_at, valueComputed: CURRENT_TIMESTAMP}
+              - column: {name: effective_from, valueDate: "2026-01-01"}
+  - changeSet:
+      id: 360-batch-manifests-all-types
+      author: nsure
+      comment: >
+        NS-SH12-002: inbound batches other than census keep the owning module's outcome on their receipt; every
+        outbound batch's first manifest (count, control total, checksum) is kept so later changes to its lines show.
+        Outbound transmissions record the contract version they were sent under.
+      changes:
+        - addColumn:
+            tableName: int_batch_receipt
+            columns:
+              - column: {name: outcome, type: varchar(1000)}
+        - addColumn:
+            tableName: int_outbound_message
+            columns:
+              - column: {name: contract_version, type: varchar(80)}
+        - createTable:
+            tableName: int_batch_manifest
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_int_batch_manifest}}
+              - column: {name: batch_type, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: batch_ref, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: interface_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: schema_version, type: varchar(30)}
+              - column: {name: record_count, type: int, constraints: {nullable: false}}
+              - column: {name: control_total, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: checksum, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - addUniqueConstraint:
+            tableName: int_batch_manifest
+            columnNames: batch_type, batch_ref
+            constraintName: uk_int_batch_manifest

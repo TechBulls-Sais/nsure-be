@@ -29,11 +29,17 @@ public class ModuleReportSections {
             List<BreakdownRow> schemes = sql.rows("select s.name, count(*), sum(m.accepted_cover)" + from
                     + " m.member_status <> 'CEASED' and" + stock.where() + " group by s.name order by s.name",
                     stock.params());
+            // NS-SH13-002: members and cover by the scheme's benefit category.
+            List<BreakdownRow> categories = sql.rows("select bc.category_code, count(*), sum(m.accepted_cover)" + " from"
+                    + " grp_member m join ins_scheme s on s.id = m.scheme_id join grp_benefit_category bc on bc.id ="
+                    + " m.category_id where m.member_status <> 'CEASED' and" + stock.where() + " group by"
+                    + " bc.category_code order by bc.category_code", stock.params());
             ReportFilter.Sql scheme = new ReportFilter(null, null, null, null, f.scheme()).members(null);
             List<BreakdownRow> invoices = sql.rows("select i.invoice_status, count(*), sum(i.outstanding) from"
                     + " grp_invoice i join ins_scheme s on s.id = i.scheme_id where" + scheme.where()
                     + " group by i.invoice_status order by i.invoice_status", scheme.params());
-            ReportFilter.Sql billedIn = f.members("i.issued_at");
+            // Invoices are per scheme, not per category: only the scheme and period apply to them.
+            ReportFilter.Sql billedIn = new ReportFilter(f.from(), f.to(), null, null, f.scheme()).members("i.issued_at");
             BigDecimal invoiced = sql.amount("select coalesce(sum(i.amount), 0) from grp_invoice i join ins_scheme s on"
                     + " s.id = i.scheme_id where" + billedIn.where(), billedIn.params());
             BigDecimal outstanding = sql.amount("select coalesce(sum(i.outstanding), 0) from grp_invoice i join"
@@ -58,8 +64,9 @@ public class ModuleReportSections {
                             .tone(outstanding.signum() > 0 ? "watch" : "good", null));
             return new Section("group", "Group schemes", "GROUP", 20, metrics,
                     List.of(new Breakdown("Members by status", members), new Breakdown("Cover by scheme", schemes),
+                            new Breakdown("Cover by scheme category", categories),
                             new Breakdown("Invoices by status (outstanding)", invoices)),
-                    LocalDateTime.now(), null, List.of("PERIOD", "SCHEME"), List.of());
+                    LocalDateTime.now(), null, List.of("PERIOD", "SCHEME", "CATEGORY"), List.of());
         };
     }
 

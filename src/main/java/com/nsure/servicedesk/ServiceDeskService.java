@@ -59,6 +59,10 @@ public class ServiceDeskService {
     /** Complaint outcomes recorded with the resolution (NS-SH10-004). */
     static final Set<String> OUTCOMES = Set.of("UPHELD", "PARTIALLY_UPHELD", "NOT_UPHELD");
 
+    /** NS-SH10-001: the workflow definition's entry rule, roles and required evidence are enforced on cases. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.nsure.ops.WorkflowRules workflowRules;
+
     public ServiceDeskService(EntityManager em, PlatformSecurityContext security, WorkflowHistory history,
             Outbox outbox, PortfolioService portfolio, org.springframework.jdbc.core.JdbcTemplate jdbc,
             com.nsure.controls.StaffAlertService alerts, com.nsure.portfolio.DocumentQuarantine quarantine,
@@ -161,6 +165,13 @@ public class ServiceDeskService {
         String actor = user.getUsername();
         String previous = c.getStatus();
         String verb = action == null ? "" : action.toLowerCase(Locale.ROOT);
+        com.nsure.ops.WorkflowRules.Rule rule = workflowRules == null ? null : workflowRules.rule(c.getCaseType());
+        if (rule != null) {
+            String refusal = com.nsure.ops.WorkflowRules.refusal(rule, user, null, true);
+            if (refusal != null) {
+                throw new com.nsure.security.exception.NoAuthorizationException(refusal);
+            }
+        }
         // NS-SH10-002: work someone owns is worked by them; anyone else takes it over first (assign with force).
         if (Set.of("pause", "resume", "resolve").contains(verb) && c.getOwner() != null && !actor.equals(c.getOwner())) {
             throw new ConflictException(c.getRef() + " is owned by " + c.getOwner()
@@ -229,6 +240,16 @@ public class ServiceDeskService {
                     throw illegal(c, "resolved");
                 }
                 String resolution = required(body, "resolution", "Record the resolution given to the customer.", 1000);
+                if (rule != null) {
+                    // NS-SH10-001: the evidence the workflow definition requires is on file (released) first.
+                    List<String> missing = com.nsure.ops.WorkflowRules.missingEvidence(rule, jdbc.queryForList(
+                            "select document_type from svc_case_document where case_ref = ?", String.class, c.getRef()));
+                    if (!missing.isEmpty()) {
+                        throw new IllegalArgumentException(c.getRef() + " cannot be resolved until the evidence the "
+                                + c.getCaseType().toLowerCase(Locale.ROOT).replace('_', ' ') + " workflow requires is"
+                                + " on file: " + String.join(", ", missing) + ".");
+                    }
+                }
                 // NS-SH10-004: a coded resolution reason, and for a complaint its outcome.
                 String code = upper(text(body, "resolutionCode"));
                 if (code == null || !resolutionCodes(c.getCaseType()).contains(code)) {
@@ -378,6 +399,20 @@ public class ServiceDeskService {
             throw new IllegalArgumentException(linkedRef + " is not a policy or claim of " + customer.getName() + ".");
         }
         boolean complaint = ServiceCase.COMPLAINT.equals(caseType);
+        if (workflowRules != null) {
+            Map<String, Object> attributes = new LinkedHashMap<>();
+            attributes.put("caseType", caseType);
+            attributes.put("channel", channel);
+            attributes.put("category", category);
+            attributes.put("priority", priority);
+            attributes.put("linkedRef", linkedRef);
+            List<String> failures = com.nsure.ops.WorkflowRules.entryFailures(
+                    workflowRules.rule(caseType).entryRule(), attributes);
+            if (!failures.isEmpty()) {
+                throw new IllegalArgumentException("This does not meet the " + caseType.toLowerCase(Locale.ROOT)
+                        .replace('_', ' ') + " workflow's entry criteria: " + String.join("; ", failures) + ".");
+            }
+        }
         String remedy = text(body, "requestedRemedy");
         if (remedy != null && remedy.length() > 300) {
             throw new IllegalArgumentException("Keep the requested remedy to 300 characters.");

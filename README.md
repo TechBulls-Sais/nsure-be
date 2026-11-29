@@ -174,6 +174,36 @@ with 409 (`WorkOwnershipGuard`; service desk cases check their own owner). Event
   from approved templates sent only after review, monitoring, and the section 17 registers
   (`/platform/ai-coverage`, `/platform/scope-exceptions`).
 
+### Platform round (workstream 5)
+
+- **Versioned API** (NS-SH12-001, API-EX): every endpoint is also served under `/v1/...` (`ApiVersioning` takes the
+  version off the path before security, filters and controllers, so one access rule covers both). Responses carry
+  `Nsure-Api-Version`; `/v2/...` is 404 `API_VERSION_NOT_SUPPORTED`; the OpenAPI document lists `/v1` as its server.
+  The frontend calls `/api/v1`.
+- **Interface contracts** (NS-SH12-006): `/integration/contracts` — versioned fields, mapping and sample per payload;
+  a new version must be backward compatible (no field removed or retyped, new fields optional) and is approved by
+  someone else (MANAGE_INTEGRATION). Census batches, batch manifests, signed payment callbacks and the outbound
+  webhook/bordereau envelope are validated against the active version.
+- **Manifests for every batch** (NS-SH12-002): `POST /integration/batches/{LENDER_FILE|MIGRATION}` (manifest with
+  count, control total and SHA-256 of the rows, checked before the module stages anything);
+  `/integration/outbound-manifests` for GL exports, debit-order files, commission bank files and extracts (first
+  manifest kept; later changes show as not verified).
+- **Workflow definitions enforced** (NS-SH10-001): `entry_rule` (e.g. `channel in PHONE,PORTAL; amount <= 5000`),
+  roles, authority limit (above it: `escalation_roles`, default ASSIGN_WORK) and `evidence_types` route queue work,
+  refuse module actions (403) and block resolving a service case without the evidence on file.
+- **Reporting** (NS-SH13-002, BP-KPI): `productVersion` and `category` dimensions; quote-to-issue days and manual
+  touches per policy in the new-business section.
+- **Extracts** (NS-SH13-006, EXT-ACT): templates are versioned data (`/platform/extract-templates`, two demo
+  regulatory layouts), runs take `asOf` and `template`, and `/platform/extract-schedules` run them on a frequency as
+  their owner. Approved actuarial results are posted once by Finance (`/platform/actuarial-results/{ref}/posting`) as
+  movements through approved posting rules (demo accounts 2400–2470/5400–5410 await D07/D13).
+- **Party merge** (NS-ARC-002): each module moves its own records through `PartyReassignment`.
+- **Effective dating and money** (NS-DAT-002/003): agreement versions keep `effective_to` and never overlap;
+  `/platform/versioned-data` checks every effective-dated dataset; `nsure.money.minor-units`, `rounding-mode`
+  (HALF_UP) and `rounding-stage` (LINE or TOTAL) drive `Money`, shown at `/public/money-policy`.
+- **Approval inbox** (NS-UX-004): `GET /audits/{id}/impact` gives before/after values and the effect of a change.
+- **Assistants** (NS-AIG-002): assistant reads, the log and reviews apply the staff portfolio scope (404 outside it).
+
 ### Idempotency, background operations and event consumers (spec §10)
 
 - **Idempotency-Key** (NS-API-002): on JSON commands under `nsure.idempotency.paths` (policy issue and premiums, claims,

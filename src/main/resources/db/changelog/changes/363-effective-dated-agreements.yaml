@@ -1,0 +1,13 @@
+databaseChangeLog:
+  - changeSet:
+      id: 363-effective-dated-agreements
+      author: nsure
+      comment: >
+        NS-DAT-002: a commission agreement version keeps the last day it applies (effective_to, inclusive), set when
+        the next version replaces it, so commission on a premium dated before the new version still uses the version
+        that applied that day. Versions never overlap (checked on activation and by /platform/versioned-data).
+      changes:
+        - addColumn:
+            tableName: dist_agreement
+            columns:
+              - column: {name: effective_to, type: date}

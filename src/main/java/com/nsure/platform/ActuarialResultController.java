@@ -40,4 +40,10 @@ public class ActuarialResultController {
     public Map<String, Object> decide(@PathVariable String ref, @RequestBody JsonNode body) {
         return results.decide(ref, body);
     }
+
+    /** {note}: journals an approved result set's movements through Finance's approved posting rules (RFP-IFRS). */
+    @PostMapping("/{ref}/posting")
+    public Map<String, Object> post(@PathVariable String ref, @RequestBody(required = false) JsonNode body) {
+        return results.post(ref, body);
+    }
 }

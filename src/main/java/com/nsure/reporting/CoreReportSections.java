@@ -46,6 +46,13 @@ public class CoreReportSections {
             List<BreakdownRow> products = sql.rows("select p.product, count(*), sum(p.amount) from ins_policy p where"
                     + " p.status in ('Active', 'Grace') and" + stock.where() + " group by p.product order by p.product",
                     stock.params());
+            // NS-SH13-002: the in-force book by the product terms version each policy was issued under.
+            List<BreakdownRow> versions = sql.jdbc().query("select p.product, pv.version_no, count(*), sum(p.amount)"
+                    + " from ins_policy p left join ins_product_version pv on pv.id = p.product_version_id where"
+                    + " p.status in ('Active', 'Grace') and" + stock.where() + " group by p.product, pv.version_no"
+                    + " order by p.product, pv.version_no", (rs, n) -> new BreakdownRow(rs.getString(1) + " "
+                            + (rs.getObject(2) == null ? "(no version)" : "v" + rs.getInt(2)), rs.getLong(3),
+                            rs.getBigDecimal(4)), stock.params());
             ReportFilter.Sql claimStock = f.viaPolicy("c.policy_ref", null);
             List<BreakdownRow> claims = sql.rows("select c.status, count(*), sum(c.payout_amount) from ins_claim c where"
                     + claimStock.where() + " group by c.status order by c.status", claimStock.params());
@@ -82,8 +89,9 @@ public class CoreReportSections {
                     .defined("claims_paid", "claims.paid"));
             return new Section("individual", "Individual life", "INDIVIDUAL", 10, metrics,
                     List.of(new Breakdown("Policies by status", policies), new Breakdown("Claims by status", claims),
-                            new Breakdown("Sum assured in force by product", products)),
-                    LocalDateTime.now(), null, List.of("PERIOD", "PRODUCT", "CHANNEL"), List.of());
+                            new Breakdown("Sum assured in force by product", products),
+                            new Breakdown("Sum assured in force by product version", versions)),
+                    LocalDateTime.now(), null, List.of("PERIOD", "PRODUCT", "PRODUCT_VERSION", "CHANNEL"), List.of());
         };
     }
 
@@ -129,7 +137,7 @@ public class CoreReportSections {
                     Metric.bwp("Group cover pending underwriting", pending).tone(pending.signum() > 0 ? "watch" : "good",
                             "Not shown as covered"));
             return new Section("lives", "Insured lives and exposure", "SHARED", 15, metrics, List.of(),
-                    LocalDateTime.now(), null, List.of("PRODUCT", "CHANNEL", "SCHEME"), List.of());
+                    LocalDateTime.now(), null, List.of("PRODUCT", "PRODUCT_VERSION", "CHANNEL", "SCHEME", "CATEGORY"), List.of());
         };
     }
 
