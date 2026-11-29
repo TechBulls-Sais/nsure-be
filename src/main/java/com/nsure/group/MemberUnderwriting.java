@@ -72,6 +72,14 @@ public class MemberUnderwriting {
         this.evidenceValidityMonths = evidenceValidityMonths;
     }
 
+    /** NS-GL03-002: aggregate exposure of the same life. */
+    private LifeExposure exposure;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void lifeExposure(LifeExposure exposure) {
+        this.exposure = exposure;
+    }
+
     /** Effective-dated cover and supplementary billing (GL04/GL05): underwriting decisions update both. */
     private SupplementaryBilling supplementary;
 
@@ -162,7 +170,11 @@ public class MemberUnderwriting {
         MemberDecision life = rows.get(0);
         boolean modified = rows.stream().anyMatch(r -> "ACCEPT".equals(r.decision)
                 && ((r.loadingPercent != null && r.loadingPercent.signum() > 0) || r.exclusions != null));
-        boolean senior = "ACCEPT".equals(life.decision) && (life.acceptedAmount.compareTo(authorityLimit) > 0
+        // NS-GL03-002: the authority is measured on the life's aggregate exposure: the cover decided on every benefit
+        // here plus the same life's cover on other schemes and individual policies.
+        BigDecimal aggregate = rows.stream().filter(r -> "ACCEPT".equals(r.decision)).map(r -> r.acceptedAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add).add(exposure.of(member).elsewhereDeath());
+        boolean senior = "ACCEPT".equals(life.decision) && (aggregate.compareTo(authorityLimit) > 0
                 || rows.stream().anyMatch(r -> r.loadingPercent != null && r.loadingPercent.compareTo(loadingLimit) > 0));
         String status = senior ? MemberDecision.AWAITING_AUTHORITY : modified ? MemberDecision.OFFERED : MemberDecision.FINAL;
         for (MemberDecision r : rows) {
@@ -487,8 +499,8 @@ public class MemberUnderwriting {
 
     /**
      * The member's underwriting file (GL03 workspace): cover, evidence (medical requirements shown to underwriters
-     * only), decision history, the member's episodes and category history, and aggregate exposure for the same person
-     * across group schemes (matched on name and date of birth).
+     * only), decision history, the member's episodes and category history, and aggregate exposure for the same life
+     * across benefits, group schemes and individual policies (matched by party, NS-GL03-002).
      */
     @Transactional(readOnly = true)
     public Map<String, Object> file(Long memberId) {
@@ -529,24 +541,38 @@ public class MemberUnderwriting {
                     ep.put("acceptedCover", x.getAcceptedCover());
                     return ep;
                 }).toList());
+        // NS-GL03-002: the same life across benefits, schemes and individual policies, matched by party, not name.
+        LifeExposure.Exposure e = exposure.of(m);
         List<Map<String, Object>> elsewhere = new ArrayList<>();
-        BigDecimal total = m.getAcceptedCover().add(m.getPendingCover());
-        for (SchemeMember o : em.createQuery("select x from SchemeMember x join fetch x.scheme where x.id <> :id"
-                        + " and lower(x.firstName) = :f and lower(x.lastName) = :l and x.dateOfBirth = :d"
-                        + " and x.status in :statuses and x.scheme <> :s", SchemeMember.class)
-                .setParameter("id", m.getId()).setParameter("f", m.getFirstName().toLowerCase(Locale.ROOT))
-                .setParameter("l", m.getLastName().toLowerCase(Locale.ROOT)).setParameter("d", m.getDateOfBirth())
-                .setParameter("statuses", SchemeMember.ON_COVER).setParameter("s", m.getScheme()).getResultList()) {
-            Map<String, Object> e = new LinkedHashMap<>();
-            e.put("schemeRef", o.getScheme().getRef());
-            e.put("memberKey", o.getMemberKey());
-            e.put("acceptedCover", o.getAcceptedCover());
-            e.put("pendingCover", o.getPendingCover());
-            elsewhere.add(e);
-            total = total.add(o.getAcceptedCover()).add(o.getPendingCover());
+        for (LifeExposure.Item i : e.items()) {
+            if ("GROUP_SCHEME".equals(i.source()) && "GLA".equals(i.benefit())) {
+                Map<String, Object> x = new LinkedHashMap<>();
+                x.put("schemeRef", i.ref().substring(0, i.ref().indexOf('/')));
+                x.put("memberKey", i.ref().substring(i.ref().indexOf('/') + 1));
+                x.put("acceptedCover", i.accepted());
+                x.put("pendingCover", i.pending());
+                elsewhere.add(x);
+            }
         }
         v.put("otherGroupCover", elsewhere);
+        v.put("exposure", e.view());
+        BigDecimal total = e.total();
         v.put("aggregateExposure", total);
+        return v;
+    }
+
+    /** NS-GL03-002: the life's aggregate exposure across benefits, schemes and individual policies. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> exposure(Long memberId) {
+        security.authenticatedUser().validateHasPermissionTo("READ_SCHEME");
+        SchemeMember m = member(memberId);
+        Map<String, Object> v = exposure.of(m).view();
+        BigDecimal free = m.getCategory().getFreeCoverLimit().subtract(exposure.of(m).elsewhereDeath());
+        v.put("memberKey", m.getMemberKey());
+        v.put("schemeRef", m.getScheme().getRef());
+        v.put("freeCoverLimit", m.getCategory().getFreeCoverLimit());
+        v.put("freeCoverAvailable", free.max(BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP));
+        v.put("authorityLimit", authorityLimit);
         return v;
     }
 

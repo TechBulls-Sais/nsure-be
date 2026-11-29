@@ -169,7 +169,9 @@ class GroupMemberUnderwritingApiTest {
     void aCategoryTransferKeepsAcceptedCoverReusesValidEvidenceAndShowsExposure() throws Exception {
         String scheme = scheme("{}");
         category(scheme, "MGMT", "6");
-        commit(scheme, "CT-1", "T1,Tim,Mover,1980-01-01,STAFF,200000,JOIN,2026-01-01");
+        // NS-GL03-002: the same life is found by identity (national id / party), never by name and date of birth.
+        String omang = String.valueOf(100000000L + System.nanoTime() % 800000000L);
+        commit(scheme, "CT-1", HEADER + ",nationalId", "T1,Tim,Mover,1980-01-01,STAFF,200000,JOIN,2026-01-01," + omang);
         Integer t1 = memberId(scheme, "T1");
         GroupSchemeSetup.receiveEvidence(mockMvc, t1);
         mockMvc.perform(json(post("/group/members/" + t1 + "/underwriting"), "admin", "{\"decision\":\"ACCEPT\",\"reason\":\"Clear\"}"))
@@ -192,11 +194,16 @@ class GroupMemberUnderwritingApiTest {
                 .andExpect(jsonPath("$.evidence[?(@.requirement == 'MEDICAL_QUESTIONNAIRE')].note").value(hasItem(containsString("Reused"))))
                 .andExpect(jsonPath("$.outstanding.length()").value(0));
 
-        // Aggregate exposure: the same person on another scheme counts too.
+        // Aggregate exposure: the same person on another scheme counts too, matched by national id even under
+        // another name; a namesake with the same date of birth but no matching identity does not.
         String other = scheme("{}");
-        commit(other, "CT-2", "X9,Tim,Mover,1980-01-01,STAFF,100000,JOIN,2026-01-01");
+        commit(other, "CT-2", HEADER + ",nationalId", "X9,Timothy,Mover,1980-01-01,STAFF,100000,JOIN,2026-01-01," + omang);
+        String namesake = scheme("{}");
+        commit(namesake, "CT-3", "N9,Tim,Mover,1980-01-01,STAFF,100000,JOIN,2026-01-01");
         mockMvc.perform(get("/group/members/" + next + "/underwriting-file").with(signedIn("admin", "password")))
+                .andExpect(jsonPath("$.otherGroupCover.length()").value(1))
                 .andExpect(jsonPath("$.otherGroupCover[0].schemeRef").value(other))
+                .andExpect(jsonPath("$.exposure.matchedOn").value("national id"))
                 .andExpect(jsonPath("$.aggregateExposure").value(1600000.0));
     }
 

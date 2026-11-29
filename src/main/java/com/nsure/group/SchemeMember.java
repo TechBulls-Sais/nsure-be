@@ -236,6 +236,9 @@ public class SchemeMember {
      */
     void carryOver(SchemeMember previous) {
         this.activelyAtWork = previous.activelyAtWork;
+        // The same person: the new episode keeps the identity the census resolved (NS-GL03-002, NS-GL04-003).
+        this.nationalId = previous.nationalId;
+        this.partyRef = previous.partyRef;
         BigDecimal kept = previous.acceptedCover.min(requestedCover);
         if (kept.compareTo(acceptedCover) > 0) {
             this.underwrittenCover = kept;
@@ -355,6 +358,27 @@ public class SchemeMember {
 
     public String getPartyRef() {
         return partyRef;
+    }
+
+    /**
+     * NS-GL03-002: the free cover this member may have is cut to {@code ceiling} because the same life already has
+     * cover elsewhere (other schemes, individual policies). Cover above it is referred to underwriting; where the
+     * scheme does not permit partial cover, none is admitted until all is underwritten. Cover an underwriter has
+     * authorised, and cover that is not in force or pending, is left alone. Returns true when the cover changed.
+     */
+    boolean limitFreeCover(BigDecimal ceiling) {
+        if (!(ACTIVE.equals(status) || UNDERWRITING_PENDING.equals(status)) || underwrittenCover != null) {
+            return false;
+        }
+        BigDecimal limit = ceiling.max(BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP);
+        if (acceptedCover.compareTo(limit) <= 0) {
+            return false;
+        }
+        applyCover(requestedCover, limit);
+        if (!scheme.isPartialCoverAllowed() && pendingCover.signum() > 0) {
+            applyCover(requestedCover, BigDecimal.ZERO.setScale(2));
+        }
+        return true;
     }
 
     public String getNationalId() {

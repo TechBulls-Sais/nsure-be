@@ -184,9 +184,15 @@ public class GroupController {
         return census.reconciliation(ref);
     }
 
+    /**
+     * Commits a census batch; a PARTIAL one in checkpointed blocks (NS-GL04-006). {@code blockRows} sets the block
+     * size; {@code drillFailAtLine} runs a failure drill where enabled.
+     */
     @PostMapping("/census-batches/{ref}/commit")
-    public GroupViews.CensusBatchView commitCensus(@PathVariable String ref) {
-        return census.commit(ref);
+    public GroupViews.CensusBatchView commitCensus(@PathVariable String ref,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) Integer drillFailAtLine,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) Integer blockRows) {
+        return census.commit(ref, drillFailAtLine, blockRows);
     }
 
     @GetMapping("/schemes/{ref}/census-terms")

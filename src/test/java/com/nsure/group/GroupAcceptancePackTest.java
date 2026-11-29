@@ -134,7 +134,7 @@ class GroupAcceptancePackTest {
         ok(post("/group/schemes/" + scheme + "/categories"), category("STAFF", "FIXED", null, "100000", "500000", null));
         commit(upload(scheme, "RL-1", HEADER, "R1,Rex,Leaver,1985-01-01,STAFF,,JOIN,2026-01-01"));
         String claim = notifyClaim(scheme, "R1", "GLA", "2026-03-10", "100000");
-        decide(claim, "secadmin", "{\"action\":\"APPROVE\",\"note\":\"Death certificate verified\"}").andExpect(status().isOk());
+        decide(claim, "secadmin", "{\"action\":\"APPROVE\",\"evidenceReceived\":[\"Death certificate\",\"Claimant identity\",\"Proof of membership\"],\"note\":\"Death certificate verified\"}").andExpect(status().isOk());
         decide(claim, "admin", "{\"action\":\"PAY\",\"paymentReference\":\"EFT-CLM-1\"}")
                 .andExpect(jsonPath("$.status").value("PAID"));
         String held = upload(scheme, "RL-2", HEADER, "R1,,,,,,LEAVE,2026-03-01");

@@ -1,0 +1,64 @@
+databaseChangeLog:
+  # Section 08 benefit packs applied on group claims:
+  # - PACK-IP / NS-GL02-004: earnings definition, partial income, base monthly benefit, rehabilitation programme and
+  #   its status, the day the benefit stopped and the overpayment to recover; grp_claim_instalment is the recurring
+  #   monthly payment schedule (escalation and partial-income factors per instalment), scheduled to the next review.
+  # - PACK-CI: the catalogue condition and condition-set version claimed.
+  # - PACK-FAM: the funeral support part of a family claim and its payee (SUPPORT_BENEFICIARY).
+  # - PACK-GLA: the death evidence confirmed at approval (DEATH_EVIDENCE) and cover continued during disability.
+  - changeSet:
+      id: 331-group-claim-pack-columns
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: grp_claim
+            columns:
+              - column: {name: condition_code, type: varchar(40)}
+              - column: {name: condition_set_version, type: varchar(30)}
+              - column: {name: earnings_definition, type: varchar(20)}
+              - column: {name: pre_disability_earnings, type: 'decimal(15,2)'}
+              - column: {name: current_earnings, type: 'decimal(15,2)'}
+              - column: {name: base_monthly_benefit, type: 'decimal(15,2)'}
+              - column: {name: partial_factor, type: 'decimal(9,6)'}
+              - column: {name: rehab_plan, type: varchar(500)}
+              - column: {name: rehab_status, type: varchar(20)}
+              - column: {name: ceased_from, type: date}
+              - column: {name: recovery_amount, type: 'decimal(15,2)'}
+              - column: {name: recovered_amount, type: 'decimal(15,2)'}
+              - column: {name: support_amount, type: 'decimal(15,2)'}
+              - column: {name: support_payee, type: varchar(20)}
+              - column: {name: evidence_received, type: varchar(500)}
+              - column: {name: cover_continuity, type: varchar(3)}
+        - createTable:
+            tableName: grp_claim_instalment
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_grp_claim_instalment}}
+              - column: {name: claim_id, type: bigint, constraints: {nullable: false, foreignKeyName: fk_grp_instalment_claim, references: grp_claim(id)}}
+              - column: {name: instalment_no, type: int, constraints: {nullable: false}}
+              - column: {name: period_from, type: date, constraints: {nullable: false}}
+              - column: {name: period_to, type: date, constraints: {nullable: false}}
+              - column: {name: due_date, type: date, constraints: {nullable: false}}
+              - column: {name: base_amount, type: 'decimal(15,2)', constraints: {nullable: false}}
+              - column: {name: escalation_factor, type: 'decimal(12,8)', constraints: {nullable: false}}
+              - column: {name: partial_factor, type: 'decimal(9,6)', constraints: {nullable: false}}
+              - column: {name: amount, type: 'decimal(15,2)', constraints: {nullable: false}}
+              - column: {name: instalment_status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: note, type: varchar(300)}
+              - column: {name: payment_reference, type: varchar(80)}
+              - column: {name: paid_by, type: varchar(100)}
+              - column: {name: paid_at, type: timestamp(6)}
+        - addUniqueConstraint:
+            tableName: grp_claim_instalment
+            columnNames: claim_id, instalment_no
+            constraintName: uk_grp_claim_instalment
+  # PACK-IP: what a review does when the member does not keep to the rehabilitation programme. Demo default (D03):
+  # hold the payments until a later review finds the programme kept; CEASE ends the benefit instead.
+  - changeSet:
+      id: 331-group-ip-rehab-rule
+      author: nsure
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO grp_product_rule (benefit_type, param_code, label, value_type, default_value, min_value, max_value, allowed_values, overridable, source, display_order)
+              SELECT 'INCOME_PROTECTION', 'REHAB_NON_COMPLIANCE', 'When the rehabilitation programme is not kept', 'CHOICE', 'HOLD_PAYMENTS', NULL, NULL, 'HOLD_PAYMENTS,CEASE', 'YES', 'Demo default (D03): confirm the rehabilitation rule', 11
+              WHERE NOT EXISTS (SELECT 1 FROM grp_product_rule x WHERE x.benefit_type = 'INCOME_PROTECTION' AND x.param_code = 'REHAB_NON_COMPLIANCE')

@@ -170,7 +170,7 @@ class GroupMovementsApiTest {
         String claim = JsonPath.read(ok(post("/group/schemes/" + scheme + "/claims"), "admin",
                 "{\"memberKey\":\"H1\",\"benefitType\":\"GLA\",\"eventDate\":\"2026-05-10\",\"amount\":200000}")
                 .andReturn().getResponse().getContentAsString(), "$.ref");
-        ok(post("/group/claims/" + claim + "/decision"), "secadmin", "{\"action\":\"APPROVE\",\"note\":\"Verified\"}");
+        ok(post("/group/claims/" + claim + "/decision"), "secadmin", "{\"action\":\"APPROVE\",\"evidenceReceived\":[\"Death certificate\",\"Claimant identity\",\"Proof of membership\"],\"note\":\"Verified\"}");
         ok(post("/group/claims/" + claim + "/decision"), "admin", "{\"action\":\"PAY\",\"paymentReference\":\"EFT-9\"}");
 
         String batch = upload(scheme, "HR-2", HEADER + "\nH1,,,,,,LEAVE,2026-04-30\nH2,,,,,,LEAVE,2026-04-30");

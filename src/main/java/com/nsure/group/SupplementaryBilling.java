@@ -77,7 +77,6 @@ public class SupplementaryBilling {
             lastChange.put(c.getMember().getId(), c.getChangeType());
         }
         for (SchemeInvoice invoice : invoices) {
-            int daysInPeriod = CoverHistory.days(invoice.getPeriodStart(), invoice.getPeriodEnd());
             Map<Long, InvoiceLine> lines = new HashMap<>();
             em.createQuery("select l from InvoiceLine l where l.invoice = :i", InvoiceLine.class)
                     .setParameter("i", invoice).getResultList().forEach(l -> lines.put(l.getMemberId(), l));
@@ -94,7 +93,7 @@ public class SupplementaryBilling {
                     continue;
                 }
                 CoverHistory.Priced priced = cover.price(m, periods.get(m.getId()), versions,
-                        invoice.getPeriodStart(), invoice.getPeriodEnd(), daysInPeriod);
+                        invoice.getPeriodStart(), invoice.getPeriodEnd());
                 InvoiceLine original = lines.get(m.getId());
                 BigDecimal billed = (original == null ? BigDecimal.ZERO.setScale(2) : original.getPremium())
                         .add(adjusted.getOrDefault(m.getId(), BigDecimal.ZERO.setScale(2)));

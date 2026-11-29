@@ -1,0 +1,74 @@
+databaseChangeLog:
+  # Demonstration data for the group gap closures (context demo; production installs run with "!demo" and skip it).
+  # - SCH-003 (Phakalane Builders) is billed QUARTERLY and provides life cover with lump-sum disability, critical
+  #   illness, family and income-protection benefits, so a quarterly invoice with its benefit breakdown, an income
+  #   benefit schedule, a catalogue CI claim and a family claim can be shown (NS-GL05-001, PACK-IP/CI/FAM/GLA).
+  # - KL-2005 on SCH-002 is Amara Dube, resolved to party CUS-1001 (who also holds individual Term Life POL-10841),
+  #   so a census JOIN for the same national id on another scheme shows free cover cut by aggregate exposure
+  #   (NS-GL03-002).
+  # - Two borrowers on the demo group credit scheme SCH-010 of lender LND-0001, so the lender workspace has
+  #   certificates and a cover schedule to retrieve (WS-LENDER).
+  - changeSet:
+      id: 334-group-gap-demo
+      author: nsure
+      context: demo
+      changes:
+        - sql:
+            sql: |
+              UPDATE ins_scheme SET billing_frequency = 'QUARTERLY' WHERE record_ref = 'SCH-003';
+        - sql:
+            sql: |
+              INSERT INTO grp_scheme_benefit (scheme_ref, benefit_type, basis, multiple, fixed_amount, waiting_months, terms,
+                updated_by, updated_at, approval_status, approved_by, approved_at)
+              SELECT 'SCH-003', 'GLA', 'SALARY_MULTIPLE', 3.00, NULL, NULL, 'Life cover as the category formula (demo)', 'system', CURRENT_TIMESTAMP, 'APPROVED',
+                'system', CURRENT_TIMESTAMP FROM ins_scheme s WHERE s.record_ref = 'SCH-003'
+                AND NOT EXISTS (SELECT 1 FROM grp_scheme_benefit x WHERE x.scheme_ref = 'SCH-003' AND x.benefit_type = 'GLA');
+              INSERT INTO grp_scheme_benefit (scheme_ref, benefit_type, basis, multiple, fixed_amount, waiting_months, terms,
+                updated_by, updated_at, approval_status, approved_by, approved_at)
+              SELECT 'SCH-003', 'LUMP_SUM_DISABILITY', 'SALARY_MULTIPLE', 2.00, NULL, NULL, 'Lump-sum disability, own occupation (demo)', 'system', CURRENT_TIMESTAMP, 'APPROVED',
+                'system', CURRENT_TIMESTAMP FROM ins_scheme s WHERE s.record_ref = 'SCH-003'
+                AND NOT EXISTS (SELECT 1 FROM grp_scheme_benefit x WHERE x.scheme_ref = 'SCH-003' AND x.benefit_type = 'LUMP_SUM_DISABILITY');
+              INSERT INTO grp_scheme_benefit (scheme_ref, benefit_type, basis, multiple, fixed_amount, waiting_months, terms,
+                updated_by, updated_at, approval_status, approved_by, approved_at)
+              SELECT 'SCH-003', 'CRITICAL_ILLNESS', 'SALARY_MULTIPLE', 1.00, NULL, NULL, 'Critical illness, core condition set (demo)', 'system', CURRENT_TIMESTAMP, 'APPROVED',
+                'system', CURRENT_TIMESTAMP FROM ins_scheme s WHERE s.record_ref = 'SCH-003'
+                AND NOT EXISTS (SELECT 1 FROM grp_scheme_benefit x WHERE x.scheme_ref = 'SCH-003' AND x.benefit_type = 'CRITICAL_ILLNESS');
+              INSERT INTO grp_scheme_benefit (scheme_ref, benefit_type, basis, multiple, fixed_amount, waiting_months, terms,
+                updated_by, updated_at, approval_status, approved_by, approved_at)
+              SELECT 'SCH-003', 'FAMILY', 'FIXED', NULL, 40000.00, NULL, 'Family funeral benefit (demo)', 'system', CURRENT_TIMESTAMP, 'APPROVED',
+                'system', CURRENT_TIMESTAMP FROM ins_scheme s WHERE s.record_ref = 'SCH-003'
+                AND NOT EXISTS (SELECT 1 FROM grp_scheme_benefit x WHERE x.scheme_ref = 'SCH-003' AND x.benefit_type = 'FAMILY');
+              INSERT INTO grp_scheme_benefit (scheme_ref, benefit_type, basis, multiple, fixed_amount, waiting_months, terms,
+                updated_by, updated_at, approval_status, approved_by, approved_at)
+              SELECT 'SCH-003', 'INCOME_PROTECTION', 'MONTHLY_INCOME_PERCENT', 75.00, NULL, 3, 'Group income protection to retirement (demo)', 'system', CURRENT_TIMESTAMP, 'APPROVED',
+                'system', CURRENT_TIMESTAMP FROM ins_scheme s WHERE s.record_ref = 'SCH-003'
+                AND NOT EXISTS (SELECT 1 FROM grp_scheme_benefit x WHERE x.scheme_ref = 'SCH-003' AND x.benefit_type = 'INCOME_PROTECTION');
+        - sql:
+            sql: |
+              INSERT INTO grp_member (scheme_id, category_id, member_key, first_name, last_name, date_of_birth, salary,
+                member_status, join_date, requested_cover, accepted_cover, pending_cover, created_at, updated_at,
+                party_ref, national_id)
+              SELECT s.id, c.id, 'KL-2005', 'Amara', 'Dube', DATE '1992-06-15', 150000.00, 'ACTIVE', s.inception_date,
+                300000.00, 300000.00, 0.00, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'CUS-1001', '880618404'
+              FROM ins_scheme s JOIN grp_benefit_category c ON c.scheme_id = s.id AND c.category_code = 'STAFF'
+              WHERE s.record_ref = 'SCH-002'
+                AND NOT EXISTS (SELECT 1 FROM grp_member m WHERE m.scheme_id = s.id AND m.member_key = 'KL-2005');
+              UPDATE ins_scheme SET members = 5, premium = 895 WHERE record_ref = 'SCH-002';
+        - sql:
+            sql: |
+              INSERT INTO grp_credit_loan (scheme_ref, certificate_no, lender_loan_id, borrower_name, loan_amount, cover_amount,
+                term_months, premium, status, note, batch_ref, start_date, created_at, loan_class, borrower_id_number,
+                date_of_birth, disbursement_date, benefits, premium_basis, rate_per_mille, balance, balance_date,
+                cover_end_date, interface_version)
+              SELECT 'SCH-010', l.cert, l.loan, l.name, l.amount, l.amount, l.term, l.premium, 'ACTIVE',
+                'Demo borrower', 'DEMO-LND-BATCH-1', l.start_date, CURRENT_TIMESTAMP, 'PERSONAL', l.idno, l.dob,
+                l.start_date, 'DEATH,DISABILITY,CRITICAL_ILLNESS,TEMPORARY_DISABILITY', 'SINGLE', 0.8500, l.amount,
+                l.start_date, l.end_date, '2.0'
+              FROM (
+                SELECT 'SCH-010-LKMF-1001' cert, 'KMF-1001' loan, 'Tebogo Ramotswe' name, 120000.00 amount, 36 term,
+                  3060.00 premium, DATE '2026-03-01' start_date, '771204301' idno, DATE '1984-12-04' dob,
+                  DATE '2029-02-28' end_date UNION ALL
+                SELECT 'SCH-010-LKMF-1002', 'KMF-1002', 'Mpho Seretse', 80000.00, 24, 1360.00, DATE '2026-05-01',
+                  '890317502', DATE '1989-03-17', DATE '2028-04-30'
+              ) l
+              WHERE NOT EXISTS (SELECT 1 FROM grp_credit_loan x WHERE x.certificate_no = l.cert)

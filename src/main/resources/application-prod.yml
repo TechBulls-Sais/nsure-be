@@ -32,3 +32,7 @@ nsure:
   integration:
     # No simulated bank or wallet confirms money in a shared environment: unconfirmed receipts wait in suspense.
     provider-simulator: false
+  # NS-GL04-006: census failure drills are for local and demo installations only.
+  group:
+    census:
+      failure-drill: false

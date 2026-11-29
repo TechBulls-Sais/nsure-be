@@ -106,6 +106,11 @@ public class GroupScheme {
         return billingFrequency;
     }
 
+    /** NS-GL05-001: a new billing frequency applies from the scheme's next invoice. */
+    public void setBillingFrequency(String billingFrequency) {
+        this.billingFrequency = billingFrequency;
+    }
+
     public String getStatus() {
         return status;
     }

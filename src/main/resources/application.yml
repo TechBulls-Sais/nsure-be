@@ -152,6 +152,13 @@ nsure:
     application-validity-days: ${NSURE_APPLICATION_VALIDITY_DAYS:90}
     direct-issue-enabled: ${NSURE_DIRECT_ISSUE_ENABLED:false}
     portal-disclosures-required: ${NSURE_PORTAL_DISCLOSURES_REQUIRED:true}
+  # Group census commits (NS-GL04-006): PARTIAL batches apply in blocks that commit with a checkpoint; an interrupted
+  # batch resumes after its last checkpoint. The failure drill (a commit told to fail at a line, to show this) is for
+  # local and demo installations; application-prod.yml switches it off.
+  group:
+    census:
+      commit-block-rows: ${NSURE_CENSUS_COMMIT_BLOCK_ROWS:200}
+      failure-drill: ${NSURE_CENSUS_FAILURE_DRILL:true}
 
 management:
   endpoints:

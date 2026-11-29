@@ -123,7 +123,7 @@ class GroupLifecycleEndToEndTest {
         String claim = JsonPath.read(mockMvc.perform(json(post("/group/schemes/" + scheme + "/claims"), "admin",
                         "{\"memberKey\":\"E1\",\"benefitType\":\"GLA\",\"eventDate\":\"2026-04-01\",\"amount\":250000}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.ref");
-        mockMvc.perform(json(post("/group/claims/" + claim + "/decision"), "secadmin", "{\"action\":\"APPROVE\",\"note\":\"Verified\"}"))
+        mockMvc.perform(json(post("/group/claims/" + claim + "/decision"), "secadmin", "{\"action\":\"APPROVE\",\"evidenceReceived\":[\"Death certificate\",\"Claimant identity\",\"Proof of membership\"],\"note\":\"Verified\"}"))
                 .andExpect(jsonPath("$.status").value("APPROVED"));
         mockMvc.perform(json(post("/group/claims/" + claim + "/decision"), "admin",
                         "{\"action\":\"PAY\",\"paymentReference\":\"E2E-CLM\"}"))

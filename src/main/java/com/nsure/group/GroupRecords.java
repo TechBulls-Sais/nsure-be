@@ -428,6 +428,12 @@ public class GroupRecords {
             return List.of();
         }
         Map<Long, List<GroupViews.InvoiceLineView>> lines = new HashMap<>();
+        Map<Long, List<GroupViews.InvoiceLineBenefitView>> shares = new HashMap<>();
+        for (InvoiceLineBenefit b : em.createQuery("select b from InvoiceLineBenefit b where b.line.invoice in :invoices"
+                + " order by b.id", InvoiceLineBenefit.class).setParameter("invoices", invoices).getResultList()) {
+            shares.computeIfAbsent(b.getLine().getId(), k -> new ArrayList<>()).add(new GroupViews.InvoiceLineBenefitView(
+                    b.getBenefitType(), b.getSumAssured(), b.getSharePercent(), b.getPremium(), b.getWeightBasis()));
+        }
         for (InvoiceLine l : em.createQuery(
                         "select l from InvoiceLine l where l.invoice in :invoices order by l.memberKey", InvoiceLine.class)
                 .setParameter("invoices", invoices)
@@ -436,7 +442,7 @@ public class GroupRecords {
                     .add(new GroupViews.InvoiceLineView(l.getMemberId(), l.getMemberKey(), l.getMemberName(),
                             l.getCategoryCode(), l.getAcceptedCover(), l.getRatePerMille(), l.getDaysCovered(),
                             l.getDaysInPeriod(), l.getPremium(), l.getDisputeStatus(), l.getDisputeNote(), l.getId(),
-                            l.getPaidAmount()));
+                            l.getPaidAmount(), l.getBenefitCode(), shares.getOrDefault(l.getId(), List.of())));
         }
         Map<Long, List<GroupViews.AdjustmentView>> adjustments = new HashMap<>();
         for (GroupViews.AdjustmentView a : adjustmentViews(invoices)) {
@@ -459,7 +465,8 @@ public class GroupRecords {
                                 .reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add), i.getStatus(), i.getPolicyYear(), i.getMemberCount(), i.getIssuedBy(), i.getIssuedAt(),
                         lines.getOrDefault(i.getId(), List.of()), receipts.getOrDefault(i.getId(), List.of()),
                         i.getAdjustmentAmount(), adjustments.getOrDefault(i.getId(), List.of()), i.getProrationBasis(),
-                        i.getRateSource()))
+                        i.getRateSource(), (int) java.time.Period.between(i.getPeriodStart(), i.getPeriodEnd().plusDays(1))
+                                .toTotalMonths(), billingFrequency(i)))
                 .toList();
     }
 
@@ -486,6 +493,12 @@ public class GroupRecords {
                 a.getInvoice().getPeriod(), a.getPolicyYear(), a.getType(), a.getAmount(), a.getAppliedToInvoice(),
                 a.getHeldAsCredit(), a.getSourceRef(), a.getReason(), a.getIssuedBy(), a.getIssuedAt(),
                 lines.getOrDefault(a.getId(), List.of()))).toList();
+    }
+
+    /** The frequency an invoice was billed on, read from the months it spans. */
+    private static String billingFrequency(SchemeInvoice i) {
+        long months = java.time.Period.between(i.getPeriodStart(), i.getPeriodEnd().plusDays(1)).toTotalMonths();
+        return months == 3 ? "QUARTERLY" : months == 6 ? "SEMI_ANNUAL" : months == 12 ? "ANNUAL" : "MONTHLY";
     }
 
     static GroupViews.ReceiptView receiptView(SponsorReceipt r) {

@@ -87,6 +87,51 @@ public class PartnerPortalController {
                 .body(file);
     }
 
+    // ── WS-LENDER: borrower certificates and the cover schedule, scoped to the lender the login is tied to ─────────
+
+    private com.nsure.grouplife.LenderDocuments lenderDocuments;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void lenderDocuments(com.nsure.grouplife.LenderDocuments lenderDocuments) {
+        this.lenderDocuments = lenderDocuments;
+    }
+
+    /** The lender login's own lender; any other portal login gets 404, as if there were nothing. */
+    private String lenderScope(String what) {
+        var user = security.authenticatedUser();
+        user.validateHasPermissionTo("USE_PARTNER_PORTAL");
+        Map<String, Object> account = ops.partnerAccount(user);
+        if (!"LENDER".equals(account.get("portalType"))) {
+            throw new com.nsure.common.exception.NotFoundException(what + " not found");
+        }
+        return (String) account.get("scopeRef");
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/ops/portal/lender/certificates")
+    public java.util.List<Map<String, Object>> lenderCertificates() {
+        return lenderDocuments.certificates(lenderScope("Certificates"));
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/ops/portal/lender/certificates/{certificateNo}/document")
+    public org.springframework.http.ResponseEntity<byte[]> lenderCertificate(@PathVariable String certificateNo) {
+        return pdf("certificate-" + certificateNo + ".pdf",
+                lenderDocuments.certificate(lenderScope("Certificate " + certificateNo), certificateNo));
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/ops/portal/lender/cover-schedule")
+    public org.springframework.http.ResponseEntity<byte[]> lenderCoverSchedule() {
+        String lender = lenderScope("Cover schedule");
+        return pdf("cover-schedule-" + lender + ".pdf", lenderDocuments.coverSchedule(lender));
+    }
+
+    private static org.springframework.http.ResponseEntity<byte[]> pdf(String name, byte[] body) {
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        org.springframework.http.ContentDisposition.attachment().filename(name).build().toString())
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .body(body);
+    }
+
     @PostMapping("/ops/portal-requests/{ref}/process")
     public Map<String, Object> process(@PathVariable String ref, @RequestBody(required = false) JsonNode body) {
         return submissions.process(ref, body);

@@ -82,6 +82,37 @@ public class CensusService {
         this.retroReviewDays = retroReviewDays;
     }
 
+    /** NS-GL03-002: aggregate exposure of the same life limits free cover. */
+    private LifeExposure exposure;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void lifeExposure(LifeExposure exposure) {
+        this.exposure = exposure;
+    }
+
+    /**
+     * NS-GL03-002: free cover is what is left of the category's free-cover limit after the same life's cover on other
+     * schemes and individual policies (matched by party), never below the cover already in force before this change.
+     * Returns a note for the change when free cover was cut, else null.
+     */
+    private String limitByExposure(SchemeMember member, BigDecimal coverBefore) {
+        if (exposure == null || member.getPartyRef() == null && member.getNationalId() == null) {
+            return null;
+        }
+        LifeExposure.Exposure e = exposure.of(member);
+        if (e.elsewhereDeath().signum() <= 0) {
+            return null;
+        }
+        BigDecimal ceiling = member.getCategory().getFreeCoverLimit().subtract(e.elsewhereDeath()).max(coverBefore);
+        if (!member.limitFreeCover(ceiling)) {
+            return null;
+        }
+        return "Free cover reduced: the same life (" + e.matchedOn() + ") has " + e.elsewhereDeath().toPlainString()
+                + " of cover on other schemes and individual policies; cover above "
+                + ceiling.max(BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
+                + " is referred to underwriting";
+    }
+
     /** The published census template (NS-GL04-001): version, columns with type, rule, example and description. */
     public Map<String, Object> template() {
         security.authenticatedUser().validateHasPermissionTo("READ_SCHEME");
@@ -438,15 +469,69 @@ public class CensusService {
 
     // ── commit ─────────────────────────────────────────────────────────────────────────────────────
 
-    @Transactional
+    /** Rows applied per block of a PARTIAL commit; each block commits with its checkpoint (NS-GL04-006). */
+    @org.springframework.beans.factory.annotation.Value("${nsure.group.census.commit-block-rows:200}")
+    private int blockRows = 200;
+
+    /**
+     * Failure drills (NS-GL04-006): a commit may be asked to fail at a given line to show that the blocks before it
+     * stay applied and a resume continues after the last checkpoint. On in local and demo installations, off in
+     * production ({@code nsure.group.census.failure-drill}).
+     */
+    @org.springframework.beans.factory.annotation.Value("${nsure.group.census.failure-drill:false}")
+    private boolean failureDrill;
+
+    private org.springframework.transaction.support.TransactionTemplate blocks;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void transactions(org.springframework.transaction.PlatformTransactionManager manager) {
+        this.blocks = new org.springframework.transaction.support.TransactionTemplate(manager);
+        this.blocks.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
     public GroupViews.CensusBatchView commit(String ref) {
+        return commit(ref, null, null);
+    }
+
+    /**
+     * Commits a batch. An ATOMIC batch applies in one transaction: all rows or none. A PARTIAL batch applies in blocks
+     * of {@code nsure.group.census.commit-block-rows} rows (or {@code blockRows}); each block commits together with a
+     * checkpoint naming the last line it covered, so a failure part-way loses only the block in flight. The batch is
+     * then INTERRUPTED with a FAILED checkpoint, and {@link #resume} continues from the line after the last committed
+     * checkpoint: no row is applied twice. {@code drillFailAtLine} makes the block holding that line fail (failure
+     * drill, where enabled).
+     */
+    public GroupViews.CensusBatchView commit(String ref, Integer drillFailAtLine, Integer blockSize) {
+        Started start = blocks.execute(s -> begin(ref, false, drillFailAtLine));
+        return start.done() != null ? start.done() : run(ref, start, drillFailAtLine, blockSize);
+    }
+
+    /** NS-GL04-006: continues an interrupted commit from the line after its last committed checkpoint. */
+    public GroupViews.CensusBatchView resume(String ref, Integer drillFailAtLine, Integer blockSize) {
+        Started start = blocks.execute(s -> begin(ref, true, drillFailAtLine));
+        return start.done() != null ? start.done() : run(ref, start, drillFailAtLine, blockSize);
+    }
+
+    private record Started(GroupViews.CensusBatchView done, int fromLine) {
+    }
+
+    private Started begin(String ref, boolean resume, Integer drill) {
         AppUser user = security.authenticatedUser();
         user.validateHasPermissionTo("PROCESS_CENSUS");
+        if (drill != null && !failureDrill) {
+            throw new IllegalArgumentException("Failure drills are switched off in this installation.");
+        }
         CensusBatch batch = findBatch(ref);
         GroupScheme scheme = records.lockedScheme(batch.getScheme().getRef());
         em.refresh(batch);
         if (batch.isCommitted()) {
-            return records.batchView(batch);
+            if (resume) {
+                throw new ConflictException(ref + " is already committed; there is nothing to resume.");
+            }
+            return new Started(records.batchView(batch), 0);
+        }
+        if (resume && !batch.isInProgress()) {
+            throw new ConflictException(ref + " was not interrupted; commit it instead.");
         }
         GroupRecords.requireActive(scheme, "a census commit");
         CensusTerms terms = terms(scheme);
@@ -454,12 +539,160 @@ public class CensusService {
             throw new com.nsure.security.exception.NoAuthorizationException("Scheme " + scheme.getRef()
                     + " needs someone other than the submitter to commit " + batch.getRef() + ".");
         }
-        boolean atomic = CensusBatch.ATOMIC.equals(batch.getMode());
-        if (atomic && batch.getInvalidRows() > 0) {
+        if (CensusBatch.ATOMIC.equals(batch.getMode())) {
+            if (drill != null) {
+                throw new IllegalArgumentException("An ATOMIC batch applies all rows or none; a failure drill is for"
+                        + " PARTIAL batches.");
+            }
+            return new Started(commitAtomic(batch, scheme, user), 0);
+        }
+        int from = lastCommittedLine(ref);
+        if (!batch.isInProgress()) {
+            batch.applying();
+            checkpoint(batch, "STARTED", 0, "Commit started by " + user.getUsername());
+        } else {
+            checkpoint(batch, "RESUMED", from, "Resumed by " + user.getUsername() + " after line " + from);
+            batch.applying();
+        }
+        return new Started(null, from);
+    }
+
+    /** The last line covered by a committed block (0 before the first). */
+    private int lastCommittedLine(String ref) {
+        return em.createQuery("select c from CensusCheckpoint c where c.batchRef = :ref and c.phase = 'APPLYING'"
+                        + " order by c.id desc", CensusCheckpoint.class).setParameter("ref", ref).setMaxResults(1)
+                .getResultStream().findFirst().map(CensusCheckpoint::getLastLine).orElse(0);
+    }
+
+    private GroupViews.CensusBatchView run(String ref, Started start, Integer drill, Integer blockSize) {
+        int size = blockSize == null ? blockRows : Math.max(1, Math.min(1000, blockSize));
+        int from = start.fromLine();
+        while (true) {
+            final int after = from;
+            Integer next;
+            try {
+                next = blocks.execute(s -> block(ref, after, size, drill));
+            } catch (RuntimeException ex) {
+                String why = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+                blocks.executeWithoutResult(s -> {
+                    CensusBatch batch = findBatch(ref);
+                    batch.interrupted();
+                    checkpoint(batch, "FAILED", after, why.length() > 250 ? why.substring(0, 250) : why);
+                });
+                throw new ConflictException("Census batch " + ref + " stopped after line " + after + ": " + why
+                        + ". Lines up to " + after + " are applied and kept; resume the batch to continue from the next"
+                        + " line.");
+            }
+            if (next == null) {
+                break;
+            }
+            from = next;
+        }
+        return blocks.execute(s -> finish(ref));
+    }
+
+    /** Applies the rows after {@code after}, at most {@code size}; returns the last line covered, or null when done. */
+    private Integer block(String ref, int after, int size, Integer drill) {
+        AppUser user = security.authenticatedUser();
+        CensusBatch batch = findBatch(ref);
+        GroupScheme scheme = records.lockedScheme(batch.getScheme().getRef());
+        em.refresh(batch);
+        List<CensusRow> rows = em.createQuery("select r from CensusRow r where r.batch = :batch and r.lineNo > :after"
+                        + " order by r.lineNo", CensusRow.class)
+                .setParameter("batch", batch).setParameter("after", after).setMaxResults(size).getResultList();
+        if (rows.isEmpty()) {
+            return null;
+        }
+        // Membership may have moved on since staging (or since an earlier block): check the block's valid rows again
+        // before applying any of them.
+        Validator validator = new Validator(scheme);
+        validator.original = batch.getCorrectsBatchRef() == null ? null : findBatch(batch.getCorrectsBatchRef());
+        Map<CensusRow, List<String>> stale = new HashMap<>();
+        Map<CensusRow, List<String>> newlyHeld = new HashMap<>();
+        for (CensusRow row : rows) {
+            if (CensusRow.VALID.equals(row.getStatus())) {
+                Check check = validator.validate(row.getLineNo(), cells(row));
+                if (!check.errors().isEmpty()) {
+                    stale.put(row, check.errors());
+                } else if (!check.holds().isEmpty() && row.getReviewedBy() == null) {
+                    newlyHeld.put(row, check.holds());
+                }
+            }
+        }
+        Map<Long, LocalDate> touched = new java.util.LinkedHashMap<>();
+        Map<Long, List<CensusRow>> rowsByMember = new HashMap<>();
+        int applied = 0;
+        for (CensusRow row : rows) {
+            if (drill != null && row.getLineNo() == drill) {
+                throw new IllegalStateException("Failure drill: simulated failure while applying line " + drill);
+            }
+            if (CensusRow.INVALID.equals(row.getStatus())) {
+                row.outcome(CensusRow.REJECTED, row.getError());
+            } else if (!CensusRow.VALID.equals(row.getStatus())) {
+                continue; // held for review, or already settled
+            } else if (stale.containsKey(row)) {
+                row.outcome(CensusRow.REJECTED, String.join("; ", stale.get(row)));
+            } else if (newlyHeld.containsKey(row)) {
+                row.outcome(CensusRow.HELD, null);
+                row.hold(String.join("; ", newlyHeld.get(row)));
+            } else {
+                MemberChange change = apply(validator, batch, row, user.getUsername());
+                row.applied(change.getMember().getId(), change.getId());
+                corrected(validator, batch, row);
+                touched.merge(change.getMember().getId(), change.getEffectiveDate(), (a, b) -> a.isBefore(b) ? a : b);
+                rowsByMember.computeIfAbsent(change.getMember().getId(), k -> new ArrayList<>()).add(row);
+                applied++;
+            }
+        }
+        adjust(scheme, touched, rowsByMember, batch.getRef(), user.getUsername());
+        records.refreshTotals(scheme);
+        int last = rows.get(rows.size() - 1).getLineNo();
+        checkpoint(batch, "APPLYING", last, "Lines " + (after + 1) + "-" + last + " committed (" + applied
+                + " applied)");
+        return last;
+    }
+
+    /** Every block is in: the batch is committed with its totals and CensusBatchCompleted is published. */
+    private GroupViews.CensusBatchView finish(String ref) {
+        AppUser user = security.authenticatedUser();
+        CensusBatch batch = findBatch(ref);
+        GroupScheme scheme = records.lockedScheme(batch.getScheme().getRef());
+        em.refresh(batch);
+        Map<String, Long> counts = new HashMap<>();
+        for (Object[] r : em.createQuery("select r.status, count(r) from CensusRow r where r.batch = :b group by"
+                + " r.status", Object[].class).setParameter("b", batch).getResultList()) {
+            counts.put((String) r[0], (Long) r[1]);
+        }
+        int accepted = counts.getOrDefault(CensusRow.APPLIED, 0L).intValue();
+        int rejected = counts.getOrDefault(CensusRow.REJECTED, 0L).intValue();
+        int held = counts.getOrDefault(CensusRow.HELD, 0L).intValue();
+        return completed(batch, scheme, accepted, rejected, held, user, lastCommittedLine(ref));
+    }
+
+    private GroupViews.CensusBatchView completed(CensusBatch batch, GroupScheme scheme, int accepted, int rejected,
+            int held, AppUser user, int lastLine) {
+        batch.committed(accepted, rejected, user.getUsername());
+        batch.held(held);
+        records.refreshTotals(scheme);
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("schemeRef", scheme.getRef());
+        data.put("batchRef", batch.getRef());
+        data.put("externalBatchId", batch.getExternalBatchId());
+        data.put("acceptedRows", accepted);
+        data.put("rejectedRows", rejected);
+        data.put("heldRows", held);
+        records.publish(com.nsure.integration.Events.CENSUS_BATCH_COMPLETED, batch.getRef(), data, user.getUsername());
+        checkpoint(batch, "APPLIED", lastLine, accepted + " applied, " + rejected + " rejected");
+        return records.batchView(batch);
+    }
+
+    /** An ATOMIC batch: every row in one transaction, or none (the caller's transaction). */
+    private GroupViews.CensusBatchView commitAtomic(CensusBatch batch, GroupScheme scheme, AppUser user) {
+        if (batch.getInvalidRows() > 0) {
             throw new IllegalArgumentException("ATOMIC batch " + batch.getRef() + " has " + batch.getInvalidRows()
                     + " invalid row(s); nothing was applied. Correct the file and submit it as a new batch.");
         }
-        if (atomic && batch.getHeldRows() > 0) {
+        if (batch.getHeldRows() > 0) {
             throw new IllegalArgumentException("ATOMIC batch " + batch.getRef() + " has " + batch.getHeldRows()
                     + " row(s) held for authorised review; nothing was applied. Review them first.");
         }
@@ -483,64 +716,30 @@ public class CensusService {
                 }
             }
         }
-        if (atomic && !newlyHeld.isEmpty()) {
+        if (!newlyHeld.isEmpty()) {
             CensusRow first = newlyHeld.keySet().stream().min((a, b) -> a.getLineNo() - b.getLineNo()).orElseThrow();
             throw new IllegalArgumentException("ATOMIC batch " + batch.getRef() + " line " + first.getLineNo()
                     + " now needs an authorised review (" + String.join("; ", newlyHeld.get(first))
                     + "); nothing was applied.");
         }
-        if (atomic && !stale.isEmpty()) {
+        if (!stale.isEmpty()) {
             CensusRow first = stale.keySet().stream().min((a, b) -> a.getLineNo() - b.getLineNo()).orElseThrow();
             throw new IllegalArgumentException("ATOMIC batch " + batch.getRef() + " no longer validates (line "
                     + first.getLineNo() + ": " + String.join("; ", stale.get(first)) + "); nothing was applied.");
         }
-
         int accepted = 0;
-        int rejected = 0;
-        int held = 0;
         Map<Long, LocalDate> touched = new java.util.LinkedHashMap<>();
         Map<Long, List<CensusRow>> rowsByMember = new HashMap<>();
         for (CensusRow row : rows) {
-            if (CensusRow.HELD.equals(row.getStatus())) {
-                held++;
-            } else if (!CensusRow.VALID.equals(row.getStatus())) {
-                row.outcome(CensusRow.REJECTED, row.getError());
-                rejected++;
-            } else if (stale.containsKey(row)) {
-                row.outcome(CensusRow.REJECTED, String.join("; ", stale.get(row)));
-                rejected++;
-            } else if (newlyHeld.containsKey(row)) {
-                row.outcome(CensusRow.HELD, null);
-                row.hold(String.join("; ", newlyHeld.get(row)));
-                held++;
-            } else {
-                MemberChange change = apply(validator, batch, row, user.getUsername());
-                row.applied(change.getMember().getId(), change.getId());
-                corrected(validator, batch, row);
-                touched.merge(change.getMember().getId(), change.getEffectiveDate(),
-                        (a, b) -> a.isBefore(b) ? a : b);
-                rowsByMember.computeIfAbsent(change.getMember().getId(), k -> new ArrayList<>()).add(row);
-                accepted++;
-                if (accepted % 200 == 0) {
-                    checkpoint(batch, "APPLYING", row.getLineNo(), accepted + " rows applied");
-                }
-            }
+            MemberChange change = apply(validator, batch, row, user.getUsername());
+            row.applied(change.getMember().getId(), change.getId());
+            corrected(validator, batch, row);
+            touched.merge(change.getMember().getId(), change.getEffectiveDate(), (a, b) -> a.isBefore(b) ? a : b);
+            rowsByMember.computeIfAbsent(change.getMember().getId(), k -> new ArrayList<>()).add(row);
+            accepted++;
         }
-        batch.committed(accepted, rejected, user.getUsername());
-        batch.held(held);
         adjust(scheme, touched, rowsByMember, batch.getRef(), user.getUsername());
-        records.refreshTotals(scheme);
-        Map<String, Object> data = new java.util.LinkedHashMap<>();
-        data.put("schemeRef", scheme.getRef());
-        data.put("batchRef", batch.getRef());
-        data.put("externalBatchId", batch.getExternalBatchId());
-        data.put("acceptedRows", accepted);
-        data.put("rejectedRows", rejected);
-        data.put("heldRows", held);
-        records.publish(com.nsure.integration.Events.CENSUS_BATCH_COMPLETED, batch.getRef(), data, user.getUsername());
-        checkpoint(batch, "APPLIED", rows.isEmpty() ? 0 : rows.get(rows.size() - 1).getLineNo(),
-                accepted + " applied, " + rejected + " rejected");
-        return records.batchView(batch);
+        return completed(batch, scheme, accepted, 0, 0, user, rows.isEmpty() ? 0 : rows.get(rows.size() - 1).getLineNo());
     }
 
     /** NS-GL04-006: the checkpoints recorded for a census batch, oldest first. */
@@ -625,6 +824,9 @@ public class CensusService {
         if (!CensusRow.HELD.equals(row.getStatus())) {
             throw new ConflictException("Line " + lineNo + " of " + ref + " is not held for review");
         }
+        if (batch.isInProgress()) {
+            throw new ConflictException(ref + " is part-way through its commit; resume it before reviewing held rows.");
+        }
         String decision = GroupRecords.requiredText(body, "decision", "Decision", 10).toUpperCase(Locale.ROOT);
         String note = GroupRecords.requiredText(body, "note", "Review note", 300);
         if ("REJECT".equals(decision)) {
@@ -688,7 +890,8 @@ public class CensusService {
             if (nationalId != null) {
                 member.identify(nationalId.replaceAll("\\s+", "").toUpperCase(Locale.ROOT), partyFor(nationalId));
             }
-            String joinNote = notAtWork && SchemeMember.COVER_DEFERRED.equals(member.getStatus())
+            String exposureNote = notAtWork || lateEntrant ? null : limitByExposure(member, BigDecimal.ZERO.setScale(2));
+            String joinNote = exposureNote != null ? exposureNote : notAtWork && SchemeMember.COVER_DEFERRED.equals(member.getStatus())
                     ? "Not actively at work on the entry date: cover is deferred until the member is back at work"
                     : notAtWork ? "Not actively at work on the entry date: all cover is referred to underwriting"
                     : lateEntrant ? "Late entrant (eligible " + eligible + ", outside the " + category.getLateEntryDays()
@@ -718,6 +921,12 @@ public class CensusService {
             member.changeSalary(amount(row.getSalary()), activelyAtWork, effective);
             if (Boolean.FALSE.equals(activelyAtWork) && member.getPendingCover().signum() > 0) {
                 note = "Not actively at work on the increase date: the increase is referred to underwriting";
+            }
+        }
+        if (!LEAVE.equals(action)) {
+            String exposureNote = limitByExposure(member, coverBefore);
+            if (exposureNote != null) {
+                note = note == null ? exposureNote : note + "; " + exposureNote;
             }
         }
         if (row.getReviewedBy() != null) {

@@ -136,6 +136,192 @@ public class GroupClaim {
     @Column(name = "reinstated_on")
     private LocalDate reinstatedOn;
 
+    // ── pack rules applied (PACK-IP, PACK-CI, PACK-FAM, PACK-GLA) ─────────────────────────────────
+
+    /** Critical illness: the catalogue condition claimed (validated against the condition-set version). */
+    @Column(name = "condition_code", length = 40)
+    private String conditionCode;
+
+    @Column(name = "condition_set_version", length = 30)
+    private String conditionSetVersion;
+
+    /** Income protection: the earnings definition applied and the annual pre-disability earnings on it. */
+    @Column(name = "earnings_definition", length = 20)
+    private String earningsDefinition;
+
+    @Column(name = "pre_disability_earnings", precision = 15, scale = 2)
+    private BigDecimal preDisabilityEarnings;
+
+    /** Annual earnings while partially back at work (partial income), or null when not working. */
+    @Column(name = "current_earnings", precision = 15, scale = 2)
+    private BigDecimal currentEarnings;
+
+    /** The monthly benefit at full disability before any partial-income reduction or escalation. */
+    @Column(name = "base_monthly_benefit", precision = 15, scale = 2)
+    private BigDecimal baseMonthlyBenefit;
+
+    /** The share of the base benefit paid while partially back at work (1 when not working). */
+    @Column(name = "partial_factor", precision = 9, scale = 6)
+    private BigDecimal partialFactor;
+
+    @Column(name = "rehab_plan", length = 500)
+    private String rehabPlan;
+
+    /** REQUIRED (a plan is set), COMPLIANT or NOT_COMPLIANT at the last review. */
+    @Column(name = "rehab_status", length = 20)
+    private String rehabStatus;
+
+    /** The day the income benefit stopped (it may be before the cessation was recorded). */
+    @Column(name = "ceased_from")
+    private LocalDate ceasedFrom;
+
+    /** Instalments paid for days after the benefit stopped, to be recovered, and what has been recovered. */
+    @Column(name = "recovery_amount", precision = 15, scale = 2)
+    private BigDecimal recoveryAmount;
+
+    @Column(name = "recovered_amount", precision = 15, scale = 2)
+    private BigDecimal recoveredAmount;
+
+    /** Family: the funeral support part of the limit and who it is paid to (MEMBER or ESTATE). */
+    @Column(name = "support_amount", precision = 15, scale = 2)
+    private BigDecimal supportAmount;
+
+    @Column(name = "support_payee", length = 20)
+    private String supportPayee;
+
+    /** GLA: the death evidence confirmed at approval (DEATH_EVIDENCE). */
+    @Column(name = "evidence_received", length = 500)
+    private String evidenceReceived;
+
+    /** GLA: claimed under cover continued during disability after the member left (CONTINUE_DURING_DISABILITY). */
+    @Column(name = "cover_continuity", length = 3)
+    private String coverContinuity;
+
+    void condition(String code, String version) {
+        this.conditionCode = code;
+        this.conditionSetVersion = version;
+    }
+
+    void income(String definition, BigDecimal earnings, BigDecimal current, BigDecimal baseMonthly, BigDecimal factor) {
+        this.earningsDefinition = definition;
+        this.preDisabilityEarnings = earnings;
+        this.currentEarnings = current;
+        this.baseMonthlyBenefit = baseMonthly;
+        this.partialFactor = factor;
+    }
+
+    void partialIncome(BigDecimal current, BigDecimal factor) {
+        this.currentEarnings = current;
+        this.partialFactor = factor;
+    }
+
+    void rehabilitation(String plan, String status) {
+        this.rehabPlan = plan;
+        this.rehabStatus = status;
+    }
+
+    void rehabStatus(String status) {
+        this.rehabStatus = status;
+    }
+
+    void ceasedFrom(LocalDate day) {
+        this.ceasedFrom = day;
+    }
+
+    void recovery(BigDecimal due) {
+        this.recoveryAmount = due;
+        if (recoveredAmount == null) {
+            this.recoveredAmount = BigDecimal.ZERO.setScale(2);
+        }
+    }
+
+    void recovered(BigDecimal amount, String actor) {
+        this.recoveredAmount = (recoveredAmount == null ? BigDecimal.ZERO.setScale(2) : recoveredAmount).add(amount);
+        touch(actor);
+    }
+
+    void support(BigDecimal amount, String payee) {
+        this.supportAmount = amount;
+        this.supportPayee = payee;
+    }
+
+    void evidence(String received) {
+        this.evidenceReceived = received;
+    }
+
+    void continuity() {
+        this.coverContinuity = "YES";
+    }
+
+    /** The approved base benefit is re-based when the claim is approved for less than the full monthly limit. */
+    void baseMonthly(BigDecimal base) {
+        this.baseMonthlyBenefit = base;
+    }
+
+    public String getConditionCode() {
+        return conditionCode;
+    }
+
+    public String getConditionSetVersion() {
+        return conditionSetVersion;
+    }
+
+    public String getEarningsDefinition() {
+        return earningsDefinition;
+    }
+
+    public BigDecimal getPreDisabilityEarnings() {
+        return preDisabilityEarnings;
+    }
+
+    public BigDecimal getCurrentEarnings() {
+        return currentEarnings;
+    }
+
+    public BigDecimal getBaseMonthlyBenefit() {
+        return baseMonthlyBenefit;
+    }
+
+    public BigDecimal getPartialFactor() {
+        return partialFactor == null ? BigDecimal.ONE : partialFactor;
+    }
+
+    public String getRehabPlan() {
+        return rehabPlan;
+    }
+
+    public String getRehabStatus() {
+        return rehabStatus;
+    }
+
+    public LocalDate getCeasedFrom() {
+        return ceasedFrom;
+    }
+
+    public BigDecimal getRecoveryAmount() {
+        return recoveryAmount;
+    }
+
+    public BigDecimal getRecoveredAmount() {
+        return recoveredAmount;
+    }
+
+    public BigDecimal getSupportAmount() {
+        return supportAmount;
+    }
+
+    public String getSupportPayee() {
+        return supportPayee;
+    }
+
+    public String getEvidenceReceived() {
+        return evidenceReceived;
+    }
+
+    public boolean isCoverContinuity() {
+        return "YES".equals(coverContinuity);
+    }
+
     @Column(name = "updated_by", nullable = false, length = 100)
     private String updatedBy;
 

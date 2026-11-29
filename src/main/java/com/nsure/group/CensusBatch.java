@@ -22,6 +22,10 @@ public class CensusBatch {
 
     public static final String VALIDATED = "VALIDATED";
     public static final String COMMITTED = "COMMITTED";
+    /** NS-GL04-006: a PARTIAL batch being applied block by block; each committed block has a checkpoint. */
+    public static final String APPLYING = "APPLYING";
+    /** NS-GL04-006: a block failed; the blocks before it stay applied and the batch resumes after its checkpoint. */
+    public static final String INTERRUPTED = "INTERRUPTED";
     public static final String PARTIAL = "PARTIAL";
     public static final String ATOMIC = "ATOMIC";
 
@@ -147,6 +151,19 @@ public class CensusBatch {
         this.status = COMMITTED;
         this.committedBy = actor;
         this.committedAt = LocalDateTime.now();
+    }
+
+    void applying() {
+        this.status = APPLYING;
+    }
+
+    void interrupted() {
+        this.status = INTERRUPTED;
+    }
+
+    /** Started applying and not yet committed: only a resume continues it. */
+    boolean isInProgress() {
+        return APPLYING.equals(status) || INTERRUPTED.equals(status);
     }
 
     boolean isCommitted() {
