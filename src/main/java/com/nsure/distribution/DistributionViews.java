@@ -48,6 +48,24 @@ public final class DistributionViews {
     ) {
     }
 
+    /** NS-SH06-004: an override rate earned by an intermediary on business written below it in the hierarchy. */
+    public record CommissionOverrideRuleView(
+            Long id,
+            String product,
+            // The type of the intermediary that receives the override, not of the one that wrote the business.
+            String intermediaryType,
+            // Steps above the writing intermediary: 1 is its immediate parent.
+            int tier,
+            BigDecimal initialRatePercent,
+            BigDecimal renewalRatePercent,
+            LocalDate effectiveFrom,
+            // The rule in force today for its product, intermediary type and tier.
+            boolean current,
+            String createdBy,
+            LocalDateTime createdAt
+    ) {
+    }
+
     public record AssignmentView(
             Long id,
             String policyRef,

@@ -39,15 +39,27 @@ public class CommissionEventHandler implements DomainEventHandler {
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     private static final String ACTOR = "system";
 
+    /** Suffix that makes an override line's source event id its own, so redelivery and retry stay idempotent. */
+    private static final String OVERRIDE_MARK = "#O";
+
+    /** Suffix naming which share of a split an override hangs off, so a retry walks that share's own hierarchy. */
+    private static final String SHARE_MARK = "#S";
+
+    /** How far up a hierarchy an override may reach, which also stops a parent cycle from looping. */
+    private static final int MAX_TIERS = 10;
+
     private final EntityManager em;
     private final Outbox outbox;
     private final int defaultClawbackMonths;
+    private final BigDecimal maxTotalRatePercent;
 
     public CommissionEventHandler(EntityManager em, Outbox outbox,
-            @Value("${nsure.distribution.clawback-months:12}") int defaultClawbackMonths) {
+            @Value("${nsure.distribution.clawback-months:12}") int defaultClawbackMonths,
+            @Value("${nsure.distribution.max-total-rate-percent:100}") BigDecimal maxTotalRatePercent) {
         this.em = em;
         this.outbox = outbox;
         this.defaultClawbackMonths = defaultClawbackMonths;
+        this.maxTotalRatePercent = maxTotalRatePercent;
     }
 
     @Override
@@ -110,6 +122,10 @@ public class CommissionEventHandler implements DomainEventHandler {
 
     /** Accrues one premium; shared by the event and by retrying a commission exception. */
     Outcome accrue(Premium premium, String correlationId) {
+        int mark = premium.eventId() == null ? -1 : premium.eventId().lastIndexOf(OVERRIDE_MARK);
+        if (mark > 0) {
+            return retryOverride(premium, mark, correlationId);
+        }
         Optional<PolicyAssignment> assignment = em.createQuery("select a from PolicyAssignment a"
                         + " join fetch a.intermediary where a.policyRef = :ref order by a.effectiveFrom desc, a.id desc",
                         PolicyAssignment.class)
@@ -161,6 +177,8 @@ public class CommissionEventHandler implements DomainEventHandler {
         em.flush();
         line.numbered();
         publish(Events.COMMISSION_ACCRUED, line, amount, correlationId);
+        recordOverrides(overrideAccruals(intermediary, premium, premium.amount(), rate, premium.eventId(),
+                correlationId), premium);
         return new Outcome(line, null, null, intermediary.getRef());
     }
 
@@ -176,6 +194,198 @@ public class CommissionEventHandler implements DomainEventHandler {
         Object code = rows.get(0)[1];
         return code != null && !code.toString().isBlank() && ("AGENT".equals(channel) || "BROKER".equals(channel))
                 ? code.toString() : null;
+    }
+
+    // ── overrides (NS-SH06-004) ──────────────────────────────────────────────────────────────────
+
+    /** One ancestor's override: the line written, or why none was. */
+    private record OverrideAttempt(String sourceEventId, Commission line, String problemCode, String problem,
+            String intermediaryRef) {
+    }
+
+    private List<CommissionSplit> splitsInForce(Premium premium) {
+        return em.createQuery("select s from CommissionSplit s where s.policyRef = :ref"
+                        + " and s.effectiveFrom <= :day and (s.effectiveTo is null or s.effectiveTo >= :day) order by s.id",
+                        CommissionSplit.class)
+                .setParameter("ref", premium.policyRef()).setParameter("day", premium.date()).getResultList();
+    }
+
+    /**
+     * NS-SH06-004: walks up from the intermediary that wrote the business, paying each ancestor that has an override
+     * rule in force its own rate on the same premium. An override is additional entitlement, so the writer keeps its
+     * full commission.
+     *
+     * <p>An ancestor with no rule at its tier earns nothing and is passed over in silence — a hierarchy that is
+     * recorded for reporting does not thereby become payable. An ancestor that has a rule but cannot be paid under it
+     * returns a problem instead, so commission that was due never disappears. Before each line the running total of
+     * writing plus override rates is checked against the maximum permitted total; the first tier that would breach it
+     * stops the walk, because paying the nearer tiers and dropping the further ones would be an arbitrary allocation.
+     */
+    private List<OverrideAttempt> overrideAccruals(Intermediary writer, Premium premium, BigDecimal basisAmount,
+            BigDecimal writerRate, String sourcePrefix, String correlationId) {
+        List<OverrideAttempt> attempts = new ArrayList<>();
+        if (premium.product() == null) {
+            return attempts;
+        }
+        BigDecimal combined = writerRate;
+        Set<Long> visited = new java.util.HashSet<>();
+        visited.add(writer.getId());
+        Intermediary ancestor = writer.getParent();
+        for (int tier = 1; tier <= MAX_TIERS && ancestor != null; tier++) {
+            if (!visited.add(ancestor.getId())) {
+                break;
+            }
+            Optional<CommissionOverrideRule> rule = overrideRuleInForce(em, premium.product(), ancestor.getType(),
+                    tier, premium.date());
+            if (rule.isEmpty()) {
+                ancestor = ancestor.getParent();
+                continue;
+            }
+            String source = sourcePrefix + OVERRIDE_MARK + tier;
+            if (exists(source)) {
+                combined = combined.add(rule.get().rateFor(premium.basis()));
+                ancestor = ancestor.getParent();
+                continue;
+            }
+            Agreement agreement = activeAgreement(em, ancestor, premium.date()).orElse(null);
+            if (agreement != null && !agreement.covers(premium.product())) {
+                attempts.add(new OverrideAttempt(source, null, CommissionException.NOT_IN_AGREEMENT, "Agreement "
+                        + agreement.getRef() + " of " + ancestor.getName() + ", which earns a tier " + tier
+                        + " override on this business, does not cover " + premium.product(), ancestor.getRef()));
+                ancestor = ancestor.getParent();
+                continue;
+            }
+            BigDecimal rate = rule.get().rateFor(premium.basis());
+            BigDecimal wouldBe = combined.add(rate);
+            if (wouldBe.compareTo(maxTotalRatePercent) > 0) {
+                attempts.add(new OverrideAttempt(source, null, CommissionException.OVER_MAX_RATE, "Writing commission"
+                        + " and overrides would come to " + wouldBe.toPlainString() + "%, above the "
+                        + maxTotalRatePercent.toPlainString() + "% permitted for " + premium.product()
+                        + ". The tier " + tier + " override to " + ancestor.getName() + " was not accrued.",
+                        ancestor.getRef()));
+                break;
+            }
+            combined = wouldBe;
+            BigDecimal amount = basisAmount.multiply(rate).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+            String trace = rate.toPlainString() + "% tier " + tier + " override of rule #" + rule.get().getId()
+                    + " (" + premium.product() + ", " + ancestor.getType().toLowerCase() + ", from "
+                    + rule.get().getEffectiveFrom() + ") on business written by " + writer.getName()
+                    + " × " + com.nsure.common.InsurerCurrency.code() + " " + basisAmount.toPlainString()
+                    + " on " + premium.date()
+                    + (premium.receiptRef() == null ? "" : " (receipt " + premium.receiptRef() + ")")
+                    + (agreement == null ? "" : " under " + agreement.getRef() + " v" + agreement.getVersion())
+                    + " = " + com.nsure.common.InsurerCurrency.code() + " " + amount.toPlainString();
+            Commission line = Commission.accrual(ancestor, premium.policyRef(), premium.product(), source,
+                    basisAmount, rate, amount)
+                    .traced(premium.receiptRef(), null, premium.basis(), trace, premium.date(),
+                            agreement == null ? null : agreement.getRef());
+            em.persist(line);
+            em.flush();
+            line.numbered();
+            publish(Events.COMMISSION_ACCRUED, line, amount, correlationId);
+            attempts.add(new OverrideAttempt(source, line, null, null, ancestor.getRef()));
+            ancestor = ancestor.getParent();
+        }
+        return attempts;
+    }
+
+    /** Opens a commission exception for each override that was due and could not be paid, once per source id. */
+    private void recordOverrides(List<OverrideAttempt> attempts, Premium premium) {
+        for (OverrideAttempt attempt : attempts) {
+            if (attempt.problemCode() == null || exceptionExists(attempt.sourceEventId())) {
+                continue;
+            }
+            CommissionException exception = new CommissionException(premium.policyRef(), premium.product(),
+                    attempt.intermediaryRef(), attempt.sourceEventId(), premium.amount(), premium.basis(),
+                    premium.receiptRef(), premium.date(), attempt.problemCode(), attempt.problem());
+            em.persist(exception);
+            em.flush();
+            exception.numbered();
+        }
+    }
+
+    private boolean exceptionExists(String sourceEventId) {
+        return !em.createQuery("select x.id from CommissionException x where x.sourceEventId = :id", Long.class)
+                .setParameter("id", sourceEventId).setMaxResults(1).getResultList().isEmpty();
+    }
+
+    /**
+     * Retrying an exception raised for an override. The source id carries the base event, the share of any split and
+     * the tier, so the hierarchy walked is the one the override came from rather than the policy's current assignee,
+     * and only the tier being retried is answered for.
+     */
+    private Outcome retryOverride(Premium premium, int mark, String correlationId) {
+        String baseEventId = premium.eventId().substring(0, mark);
+        Intermediary writer;
+        int shareMark = baseEventId.lastIndexOf(SHARE_MARK);
+        if (shareMark > 0) {
+            List<CommissionSplit> splits = splitsInForce(premium);
+            int index;
+            try {
+                index = Integer.parseInt(baseEventId.substring(shareMark + SHARE_MARK.length()));
+            } catch (NumberFormatException ex) {
+                index = -1;
+            }
+            if (index < 0 || index >= splits.size()) {
+                return new Outcome(null, CommissionException.NO_ASSIGNMENT, "The split share this override was earned"
+                        + " on is no longer in force on " + premium.date(), null);
+            }
+            writer = intermediaryByRef(splits.get(index).getIntermediaryRef());
+            if (writer == null) {
+                return new Outcome(null, CommissionException.NO_ASSIGNMENT, "Split names unknown intermediary "
+                        + splits.get(index).getIntermediaryRef(), splits.get(index).getIntermediaryRef());
+            }
+        } else {
+            Optional<PolicyAssignment> assignment = em.createQuery("select a from PolicyAssignment a"
+                            + " join fetch a.intermediary where a.policyRef = :ref"
+                            + " order by a.effectiveFrom desc, a.id desc", PolicyAssignment.class)
+                    .setParameter("ref", premium.policyRef())
+                    .getResultList()
+                    .stream()
+                    .filter(a -> a.inForceOn(premium.date()))
+                    .findFirst();
+            if (assignment.isEmpty()) {
+                return new Outcome(null, CommissionException.NO_ASSIGNMENT, "The policy is not assigned to any"
+                        + " intermediary on " + premium.date(), null);
+            }
+            writer = assignment.get().getIntermediary();
+        }
+        Optional<CommissionRule> rule = ruleInForce(em, premium.product(), writer.getType(), premium.date());
+        if (rule.isEmpty()) {
+            return new Outcome(null, CommissionException.NO_RULE, "No commission rule for " + premium.product()
+                    + " and " + writer.getType().toLowerCase() + "s in force on " + premium.date(), writer.getRef());
+        }
+        BigDecimal writerRate = Commission.INITIAL.equals(premium.basis()) ? rule.get().getInitialRatePercent()
+                : rule.get().getRenewalRatePercent();
+        Premium base = new Premium(baseEventId, premium.policyRef(), premium.product(), premium.amount(),
+                premium.basis(), premium.receiptRef(), premium.date());
+        for (OverrideAttempt attempt : overrideAccruals(writer, base, premium.amount(), writerRate, baseEventId,
+                correlationId)) {
+            if (attempt.sourceEventId().equals(premium.eventId())) {
+                return new Outcome(attempt.line(), attempt.problemCode(), attempt.problem(),
+                        attempt.intermediaryRef());
+            }
+        }
+        return new Outcome(null, null, null, writer.getRef());
+    }
+
+    private Intermediary intermediaryByRef(String ref) {
+        return em.createQuery("select i from Intermediary i where i.ref = :ref", Intermediary.class)
+                .setParameter("ref", ref).getResultStream().findFirst().orElse(null);
+    }
+
+    static Optional<CommissionOverrideRule> overrideRuleInForce(EntityManager em, String product, String type,
+            int tier, LocalDate day) {
+        return em.createQuery("select r from CommissionOverrideRule r where r.product = :product"
+                        + " and r.intermediaryType = :type and r.tier = :tier and r.effectiveFrom <= :day"
+                        + " order by r.effectiveFrom desc", CommissionOverrideRule.class)
+                .setParameter("product", product)
+                .setParameter("type", type)
+                .setParameter("tier", tier)
+                .setParameter("day", day)
+                .setMaxResults(1)
+                .getResultStream()
+                .findFirst();
     }
 
     // ── clawbacks ────────────────────────────────────────────────────────────────────────────────
@@ -273,10 +483,7 @@ public class CommissionEventHandler implements DomainEventHandler {
      * so the single assignee is paid as before.
      */
     private Outcome splitAccrual(Premium premium, String correlationId) {
-        List<CommissionSplit> splits = em.createQuery("select s from CommissionSplit s where s.policyRef = :ref"
-                        + " and s.effectiveFrom <= :day and (s.effectiveTo is null or s.effectiveTo >= :day) order by s.id",
-                        CommissionSplit.class)
-                .setParameter("ref", premium.policyRef()).setParameter("day", premium.date()).getResultList();
+        List<CommissionSplit> splits = splitsInForce(premium);
         if (splits.isEmpty()) {
             return null;
         }
@@ -324,6 +531,10 @@ public class CommissionEventHandler implements DomainEventHandler {
             em.flush();
             line.numbered();
             publish(Events.COMMISSION_ACCRUED, line, portions.get(i), correlationId);
+            BigDecimal shareOfPremium = premium.amount().multiply(share.percent())
+                    .divide(HUNDRED, 2, RoundingMode.HALF_UP);
+            recordOverrides(overrideAccruals(share.intermediary(), premium, shareOfPremium, rate,
+                    premium.eventId() + SHARE_MARK + i, correlationId), premium);
             if (first == null) {
                 first = line;
             }

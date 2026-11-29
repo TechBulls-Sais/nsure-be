@@ -494,3 +494,6 @@ databaseChangeLog:
   - include:
       file: changes/232-remaining-audit-gaps.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/233-commission-overrides.yaml
+      relativeToChangelogFile: true

@@ -1,0 +1,51 @@
+databaseChangeLog:
+  - changeSet:
+      id: 233-commission-overrides
+      author: nsure
+      comment: >
+        Override commission up the intermediary hierarchy (NS-SH06-004), the last clause of that requirement still
+        unbuilt after splits landed in 232. An override is additional entitlement for the upline on business written
+        below it, keyed by product, the recipient's own type and the tier it sits at. Seeded tier-1 rates are demo
+        defaults only: decision D08 owns the contractual terms, and the seed is deliberately well inside the
+        combined-rate ceiling the accrual enforces.
+      changes:
+        - createTable:
+            tableName: dist_commission_override_rule
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_dist_commission_override_rule}}
+              - column: {name: product, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: intermediary_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: tier, type: int, constraints: {nullable: false}}
+              - column: {name: initial_rate_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: renewal_rate_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: effective_from, type: date, constraints: {nullable: false}}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: datetime, constraints: {nullable: false}}
+        - addUniqueConstraint:
+            tableName: dist_commission_override_rule
+            columnNames: product, intermediary_type, tier, effective_from
+            constraintName: uk_dist_override_product_type_tier_from
+        - createIndex:
+            tableName: dist_commission_override_rule
+            indexName: ix_dist_override_lookup
+            columns:
+              - column: {name: product}
+              - column: {name: intermediary_type}
+              - column: {name: tier}
+        - sql:
+            sql: >-
+              INSERT INTO dist_commission_override_rule (product, intermediary_type, tier, initial_rate_percent,
+              renewal_rate_percent, effective_from, created_by, created_at)
+              SELECT r.product, r.intermediary_type, 1, r.initial_rate, r.renewal_rate, DATE '2026-01-01', 'system', CURRENT_TIMESTAMP
+              FROM (
+                SELECT 'Term Life' AS product, 'AGENT' AS intermediary_type, 2.50 AS initial_rate, 1.00 AS renewal_rate UNION ALL
+                SELECT 'Term Life', 'BROKER', 2.00, 0.75 UNION ALL
+                SELECT 'Whole of Life', 'AGENT', 3.00, 1.00 UNION ALL
+                SELECT 'Whole of Life', 'BROKER', 2.50, 0.75 UNION ALL
+                SELECT 'Family Funeral', 'AGENT', 2.00, 1.25 UNION ALL
+                SELECT 'Family Funeral', 'BROKER', 1.50, 1.25 UNION ALL
+                SELECT 'Care Cash', 'AGENT', 2.00, 1.00 UNION ALL
+                SELECT 'Care Cash', 'BROKER', 1.50, 1.00 UNION ALL
+                SELECT 'Individual Credit', 'AGENT', 1.00, 0.50 UNION ALL
+                SELECT 'Individual Credit', 'BROKER', 1.00, 0.50
+              ) r

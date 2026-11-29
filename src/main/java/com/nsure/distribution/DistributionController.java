@@ -19,12 +19,14 @@ public class DistributionController {
 
     private final DistributionControls controls;
     private final CommissionSplits splits;
+    private final CommissionOverrideRules overrides;
 
     public DistributionController(DistributionService distribution, DistributionControls controls,
-            CommissionSplits splits) {
+            CommissionSplits splits, CommissionOverrideRules overrides) {
         this.distribution = distribution;
         this.controls = controls;
         this.splits = splits;
+        this.overrides = overrides;
     }
 
     @PostMapping("/assignments/{id}/approve")
@@ -139,6 +141,18 @@ public class DistributionController {
     @PostMapping("/assignments")
     public DistributionViews.AssignmentView assign(@RequestBody JsonNode body) {
         return distribution.assign(body);
+    }
+
+    /** NS-SH06-004: override rates earned up the intermediary hierarchy. */
+    @GetMapping("/commission-override-rules")
+    public List<DistributionViews.CommissionOverrideRuleView> overrideRules() {
+        return overrides.rules();
+    }
+
+    /** {product, intermediaryType, tier, initialRatePercent, renewalRatePercent, effectiveFrom?} */
+    @PostMapping("/commission-override-rules")
+    public DistributionViews.CommissionOverrideRuleView createOverrideRule(@RequestBody JsonNode body) {
+        return overrides.create(body);
     }
 
     /** NS-SH06-004: the commission split in force for a policy. */

@@ -455,6 +455,7 @@ public final class ApiAccessRules {
             rule(POST, "/distribution/exceptions/*/retry", anyOf("MANAGE_DISTRIBUTION")),
             rule(POST, "/distribution/exceptions/*/resolve", anyOf("MANAGE_DISTRIBUTION")),
             rule(POST, "/distribution/commission-splits", anyOf("MANAGE_DISTRIBUTION")),
+            rule(POST, "/distribution/commission-override-rules", anyOf("MANAGE_DISTRIBUTION")),
             rule(POST, "/distribution/commissions/*/dispute", anyOf("MANAGE_DISTRIBUTION")),
             rule(POST, "/distribution/commissions/*/resolve-dispute", anyOf("MANAGE_DISTRIBUTION")),
             rule(POST, "/distribution/payment-batches", anyOf("PAY_COMMISSION")),
