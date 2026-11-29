@@ -54,8 +54,20 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MigrationService {
 
-    static final Set<String> ENTITY_TYPES = Set.of("CUSTOMER", "POLICY", "CLAIM", "INTERMEDIARY", "SCHEME", "MEMBER");
-    static final Set<String> LOADABLE = Set.of("CUSTOMER", "POLICY", "CLAIM");
+    static final Set<String> ENTITY_TYPES = Set.of("CUSTOMER", "POLICY", "CLAIM", "INTERMEDIARY", "SCHEME", "MEMBER",
+            "POLICY_BALANCE", "PREMIUM_SCHEDULE", "COVER_HISTORY", "BENEFIT_COUNTER");
+    static final Set<String> LOADABLE = Set.of("CUSTOMER", "POLICY", "CLAIM", "SCHEME", "MEMBER", "POLICY_BALANCE",
+            "PREMIUM_SCHEDULE", "COVER_HISTORY", "BENEFIT_COUNTER");
+    /**
+     * NS-MIG-001: the money field each batch type is reconciled on. The extract declares {control: {rowCount, total}};
+     * the declared total must equal the sum over every row of the extract, and after the commit the total loaded must
+     * equal the sum of the rows loaded (rows loaded + already present + rejected = the extract).
+     */
+    static final Map<String, String> CONTROL_FIELD = Map.of("POLICY", "premium", "CLAIM", "amount", "POLICY_BALANCE",
+            "arrearsAmount+suspenseAmount", "PREMIUM_SCHEDULE", "amount", "MEMBER", "coverAmount", "BENEFIT_COUNTER",
+            "usedAmount");
+    private static final Set<String> INSTALMENT_STATUSES = Set.of("DUE", "PAID", "WAIVED");
+    private static final Pattern LIFE_KEY = Pattern.compile("PRINCIPAL|LIFE-[0-9]{1,18}");
     private static final DateTimeFormatter DISPLAY = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH);
     private static final Set<String> POLICY_STATUSES = Set.of("Active", "Lapsed", "Cancelled", "Expired",
             "Pending Payment", "Grace", "Terminated");
@@ -73,10 +85,17 @@ public class MigrationService {
     private final EntityManager em;
     private final ReferenceNumbers references;
     private final CoverEpisodes episodes;
+    private final com.nsure.group.GroupSchemeService schemes;
+    private final com.nsure.group.MigratedMembers members;
+    private final String currency;
 
     public MigrationService(JdbcTemplate jdbc, PlatformSecurityContext security, EvidenceChain audit,
             PortfolioService portfolio, ObjectMapper mapper, EntityManager em, ReferenceNumbers references,
-            CoverEpisodes episodes) {
+            CoverEpisodes episodes, com.nsure.group.GroupSchemeService schemes, com.nsure.group.MigratedMembers members,
+            @org.springframework.beans.factory.annotation.Value("${nsure.insurer.currency:BWP}") String currency) {
+        this.schemes = schemes;
+        this.members = members;
+        this.currency = currency;
         this.jdbc = jdbc;
         this.security = security;
         this.audit = audit;
@@ -156,8 +175,15 @@ public class MigrationService {
         user("MIGRATE_DATA");
         Map<String, Object> b = find(ref);
         Map<String, Object> v = batchView(b);
-        v.put("rows", rows(jdbc.queryForList("select line_no, legacy_id, status, error, target_ref from mig_row where"
-                + " batch_id = ? order by line_no", col(b, "id"))));
+        v.put("rows", rows(jdbc.queryForList("select line_no, legacy_id, status, error, target_ref, amount, loaded_amount"
+                + " from mig_row where batch_id = ? order by line_no", col(b, "id"))));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rec = (Map<String, Object>) v.get("reconciliation");
+        Map<String, Object> totals = controlTotals(b);
+        rec.put("controlTotals", totals);
+        if (rec.get("balanced") != null && totals.get("balanced") != null) {
+            rec.put("balanced", Boolean.TRUE.equals(rec.get("balanced")) && Boolean.TRUE.equals(totals.get("balanced")));
+        }
         return v;
     }
 
@@ -191,6 +217,21 @@ public class MigrationService {
         if (rows.size() > MAX_ROWS) {
             throw new IllegalArgumentException("A batch holds at most " + MAX_ROWS + " rows; split the file.");
         }
+        String controlField = CONTROL_FIELD.get(type);
+        JsonNode control = body.path("control");
+        Integer declaredRows = control.hasNonNull("rowCount") ? control.get("rowCount").asInt() : null;
+        BigDecimal declaredTotal = null;
+        if (control.hasNonNull("total")) {
+            if (controlField == null) {
+                throw new InvalidFieldException("control.total", type.toLowerCase(Locale.ROOT)
+                        + " batches carry no money field; declare only control.rowCount.");
+            }
+            declaredTotal = signedMoney(control.get("total").asText());
+            if (declaredTotal == null) {
+                throw new InvalidFieldException("control.total", "control.total must be an amount like 1250.00.");
+            }
+        }
+        BigDecimal extractTotal = BigDecimal.ZERO.setScale(2);
         List<Object[]> staged = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         int valid = 0;
@@ -221,24 +262,35 @@ public class MigrationService {
             } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
                 throw new IllegalStateException(e);
             }
+            BigDecimal amount = controlAmount(type, row);
+            if (amount != null) {
+                extractTotal = extractTotal.add(amount);
+            }
             staged.add(new Object[] {line, legacyId.isEmpty() ? null : legacyId,
-                    payload.length() > 2000 ? payload.substring(0, 2000) : payload, status, error, target});
+                    payload.length() > 2000 ? payload.substring(0, 2000) : payload, status, error, target, amount});
         }
         String hash = sha256(rows.toString());
         Integer count = jdbc.queryForObject("select count(*) from mig_batch", Integer.class);
         String ref = String.format("MIG-%05d", (count == null ? 0 : count) + 1);
+        // A batch whose extract does not add up to its own control record is never loaded.
+        boolean controlBreak = (declaredRows != null && declaredRows != rows.size())
+                || (declaredTotal != null && declaredTotal.compareTo(extractTotal) != 0);
         jdbc.update("insert into mig_batch (record_ref, entity_type, source_system, external_batch_id, status, row_count,"
-                        + " valid_count, invalid_count, already_mapped_count, content_hash, staged_by, staged_at)"
-                        + " values (?, ?, ?, ?, 'STAGED', ?, ?, ?, ?, ?, ?, ?)", ref, type, system, externalBatchId,
-                rows.size(), valid, invalid, mapped, hash, user.getUsername(), LocalDateTime.now());
+                        + " valid_count, invalid_count, already_mapped_count, content_hash, staged_by, staged_at,"
+                        + " control_field, declared_row_count, declared_total, staged_total)"
+                        + " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", ref, type, system, externalBatchId,
+                controlBreak ? "CONTROL_BREAK" : "STAGED", rows.size(), valid, invalid, mapped, hash,
+                user.getUsername(), LocalDateTime.now(), controlField, declaredRows, declaredTotal,
+                controlField == null ? null : extractTotal);
         Long id = jdbc.queryForObject("select id from mig_batch where record_ref = ?", Long.class, ref);
         for (Object[] r : staged) {
-            jdbc.update("insert into mig_row (batch_id, line_no, legacy_id, payload, status, error, target_ref)"
-                    + " values (?, ?, ?, ?, ?, ?, ?)", id, r[0], r[1], r[2], r[3], r[4], r[5]);
+            jdbc.update("insert into mig_row (batch_id, line_no, legacy_id, payload, status, error, target_ref, amount)"
+                    + " values (?, ?, ?, ?, ?, ?, ?, ?)", id, r[0], r[1], r[2], r[3], r[4], r[5], r[6]);
         }
         audit.record(user.getUsername(), "Migration batch staged", "MigrationBatch", ref, system + " " + type + " "
                 + externalBatchId + ": " + rows.size() + " rows, " + valid + " to load, " + mapped + " already mapped, "
-                + invalid + " rejected");
+                + invalid + " rejected" + (controlBreak ? "; CONTROL BREAK: the extract does not match its declared"
+                + " control record" : ""));
         return batch(ref);
     }
 
@@ -247,6 +299,11 @@ public class MigrationService {
     public Map<String, Object> commit(String ref) {
         AppUser user = user("MIGRATE_DATA");
         Map<String, Object> b = find(ref);
+        if ("CONTROL_BREAK".equals(col(b, "status"))) {
+            throw new ConflictException(ref + " does not match its control record (row count or "
+                    + col(b, "control_field") + " total), so it cannot be committed. Correct the extract and stage it"
+                    + " again under a new batch id.");
+        }
         if (!"STAGED".equals(col(b, "status"))) {
             throw new ConflictException(ref + " is already " + String.valueOf(col(b, "status")).toLowerCase(Locale.ROOT)
                     + ".");
@@ -258,6 +315,7 @@ public class MigrationService {
         String type = (String) col(b, "entity_type");
         int loaded = 0;
         int skipped = 0;
+        BigDecimal loadedTotal = BigDecimal.ZERO.setScale(2);
         for (Map<String, Object> row : jdbc.queryForList("select id, legacy_id, payload, status from mig_row where"
                 + " batch_id = ? and status in ('VALID', 'ALREADY_MAPPED') order by line_no", col(b, "id"))) {
             String legacyId = (String) col(row, "legacy_id");
@@ -275,9 +333,16 @@ public class MigrationService {
                 throw new IllegalStateException(e);
             }
             create.remove("legacyId");
+            BigDecimal[] landed = new BigDecimal[1];
             String target = switch (type) {
                 case "POLICY" -> loadPolicy(system, create);
                 case "CLAIM" -> loadClaim(system, create);
+                case "POLICY_BALANCE" -> loadBalance(system, create, legacyId, ref, user.getUsername(), landed);
+                case "PREMIUM_SCHEDULE" -> loadInstalment(system, create, ref, user.getUsername(), landed);
+                case "COVER_HISTORY" -> loadCoverHistory(system, create, ref);
+                case "BENEFIT_COUNTER" -> loadCounter(system, create, ref, user.getUsername(), landed);
+                case "SCHEME" -> loadScheme(create, system, ref, user);
+                case "MEMBER" -> loadMember(system, create, ref, user.getUsername(), landed);
                 default -> {
                     user.validateHasPermissionTo("CREATE_CUSTOMER");
                     // A legacy identity number someone already holds is loaded and referred for duplicate review.
@@ -286,11 +351,19 @@ public class MigrationService {
                 }
             };
             record(system, type, legacyId, target, ref, user.getUsername());
-            jdbc.update("update mig_row set status = 'LOADED', target_ref = ? where id = ?", target, col(row, "id"));
+            if (landed[0] == null && CONTROL_FIELD.containsKey(type)) {
+                landed[0] = controlAmount(type, create);
+            }
+            jdbc.update("update mig_row set status = 'LOADED', target_ref = ?, loaded_amount = ? where id = ?", target,
+                    landed[0], col(row, "id"));
+            if (landed[0] != null) {
+                loadedTotal = loadedTotal.add(landed[0]);
+            }
             loaded++;
         }
         jdbc.update("update mig_batch set status = 'COMMITTED', loaded_count = ?, skipped_count = ?, committed_by = ?,"
-                + " committed_at = ? where record_ref = ?", loaded, skipped, user.getUsername(), LocalDateTime.now(), ref);
+                + " committed_at = ?, loaded_total = ? where record_ref = ?", loaded, skipped, user.getUsername(),
+                LocalDateTime.now(), CONTROL_FIELD.containsKey(type) ? loadedTotal : null, ref);
         audit.record(user.getUsername(), "Migration batch committed", "MigrationBatch", ref, loaded + " loaded, "
                 + skipped + " already present, " + col(b, "invalid_count") + " rejected");
         return batch(ref);
@@ -304,6 +377,12 @@ public class MigrationService {
         return switch (type) {
             case "POLICY" -> validatePolicy(system, row);
             case "CLAIM" -> validateClaim(system, row);
+            case "POLICY_BALANCE" -> validateBalance(system, row);
+            case "PREMIUM_SCHEDULE" -> validateInstalment(system, row);
+            case "COVER_HISTORY" -> validateCoverHistory(system, row);
+            case "BENEFIT_COUNTER" -> validateCounter(system, row);
+            case "SCHEME" -> validateScheme(row);
+            case "MEMBER" -> validateMember(system, row);
             default -> validateCustomer(row);
         };
     }
@@ -446,6 +525,362 @@ public class MigrationService {
         claim.setLodgedAt(LocalDateTime.now().withNano(0));
         em.persist(claim);
         return claim.getRef();
+    }
+
+    // ── NS-MIG-001: opening balances, premium schedules, cover history, benefit counters, schemes and members ──
+
+    private String validateBalance(String system, JsonNode row) {
+        String policy = policyOf(system, row);
+        if (policy == null) {
+            return "policyRef or a mapped policyLegacyId is required";
+        }
+        if (row.path("paidToDate").asText("").isBlank()) {
+            return "paidToDate is required";
+        }
+        String dated = date(row, "paidToDate");
+        if (dated != null) {
+            return dated;
+        }
+        for (String field : List.of("arrearsAmount", "suspenseAmount")) {
+            if (!row.path(field).asText("").isBlank() && money(row, field) == null) {
+                return field + " must be an amount of zero or more";
+            }
+        }
+        Integer existing = jdbc.queryForObject("select count(*) from mig_opening_balance where policy_ref = ?",
+                Integer.class, policy);
+        return existing != null && existing > 0 ? "policy " + policy + " already has a migrated opening balance" : null;
+    }
+
+    private String validateInstalment(String system, JsonNode row) {
+        String policy = policyOf(system, row);
+        if (policy == null) {
+            return "policyRef or a mapped policyLegacyId is required";
+        }
+        for (String field : List.of("periodStart", "periodEnd")) {
+            if (row.path(field).asText("").isBlank()) {
+                return field + " is required";
+            }
+            String dated = date(row, field);
+            if (dated != null) {
+                return dated;
+            }
+        }
+        String due = date(row, "dueDate");
+        if (due != null) {
+            return due;
+        }
+        LocalDate start = LocalDate.parse(row.path("periodStart").asText().trim());
+        if (LocalDate.parse(row.path("periodEnd").asText().trim()).isBefore(start)) {
+            return "periodEnd is before periodStart";
+        }
+        if (money(row, "amount") == null) {
+            return "amount is required";
+        }
+        String status = row.path("status").asText("DUE").trim().toUpperCase(Locale.ROOT);
+        if (!INSTALMENT_STATUSES.contains(status)) {
+            return "status must be one of " + String.join(", ", INSTALMENT_STATUSES);
+        }
+        Integer existing = jdbc.queryForObject("select count(*) from bil_instalment where policy_ref = ? and"
+                + " period_start = ?", Integer.class, policy, java.sql.Date.valueOf(start));
+        return existing != null && existing > 0 ? "policy " + policy + " already has an instalment from " + start : null;
+    }
+
+    private String validateCoverHistory(String system, JsonNode row) {
+        if (policyOf(system, row) == null) {
+            return "policyRef or a mapped policyLegacyId is required";
+        }
+        String cover = row.path("coverStatus").asText("").trim().toUpperCase(Locale.ROOT);
+        if (!Set.of("IN_COVER", "NO_COVER").contains(cover)) {
+            return "coverStatus must be IN_COVER or NO_COVER";
+        }
+        String contract = row.path("contractStatus").asText("").trim();
+        if (contract.isEmpty() || contract.length() > 40) {
+            return "contractStatus is required (up to 40 characters)";
+        }
+        if (row.path("startedOn").asText("").isBlank()) {
+            return "startedOn is required";
+        }
+        String dated = date(row, "startedOn");
+        if (dated == null) {
+            dated = date(row, "endedOn");
+        }
+        if (dated != null) {
+            return dated;
+        }
+        if (!row.path("endedOn").asText("").isBlank() && LocalDate.parse(row.path("endedOn").asText().trim())
+                .isBefore(LocalDate.parse(row.path("startedOn").asText().trim()))) {
+            return "endedOn is before startedOn";
+        }
+        if (row.path("benefitCode").asText("").length() > 40 || row.path("reason").asText("").length() > 200) {
+            return "benefitCode is at most 40 characters and reason at most 200";
+        }
+        return null;
+    }
+
+    private String validateCounter(String system, JsonNode row) {
+        if (policyOf(system, row) == null) {
+            return "policyRef or a mapped policyLegacyId is required";
+        }
+        String life = row.path("lifeKey").asText("PRINCIPAL").trim().toUpperCase(Locale.ROOT);
+        if (!LIFE_KEY.matcher(life.isEmpty() ? "PRINCIPAL" : life).matches()) {
+            return "lifeKey must be PRINCIPAL or LIFE-<person id>";
+        }
+        BigDecimal used = money(row, "usedAmount");
+        return used == null || used.signum() == 0 ? "usedAmount must be an amount above zero" : null;
+    }
+
+    private String validateScheme(JsonNode row) {
+        for (String field : List.of("name", "sector", "inceptionDate", "renewalDate")) {
+            if (row.path(field).asText("").isBlank()) {
+                return field + " is required";
+            }
+        }
+        String dated = date(row, "inceptionDate");
+        if (dated == null) {
+            dated = date(row, "renewalDate");
+        }
+        if (dated != null) {
+            return dated;
+        }
+        if (!LocalDate.parse(row.path("renewalDate").asText().trim())
+                .isAfter(LocalDate.parse(row.path("inceptionDate").asText().trim()))) {
+            return "renewalDate must be after inceptionDate";
+        }
+        JsonNode categories = row.path("categories");
+        if (!categories.isArray() || categories.isEmpty()) {
+            return "categories: at least one benefit category is required";
+        }
+        for (JsonNode c : categories) {
+            for (String field : List.of("code", "name", "benefitBasis", "ratePerMille", "freeCoverLimit")) {
+                if (c.path(field).asText("").isBlank()) {
+                    return "every category needs " + field;
+                }
+            }
+        }
+        Integer same = jdbc.queryForObject("select count(*) from ins_scheme where lower(name) = ?", Integer.class,
+                row.path("name").asText().trim().toLowerCase(Locale.ROOT));
+        return same != null && same > 0 ? "a scheme named " + row.path("name").asText().trim() + " already exists" : null;
+    }
+
+    private String validateMember(String system, JsonNode row) {
+        String scheme = schemeOf(system, row);
+        if (scheme == null) {
+            return "schemeRef or a mapped schemeLegacyId is required";
+        }
+        for (String field : List.of("categoryCode", "memberKey", "firstName", "lastName", "dateOfBirth", "joinDate")) {
+            if (row.path(field).asText("").isBlank()) {
+                return field + " is required";
+            }
+        }
+        if (row.path("memberKey").asText().trim().length() > 40) {
+            return "memberKey is longer than 40 characters";
+        }
+        String dated = date(row, "dateOfBirth");
+        if (dated == null) {
+            dated = date(row, "joinDate");
+        }
+        if (dated != null) {
+            return dated;
+        }
+        for (String field : List.of("salary", "coverAmount")) {
+            if (!row.path(field).asText("").isBlank() && money(row, field) == null) {
+                return field + " must be an amount of zero or more";
+            }
+        }
+        return members.problem(scheme, row.path("categoryCode").asText().trim(), row.path("memberKey").asText().trim());
+    }
+
+    /** The row's amount on the batch's control field, or null when the type has none or the row gives none. */
+    private static BigDecimal controlAmount(String type, JsonNode row) {
+        return switch (type) {
+            case "POLICY" -> money(row, "premium");
+            case "CLAIM", "PREMIUM_SCHEDULE" -> money(row, "amount");
+            case "MEMBER" -> money(row, "coverAmount");
+            case "BENEFIT_COUNTER" -> money(row, "usedAmount");
+            case "POLICY_BALANCE" -> {
+                BigDecimal arrears = money(row, "arrearsAmount");
+                BigDecimal suspense = money(row, "suspenseAmount");
+                yield (arrears == null ? BigDecimal.ZERO.setScale(2) : arrears)
+                        .add(suspense == null ? BigDecimal.ZERO.setScale(2) : suspense);
+            }
+            default -> null;
+        };
+    }
+
+    private static BigDecimal signedMoney(String raw) {
+        String v = raw == null ? "" : raw.trim();
+        if (!v.matches("-?\\d+(\\.\\d{1,2})?")) {
+            return null;
+        }
+        return new BigDecimal(v).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** Declared, extract and loaded totals and whether they balance, from the rows by outcome. */
+    private Map<String, Object> controlTotals(Map<String, Object> b) {
+        String field = (String) col(b, "control_field");
+        Map<String, Object> c = new LinkedHashMap<>();
+        c.put("field", field);
+        c.put("declaredRowCount", col(b, "declared_row_count"));
+        c.put("sourceRowCount", col(b, "row_count"));
+        if (col(b, "declared_row_count") != null) {
+            c.put("rowCountMatches", ((Number) col(b, "declared_row_count")).intValue()
+                    == ((Number) col(b, "row_count")).intValue());
+        }
+        if (field == null) {
+            c.put("balanced", c.get("rowCountMatches"));
+            return c;
+        }
+        Object id = col(b, "id");
+        BigDecimal extract = sum("select sum(amount) from mig_row where batch_id = ?", id);
+        BigDecimal rejected = sum("select sum(amount) from mig_row where batch_id = ? and status = 'INVALID'", id);
+        BigDecimal skipped = sum("select sum(amount) from mig_row where batch_id = ? and status in ('SKIPPED_EXISTING',"
+                + " 'ALREADY_MAPPED')", id);
+        BigDecimal loadedRows = sum("select sum(amount) from mig_row where batch_id = ? and status = 'LOADED'", id);
+        BigDecimal declared = (BigDecimal) col(b, "declared_total");
+        c.put("declaredTotal", declared);
+        c.put("extractTotal", extract);
+        c.put("extractMatchesDeclared", declared == null ? null : declared.compareTo(extract) == 0);
+        c.put("rejectedTotal", rejected);
+        Object loaded = col(b, "loaded_total");
+        if ("COMMITTED".equals(col(b, "status")) && loaded != null) {
+            BigDecimal landed = (BigDecimal) loaded;
+            c.put("loadedRowsTotal", loadedRows);
+            c.put("skippedTotal", skipped);
+            c.put("loadedTotal", landed);
+            c.put("loadedDifference", landed.subtract(loadedRows));
+            boolean adds = extract.compareTo(loadedRows.add(skipped).add(rejected)) == 0;
+            c.put("balanced", adds && landed.compareTo(loadedRows) == 0
+                    && !Boolean.FALSE.equals(c.get("extractMatchesDeclared"))
+                    && !Boolean.FALSE.equals(c.get("rowCountMatches")));
+        } else {
+            BigDecimal wouldLoad = sum("select sum(amount) from mig_row where batch_id = ? and status = 'VALID'", id);
+            c.put("wouldLoadTotal", wouldLoad);
+            c.put("balanced", !Boolean.FALSE.equals(c.get("extractMatchesDeclared"))
+                    && !Boolean.FALSE.equals(c.get("rowCountMatches")) ? null : false);
+        }
+        return c;
+    }
+
+    private BigDecimal sum(String sql, Object id) {
+        BigDecimal v = jdbc.queryForObject(sql, BigDecimal.class, id);
+        return (v == null ? BigDecimal.ZERO : v).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private InsurancePolicy policyEntity(String ref) {
+        return em.createQuery("select p from InsurancePolicy p where p.ref = :ref", InsurancePolicy.class)
+                .setParameter("ref", ref).getSingleResult();
+    }
+
+    /** The legacy paid-to position: next premium due the day after paid-to, arrears and suspense kept as opened. */
+    private String loadBalance(String system, ObjectNode row, String legacyId, String batchRef, String actor,
+            BigDecimal[] landed) {
+        InsurancePolicy policy = policyEntity(policyOf(system, row));
+        LocalDate paidTo = LocalDate.parse(row.path("paidToDate").asText().trim());
+        BigDecimal arrears = money(row, "arrearsAmount");
+        BigDecimal suspense = money(row, "suspenseAmount");
+        arrears = arrears == null ? BigDecimal.ZERO.setScale(2) : arrears;
+        suspense = suspense == null ? BigDecimal.ZERO.setScale(2) : suspense;
+        jdbc.update("insert into mig_opening_balance (policy_ref, paid_to_date, arrears_amount, suspense_amount,"
+                + " batch_ref, legacy_id, loaded_by, loaded_at) values (?, ?, ?, ?, ?, ?, ?, ?)", policy.getRef(),
+                java.sql.Date.valueOf(paidTo), arrears, suspense, batchRef, legacyId, actor, LocalDateTime.now());
+        policy.setNextPremiumDue(paidTo.plusDays(1));
+        landed[0] = arrears.add(suspense);
+        return policy.getRef();
+    }
+
+    /** A historical or due instalment; a PAID one carries a MIGRATION allocation for its amount. */
+    private String loadInstalment(String system, ObjectNode row, String batchRef, String actor, BigDecimal[] landed) {
+        InsurancePolicy policy = policyEntity(policyOf(system, row));
+        LocalDate start = LocalDate.parse(row.path("periodStart").asText().trim());
+        LocalDate end = LocalDate.parse(row.path("periodEnd").asText().trim());
+        LocalDate due = row.path("dueDate").asText("").isBlank() ? start
+                : LocalDate.parse(row.path("dueDate").asText().trim());
+        BigDecimal amount = money(row, "amount");
+        String status = row.path("status").asText("DUE").trim().toUpperCase(Locale.ROOT);
+        String ref = references.next("BIL-", 6, () -> 0L);
+        jdbc.update("insert into bil_instalment (record_ref, policy_ref, customer_ref, period_start, period_end, due_date,"
+                + " billed_amount, currency, purpose, status, row_version, created_by, created_at) values (?, ?, ?, ?, ?,"
+                + " ?, ?, ?, 'MIGRATED', ?, 0, ?, ?)", ref, policy.getRef(), policy.getCustomerRef(),
+                java.sql.Date.valueOf(start), java.sql.Date.valueOf(end), java.sql.Date.valueOf(due), amount, currency,
+                status, actor, LocalDateTime.now());
+        if ("PAID".equals(status)) {
+            Long id = jdbc.queryForObject("select id from bil_instalment where record_ref = ?", Long.class, ref);
+            jdbc.update("insert into bil_allocation (record_ref, instalment_id, policy_ref, source_type, source_ref, amount,"
+                    + " allocated_by, allocated_at) values (?, ?, ?, 'MIGRATION', ?, ?, ?, ?)",
+                    references.next("ALC-", 6, () -> 0L), id, policy.getRef(), batchRef, amount, actor,
+                    LocalDateTime.now());
+        }
+        landed[0] = amount;
+        return ref;
+    }
+
+    private String loadCoverHistory(String system, ObjectNode row, String batchRef) {
+        String policy = policyOf(system, row);
+        String reason = row.path("reason").asText("").trim();
+        jdbc.update("insert into pol_cover_episode (policy_ref, life_ref, benefit_code, cover_status, contract_status,"
+                + " started_on, ended_on, reason, recorded_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)", policy,
+                blankToNull(row.path("lifeRef").asText("")), blankToNull(row.path("benefitCode").asText("")),
+                row.path("coverStatus").asText().trim().toUpperCase(Locale.ROOT), row.path("contractStatus").asText().trim(),
+                java.sql.Date.valueOf(LocalDate.parse(row.path("startedOn").asText().trim())),
+                row.path("endedOn").asText("").isBlank() ? null
+                        : java.sql.Date.valueOf(LocalDate.parse(row.path("endedOn").asText().trim())),
+                (reason.isEmpty() ? "Migrated cover history" : reason) + " (" + batchRef + ")", LocalDateTime.now());
+        return policy;
+    }
+
+    /** Benefit already used in the legacy system counts against the policy's limits from now on. */
+    private String loadCounter(String system, ObjectNode row, String batchRef, String actor, BigDecimal[] landed) {
+        String policy = policyOf(system, row);
+        String life = row.path("lifeKey").asText("").trim().toUpperCase(Locale.ROOT);
+        BigDecimal used = money(row, "usedAmount");
+        jdbc.update("insert into clm_limit_entry (policy_ref, life_key, claim_ref, entry, amount, created_by, created_at)"
+                + " values (?, ?, ?, 'CONSUMED', ?, ?, ?)", policy, life.isEmpty() ? "PRINCIPAL" : life, batchRef, used,
+                actor, LocalDateTime.now());
+        landed[0] = used;
+        return policy;
+    }
+
+    /** Set up through the scheme service (every rule applies), its categories added, then put in force as migrated. */
+    private String loadScheme(ObjectNode row, String system, String batchRef, AppUser user) {
+        ObjectNode setup = mapper.createObjectNode();
+        for (String field : List.of("name", "sector", "inceptionDate", "renewalDate", "billingFrequency")) {
+            if (row.hasNonNull(field)) {
+                setup.set(field, row.get(field));
+            }
+        }
+        String ref = schemes.createScheme(setup).scheme().ref();
+        for (JsonNode category : row.path("categories")) {
+            schemes.addCategory(ref, category);
+        }
+        com.nsure.portfolio.GroupScheme scheme = schemes.lockScheme(ref);
+        scheme.activate(null, null, 0, "Migrated in force from " + system + " (" + batchRef + ")", user.getUsername());
+        return ref;
+    }
+
+    private String loadMember(String system, ObjectNode row, String batchRef, String actor, BigDecimal[] landed) {
+        com.nsure.group.MigratedMembers.Loaded member = members.load(schemeOf(system, row),
+                row.path("categoryCode").asText().trim(), row.path("memberKey").asText().trim(),
+                row.path("firstName").asText().trim(), row.path("lastName").asText().trim(),
+                LocalDate.parse(row.path("dateOfBirth").asText().trim()), money(row, "salary"),
+                LocalDate.parse(row.path("joinDate").asText().trim()), row.path("underwritten").asBoolean(true), system,
+                batchRef, actor);
+        // The cover the category formula gives is what landed; a legacy cover that differs shows as a break.
+        landed[0] = member.acceptedCover();
+        return "MEM-" + member.memberId();
+    }
+
+    private String schemeOf(String system, JsonNode row) {
+        String ref = row.path("schemeRef").asText("").trim();
+        if (!ref.isEmpty()) {
+            Integer n = jdbc.queryForObject("select count(*) from ins_scheme where record_ref = ?", Integer.class, ref);
+            return n != null && n > 0 ? ref : null;
+        }
+        String legacy = row.path("schemeLegacyId").asText("").trim();
+        return legacy.isEmpty() ? null : mapped(system, "SCHEME", legacy);
+    }
+
+    private static String blankToNull(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
     }
 
     /** The Nsure customer a policy row names, or null when it names neither a reference nor a mapped legacy id. */

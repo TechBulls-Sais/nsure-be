@@ -397,6 +397,49 @@ public class CollectionsService {
         return new CollectionsViews.BillingRunView(issued.size(), issued);
     }
 
+    /** One committed chunk of the scheduled billing run: policies read, instalments issued, their total, last policy. */
+    public record BillingChunk(int read, List<String> issued, BigDecimal billed, String lastPolicyRef) {
+    }
+
+    /**
+     * NS-OPS-001: the next {@code size} candidate policies after {@code afterRef} (in reference order), billed in one
+     * transaction. The scheduled run calls it chunk by chunk and checkpoints the last policy of each, so a crash keeps
+     * the chunks already committed and the restart resumes after them; each instalment is still issued once.
+     */
+    @Transactional
+    public BillingChunk billingChunk(LocalDate asOf, String actor, String afterRef, int size) {
+        LocalDate horizon = asOf.plusDays(billingLeadDays);
+        List<InsurancePolicy> candidates = em.createQuery("select p from InsurancePolicy p where p.status in :statuses"
+                        + " and p.nextPremiumDue is not null and p.nextPremiumDue <= :horizon and p.ref > :after"
+                        + " order by p.ref", InsurancePolicy.class)
+                .setParameter("statuses", Set.of(PolicyWorkflow.ACTIVE, PolicyWorkflow.GRACE,
+                        PolicyWorkflow.ACTIVE_NO_COVER))
+                .setParameter("horizon", horizon)
+                .setParameter("after", afterRef == null ? "" : afterRef)
+                .setMaxResults(Math.max(1, size))
+                .getResultList();
+        List<String> issued = new ArrayList<>();
+        BigDecimal billed = BigDecimal.ZERO.setScale(2);
+        for (InsurancePolicy policy : candidates) {
+            LocalDate start = policy.getNextPremiumDue();
+            Long existing = em.createQuery("select count(i) from Instalment i where i.policyRef = :ref"
+                    + " and i.periodStart = :start", Long.class)
+                    .setParameter("ref", policy.getRef()).setParameter("start", start).getSingleResult();
+            if (existing > 0) {
+                continue;
+            }
+            int months = Math.max(1, policies.months(policy));
+            Instalment instalment = billing.instalmentFor(policy, start, start.plusMonths(months).minusDays(1),
+                    "RENEWAL", actor);
+            issued.add(instalment.getRef());
+            if (instalment.getBilledAmount() != null) {
+                billed = billed.add(instalment.getBilledAmount());
+            }
+        }
+        return new BillingChunk(candidates.size(), issued, billed,
+                candidates.isEmpty() ? null : candidates.get(candidates.size() - 1).getRef());
+    }
+
     @Transactional
     public CollectionsViews.BillingRunView billingRunNow() {
         AppUser user = security.authenticatedUser();

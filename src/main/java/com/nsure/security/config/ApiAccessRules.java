@@ -704,6 +704,20 @@ public final class ApiAccessRules {
             rule(GET, "/ops/jobs", anyOf("READ_INTEGRATION")),
             rule(GET, "/ops/jobs/runs", anyOf("READ_INTEGRATION")),
             rule(POST, "/ops/jobs/*/run", anyOf("MANAGE_INTEGRATION")),
+            // NS-NFR-007: operational alert rules, alerts and backup reports; acknowledging also by the rule's notify
+            // permission (checked in OpsAlertService).
+            rule(GET, "/ops/alerts", anyOf("READ_INTEGRATION")),
+            rule(POST, "/ops/alerts/check", anyOf("MANAGE_INTEGRATION")),
+            rule(PUT, "/ops/alerts/rules/*", anyOf("MANAGE_INTEGRATION")),
+            rule(POST, "/ops/alerts/*/acknowledge", anyOf("READ_INTEGRATION", "MANAGE_FINANCE")),
+            // NS-REL-001: feature flags; NS-NFR-009: the insurer exit export.
+            rule(GET, "/me/features", authenticated()),
+            rule(GET, "/admin/feature-flags", anyOf("READ_CONFIG")),
+            rule(PUT, "/admin/feature-flags/*", anyOf("MANAGE_CONFIG")),
+            rule(GET, "/platform/exit-exports", anyOf("EXPORT_INSURER_DATA")),
+            rule(POST, "/platform/exit-export", anyOf("EXPORT_INSURER_DATA")),
+            // NS-SH09B-006: an inbound message's attachments and their quarantine state.
+            rule(GET, "/communications/inbound/*/attachments", anyOf("READ_COMMUNICATION")),
             rule(GET, "/ops/documents/encryption", anyOf("MANAGE_CONFIG")),
             rule(POST, "/ops/documents/re-encrypt", anyOf("MANAGE_CONFIG")),
             rule(GET, "/ops/documents/disposals", anyOf("READ_POLICY", "READ_CLAIM", "MANAGE_CONFIG")),

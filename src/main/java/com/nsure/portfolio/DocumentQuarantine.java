@@ -42,9 +42,16 @@ public class DocumentQuarantine {
     public static final String SERVICE_CASE = "SERVICE_CASE";
     /** Evidence an agent uploaded against an underwriting request (owner_id is the evidence row's id). */
     public static final String APPLICATION = "APPLICATION";
+    /**
+     * An attachment on an inbound Email/WhatsApp message whose sender is not verified yet (owner_id is the message's
+     * id). It cannot be released until the sender is verified and the message linked to a case, when it moves to that
+     * case as SERVICE_CASE evidence (NS-SH09B-006).
+     */
+    public static final String INBOUND = "INBOUND";
     /** The read permission of each kind's owning record: a reviewer must hold it as well as RELEASE_DOCUMENT. */
     private static final java.util.Map<String, String> READ = java.util.Map.of(CLAIM, "READ_CLAIM", IDENTITY,
-            "READ_CUSTOMER", SERVICE_CASE, "READ_SERVICE_CASE", APPLICATION, "READ_UNDERWRITING");
+            "READ_CUSTOMER", SERVICE_CASE, "READ_SERVICE_CASE", APPLICATION, "READ_UNDERWRITING", INBOUND,
+            "READ_COMMUNICATION");
     private static final String EICAR = "EICAR-STANDARD-ANTIVIRUS-TEST-FILE";
     /**
      * Until an installation connects a real scanner: a simulated check that only recognises the EICAR anti-virus test
@@ -149,13 +156,14 @@ public class DocumentQuarantine {
      */
     public QuarantinedUpload receiveEvidence(String kind, Long ownerId, String ownerRef, String ownerName,
             DocumentIntake.Upload file, String documentType, String uploadedBy, String channel) {
-        if (!IDENTITY.equals(kind) && !SERVICE_CASE.equals(kind) && !APPLICATION.equals(kind)) {
+        if (!IDENTITY.equals(kind) && !SERVICE_CASE.equals(kind) && !APPLICATION.equals(kind) && !INBOUND.equals(kind)) {
             throw new IllegalArgumentException("Unknown evidence owner " + kind);
         }
         UploadScanner scanner = scanner();
         UploadScanner.Verdict verdict = scanner == null ? UploadScanner.NO_SCANNER
                 : verdict(scanner, file.fileName(), file.bytes());
-        String folder = IDENTITY.equals(kind) ? "identity/" : APPLICATION.equals(kind) ? "applications/" : "cases/";
+        String folder = IDENTITY.equals(kind) ? "identity/" : APPLICATION.equals(kind) ? "applications/"
+                : INBOUND.equals(kind) ? "inbound/" : "cases/";
         String storagePath = files.write(folder + ownerRef, file.extension(), file.bytes());
         QuarantinedUpload upload = new QuarantinedUpload(kind, ownerId, ownerRef, documentType, file.fileName(),
                 file.contentType(), file.bytes().length, storagePath, DocumentCustody.sha256(file.bytes()), uploadedBy,
@@ -260,8 +268,19 @@ public class DocumentQuarantine {
         return names.isEmpty() ? "" : names.get(0);
     }
 
+    /**
+     * NS-SH09B-006: once an inbound message's sender is verified and it is linked to a case, its attachments still
+     * held in quarantine become that case's pending evidence (refused ones stay refused on the message).
+     */
+    public int moveInboundToCase(Long inboundId, Long caseId, String caseRef) {
+        return jdbc.update("update doc_quarantine set owner_kind = ?, owner_id = ?, owner_ref = ? where owner_kind = ?"
+                + " and owner_id = ? and status = ?", SERVICE_CASE, caseId, caseRef, INBOUND, inboundId,
+                QuarantinedUpload.PENDING);
+    }
+
     private static String label(String kind) {
-        return IDENTITY.equals(kind) ? "Customer" : SERVICE_CASE.equals(kind) ? "Service case"
+        return INBOUND.equals(kind) ? "Inbound message" : IDENTITY.equals(kind) ? "Customer"
+                : SERVICE_CASE.equals(kind) ? "Service case"
                 : APPLICATION.equals(kind) ? "Application" : "Claim";
     }
 
@@ -332,6 +351,10 @@ public class DocumentQuarantine {
         String note = reason(body, "note", "Say what you checked before releasing the file (5 to 500 characters).");
         QuarantinedUpload upload = pending(id, user);
         mayRead(user, upload);
+        if (INBOUND.equals(upload.getOwnerKind())) {
+            throw new ConflictException("This attachment came with a message from an unverified sender. Verify the"
+                    + " sender and link the message to a case first; the attachment then moves to that case.");
+        }
         if (!CLAIM.equals(upload.getOwnerKind())) {
             custody.verify(upload.getSha256(), upload.getStoragePath(), "upload " + id);
             fileEvidence(upload, user.getUsername(), note);

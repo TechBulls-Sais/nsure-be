@@ -30,6 +30,7 @@ public class ServicingJobs {
         if (linked.created() > 0) {
             LOG.info("servicing: {} insured life/lives linked to parties", linked.created());
         }
+        com.nsure.ops.jobs.JobContext.processed((long) reviews.created() + benefits.created() + ended.created());
         if (ended.created() > 0) {
             LOG.info("servicing: cover ended at term on {}", ended.refs());
         }

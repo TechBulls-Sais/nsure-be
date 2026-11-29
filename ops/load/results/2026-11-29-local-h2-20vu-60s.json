@@ -1,0 +1,159 @@
+{
+  "profile": "smoke",
+  "settings": {
+    "vus": 20,
+    "durationSeconds": 60,
+    "rampSeconds": 5,
+    "thinkMs": [
+      300,
+      900
+    ],
+    "note": "Harness check on a laptop; not capacity evidence."
+  },
+  "base": "http://127.0.0.1:18096",
+  "startedAt": "2026-11-29T20:50:22.167Z",
+  "seconds": 61,
+  "throughputPerSecond": 57.5,
+  "thresholds": {
+    "p95Ms": 3000,
+    "errorRate": 0.01,
+    "note": "NS-NFR-002: p95 <= 3 s for interactive calls at the agreed load; errors below 1 %."
+  },
+  "overall": {
+    "count": 3495,
+    "errors": 519,
+    "errorRate": 0.14849785407725322,
+    "p50": 4,
+    "p95": 18,
+    "p99": 38,
+    "max": 85
+  },
+  "steps": {
+    "sign-in": {
+      "count": 7,
+      "errors": 0,
+      "errorRate": 0,
+      "p50": 85,
+      "p95": 121,
+      "p99": 121,
+      "max": 121
+    },
+    "staff.overview/me": {
+      "count": 401,
+      "errors": 17,
+      "errorRate": 0.04239401496259352,
+      "p50": 3,
+      "p95": 13,
+      "p99": 36,
+      "max": 53
+    },
+    "staff.overview/alerts": {
+      "count": 401,
+      "errors": 18,
+      "errorRate": 0.04488778054862843,
+      "p50": 2,
+      "p95": 14,
+      "p99": 39,
+      "max": 51
+    },
+    "staff.overview/work-queue": {
+      "count": 401,
+      "errors": 19,
+      "errorRate": 0.04738154613466334,
+      "p50": 3,
+      "p95": 15,
+      "p99": 50,
+      "max": 76
+    },
+    "customer.portal/shop": {
+      "count": 454,
+      "errors": 152,
+      "errorRate": 0.33480176211453744,
+      "p50": 7,
+      "p95": 23,
+      "p99": 43,
+      "max": 85
+    },
+    "customer.portal/features": {
+      "count": 454,
+      "errors": 157,
+      "errorRate": 0.3458149779735683,
+      "p50": 2,
+      "p95": 11,
+      "p99": 25,
+      "max": 56
+    },
+    "staff.claims/claims": {
+      "count": 313,
+      "errors": 25,
+      "errorRate": 0.07987220447284345,
+      "p50": 4,
+      "p95": 20,
+      "p99": 45,
+      "max": 53
+    },
+    "staff.customer-search/customers": {
+      "count": 358,
+      "errors": 38,
+      "errorRate": 0.10614525139664804,
+      "p50": 4,
+      "p95": 13,
+      "p99": 30,
+      "max": 50
+    },
+    "staff.customer-search/policies": {
+      "count": 358,
+      "errors": 40,
+      "errorRate": 0.11173184357541899,
+      "p50": 4,
+      "p95": 14,
+      "p99": 32,
+      "max": 62
+    },
+    "staff.quote/calculation-test": {
+      "count": 267,
+      "errors": 45,
+      "errorRate": 0.16853932584269662,
+      "p50": 6,
+      "p95": 20,
+      "p99": 50,
+      "max": 68
+    },
+    "staff.reports/management-report": {
+      "count": 88,
+      "errors": 8,
+      "errorRate": 0.09090909090909091,
+      "p50": 10,
+      "p95": 33,
+      "p99": 49,
+      "max": 49
+    }
+  },
+  "perMinute": [
+    {
+      "minute": 0,
+      "count": 3495,
+      "errors": 519,
+      "errorRate": 0.14849785407725322,
+      "p50": 4,
+      "p95": 18,
+      "p99": 38,
+      "max": 85,
+      "perSecond": 58.3
+    }
+  ],
+  "heap": {
+    "samples": 10,
+    "firstMb": 159,
+    "lastMb": 194,
+    "maxMb": 216
+  },
+  "statuses": {
+    "200": 2976,
+    "429": 519
+  },
+  "passed": false,
+  "breaches": [
+    "error rate 14.85 % > 1 %"
+  ]
+}

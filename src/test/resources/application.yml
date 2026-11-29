@@ -34,6 +34,11 @@ nsure:
     require-expected-version: false
   documents:
     dir: target/test-documents
+  # NS-OPS-001: most tests run scheduled jobs on their own, outside the daily chain; OpsGapClosureApiTest switches the
+  # chain's predecessor and posted-input checks on.
+  jobs:
+    chain:
+      enforce: false
   # Tests run the outbox dispatcher explicitly (POST /integration/outbox/dispatch), never on the timer.
   integration:
     dispatch-delay-ms: 3600000

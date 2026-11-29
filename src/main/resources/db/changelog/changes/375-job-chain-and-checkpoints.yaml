@@ -1,0 +1,65 @@
+databaseChangeLog:
+  - changeSet:
+      id: 375-job-chain-and-checkpoints
+      author: nsure
+      comment: >
+        NS-OPS-001: the daily job chain (each step's predecessors and input cut-off time), per-run counts, control
+        total, input cut-off and checkpoint, and a checkpoint row per job and business date so a failed run resumes
+        after the last committed chunk instead of starting again.
+      changes:
+        - createTable:
+            tableName: ops_job_chain
+            columns:
+              - column: {name: job_name, type: varchar(120), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: chain_name, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: step_no, type: int, constraints: {nullable: false}}
+              - column: {name: depends_on, type: varchar(500)}
+              - column: {name: cutoff_time, type: varchar(5), constraints: {nullable: false}}
+              - column: {name: requires_posted_input, type: boolean, defaultValueBoolean: false, constraints: {nullable: false}}
+              - column: {name: description, type: varchar(300), constraints: {nullable: false}}
+        - addColumn:
+            tableName: ops_job_run
+            columns:
+              - column: {name: chain_name, type: varchar(40)}
+              - column: {name: input_cutoff, type: timestamp(6)}
+              - column: {name: records_read, type: bigint}
+              - column: {name: records_processed, type: bigint}
+              - column: {name: records_failed, type: bigint}
+              - column: {name: control_total, type: 'decimal(19,2)'}
+              - column: {name: resumed_after, type: varchar(80)}
+              - column: {name: last_checkpoint, type: varchar(80)}
+        - createTable:
+            tableName: ops_job_checkpoint
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: job_name, type: varchar(120), constraints: {nullable: false}}
+              - column: {name: as_of, type: date, constraints: {nullable: false}}
+              - column: {name: run_ref, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: checkpoint_key, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: records_processed, type: bigint, constraints: {nullable: false}}
+              - column: {name: control_total, type: 'decimal(19,2)', constraints: {nullable: false}}
+              - column: {name: updated_at, type: timestamp(6), constraints: {nullable: false}}
+        - addUniqueConstraint:
+            tableName: ops_job_checkpoint
+            columnNames: job_name, as_of
+            constraintName: uk_ops_job_checkpoint
+        - sql:
+            sql: |
+              INSERT INTO ops_job_chain (job_name, chain_name, step_no, depends_on, cutoff_time, requires_posted_input, description)
+              VALUES ('WorkflowJobs.lapsePolicies', 'DAILY', 1, NULL, '00:00', TRUE,
+                'Lapse sweep: premiums overdue past grace. Starts once the previous day''s finance events are posted.');
+              INSERT INTO ops_job_chain (job_name, chain_name, step_no, depends_on, cutoff_time, requires_posted_input, description)
+              VALUES ('CollectionsController.scheduledBillingRun', 'DAILY', 2, 'WorkflowJobs.lapsePolicies', '00:00', FALSE,
+                'Billing run: instalments due within the lead time, in checkpointed chunks, after the lapse sweep.');
+              INSERT INTO ops_job_chain (job_name, chain_name, step_no, depends_on, cutoff_time, requires_posted_input, description)
+              VALUES ('ServicingJobs.daily', 'DAILY', 3, 'CollectionsController.scheduledBillingRun', '00:00', FALSE,
+                'Servicing: contractual benefits, reviews and age reviews on the billed position.');
+              INSERT INTO ops_job_chain (job_name, chain_name, step_no, depends_on, cutoff_time, requires_posted_input, description)
+              VALUES ('CreditJobs.endExpiredTerms', 'DAILY', 4, 'ServicingJobs.daily', '00:00', FALSE,
+                'Credit life: cover ends where the loan term has run out.');
+              INSERT INTO ops_job_chain (job_name, chain_name, step_no, depends_on, cutoff_time, requires_posted_input, description)
+              VALUES ('ReportCatalogue.runScheduled', 'DAILY', 5, 'CollectionsController.scheduledBillingRun,CreditJobs.endExpiredTerms', '00:00', FALSE,
+                'Scheduled reports, on the day''s closed position.');
+              INSERT INTO ops_job_chain (job_name, chain_name, step_no, depends_on, cutoff_time, requires_posted_input, description)
+              VALUES ('PremiumReminders.scheduled', 'DAILY', 6, 'CollectionsController.scheduledBillingRun', '00:00', FALSE,
+                'Premium reminders, only once the billing run has issued the day''s instalments.');

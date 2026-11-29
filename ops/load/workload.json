@@ -1,0 +1,190 @@
+{
+  "description": "NS-NFR-002 / NS-NFR-004 workload model. Weights are the share of journeys started; each journey is a short sequence of the calls a user's screen makes. Volumes are demo assumptions until the insurer agrees its peak and soak volumes (decision pending): set them in profiles. A journey's users are the demo logins whose role may run it, so every call is expected to succeed (200).",
+  "thresholds": {
+    "p95Ms": 3000,
+    "errorRate": 0.01,
+    "note": "NS-NFR-002: p95 <= 3 s for interactive calls at the agreed load; errors below 1 %."
+  },
+  "users": {
+    "staff": [
+      "admin",
+      "support",
+      "assessor",
+      "compliance",
+      "underwriter",
+      "onboarding"
+    ],
+    "customer": [
+      "customer"
+    ]
+  },
+  "profiles": {
+    "smoke": {
+      "vus": 4,
+      "durationSeconds": 30,
+      "rampSeconds": 5,
+      "thinkMs": [
+        300,
+        900
+      ],
+      "note": "Harness check on a laptop; not capacity evidence."
+    },
+    "peak": {
+      "vus": 60,
+      "durationSeconds": 900,
+      "rampSeconds": 120,
+      "thinkMs": [
+        1000,
+        4000
+      ],
+      "note": "Assumed peak: 60 concurrent staff and portal users, about 20-30 requests a second."
+    },
+    "soak": {
+      "vus": 25,
+      "durationSeconds": 14400,
+      "rampSeconds": 300,
+      "thinkMs": [
+        2000,
+        6000
+      ],
+      "note": "Four hours at a normal working load: p95 must not drift and memory must settle."
+    }
+  },
+  "journeys": [
+    {
+      "name": "staff.overview",
+      "weight": 20,
+      "role": "staff",
+      "steps": [
+        {
+          "name": "me",
+          "method": "GET",
+          "path": "/me"
+        },
+        {
+          "name": "alerts",
+          "method": "GET",
+          "path": "/me/alerts"
+        },
+        {
+          "name": "work-queue",
+          "method": "GET",
+          "path": "/ops/queue"
+        }
+      ],
+      "users": [
+        "admin",
+        "support",
+        "assessor",
+        "underwriter",
+        "onboarding",
+        "compliance"
+      ]
+    },
+    {
+      "name": "staff.customer-search",
+      "weight": 20,
+      "role": "staff",
+      "steps": [
+        {
+          "name": "customers",
+          "method": "GET",
+          "path": "/portfolio/customers"
+        },
+        {
+          "name": "policies",
+          "method": "GET",
+          "path": "/portfolio/policies"
+        }
+      ],
+      "users": [
+        "admin",
+        "support",
+        "compliance"
+      ]
+    },
+    {
+      "name": "staff.claims",
+      "weight": 15,
+      "role": "staff",
+      "steps": [
+        {
+          "name": "claims",
+          "method": "GET",
+          "path": "/portfolio/claims"
+        }
+      ],
+      "users": [
+        "admin",
+        "assessor",
+        "support",
+        "compliance"
+      ]
+    },
+    {
+      "name": "staff.quote",
+      "weight": 15,
+      "role": "staff",
+      "steps": [
+        {
+          "name": "calculation-test",
+          "method": "POST",
+          "path": "/portfolio/calculation-test",
+          "body": {
+            "product": "Term Life",
+            "tier": "Bronze",
+            "dateOfBirth": "1985-06-15"
+          }
+        }
+      ],
+      "users": [
+        "admin",
+        "compliance"
+      ]
+    },
+    {
+      "name": "staff.reports",
+      "weight": 5,
+      "role": "staff",
+      "steps": [
+        {
+          "name": "management-report",
+          "method": "GET",
+          "path": "/reports/management"
+        }
+      ],
+      "users": [
+        "admin",
+        "compliance"
+      ]
+    },
+    {
+      "name": "customer.portal",
+      "weight": 25,
+      "role": "customer",
+      "steps": [
+        {
+          "name": "shop",
+          "method": "GET",
+          "path": "/portfolio/shop"
+        },
+        {
+          "name": "features",
+          "method": "GET",
+          "path": "/me/features"
+        }
+      ]
+    }
+  ],
+  "background": {
+    "note": "Large jobs run asynchronously (NS-NFR-002): the billing run is started in the background during the soak and must not move interactive p95.",
+    "everySeconds": 600,
+    "user": "admin",
+    "method": "POST",
+    "path": "/collections/billing-run?async=true",
+    "accept": [
+      202,
+      403
+    ]
+  }
+}

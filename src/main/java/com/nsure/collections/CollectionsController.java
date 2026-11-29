@@ -112,18 +112,44 @@ public class CollectionsController {
                 .location(java.net.URI.create(operation.statusUrl())).body(operation);
     }
 
-    /** Issues upcoming instalments every morning, after the lapse sweep. */
+    /**
+     * Issues upcoming instalments every morning, after the lapse sweep (NS-OPS-001 daily chain step 2): in chunks of
+     * {@code nsure.collections.billing-chunk-size} policies, each committed on its own and checkpointed, with the count
+     * of policies read, instalments issued and their control total on the run. A failure is recorded as a FAILED run
+     * (and alerted) instead of being swallowed; its restart resumes after the last committed chunk.
+     */
     @Scheduled(cron = "${nsure.collections.billing-cron:0 30 1 * * *}")
     public void scheduledBillingRun() {
+        java.time.LocalDate asOf = com.nsure.ops.jobs.JobContext.asOf();
+        String after = com.nsure.ops.jobs.JobContext.resumeAfter();
+        int issued = 0;
         try {
-            CollectionsViews.BillingRunView run = collections.billingRun(com.nsure.common.BusinessTime.today(), "system");
-            if (run.issued() > 0) {
-                log.info("billing_run: issued {} instalments", run.issued());
+            while (true) {
+                CollectionsService.BillingChunk chunk = collections.billingChunk(asOf, "system", after, chunkSize);
+                com.nsure.ops.jobs.JobContext.read(chunk.read());
+                com.nsure.ops.jobs.JobContext.processed(chunk.issued().size());
+                com.nsure.ops.jobs.JobContext.total(chunk.billed());
+                issued += chunk.issued().size();
+                if (chunk.lastPolicyRef() == null) {
+                    break;
+                }
+                after = chunk.lastPolicyRef();
+                com.nsure.ops.jobs.JobContext.checkpoint(after);
+                if (chunk.read() < chunkSize) {
+                    break;
+                }
             }
         } catch (RuntimeException ex) {
-            log.error("Billing run failed", ex);
+            log.error("Billing run failed after policy {}", after, ex);
+            throw ex;
+        }
+        if (issued > 0) {
+            log.info("billing_run: issued {} instalments", issued);
         }
     }
+
+    @org.springframework.beans.factory.annotation.Value("${nsure.collections.billing-chunk-size:200}")
+    private int chunkSize = 200;
 
     /** {provider, periodFrom, periodTo, lines: [{reference, amount, currency?, valueDate?}]} */
     @PostMapping("/statements")

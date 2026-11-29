@@ -167,6 +167,12 @@ public class CommunicationController {
         return webhooks.list(status);
     }
 
+    /** NS-SH09B-006: the message's attachments, each quarantined or refused, with its quarantine state. */
+    @GetMapping("/inbound/{id}/attachments")
+    public List<java.util.Map<String, Object>> inboundAttachments(@PathVariable Long id) {
+        return webhooks.attachmentsOf(id);
+    }
+
     /** How a sender may be verified before a triage message is linked (AT-SH09B-03). */
     @GetMapping("/inbound/verification-methods")
     public List<String> verificationMethods() {

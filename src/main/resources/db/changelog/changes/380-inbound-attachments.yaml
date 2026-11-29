@@ -1,0 +1,27 @@
+databaseChangeLog:
+  - changeSet:
+      id: 380-inbound-attachments
+      author: nsure
+      comment: >
+        NS-SH09A-004 / NS-SH09B-006: attachments on inbound Email/WhatsApp messages go through the same upload validation
+        (size, PDF/JPG/PNG by content) and quarantine as any upload. Each attachment is recorded with its outcome:
+        QUARANTINED (with the quarantine row) or REFUSED (with the reason). Held attachments of an unverified sender
+        wait on the message and move to the service case when the sender is verified.
+      changes:
+        - createTable:
+            tableName: com_inbound_attachment
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: inbound_id, type: bigint, constraints: {nullable: false}}
+              - column: {name: file_name, type: varchar(255), constraints: {nullable: false}}
+              - column: {name: declared_type, type: varchar(100)}
+              - column: {name: size_bytes, type: bigint, constraints: {nullable: false}}
+              - column: {name: outcome, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: upload_id, type: bigint}
+              - column: {name: reason, type: varchar(300)}
+              - column: {name: received_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: com_inbound_attachment
+            indexName: ix_com_inbound_attachment_msg
+            columns:
+              - column: {name: inbound_id}

@@ -51,6 +51,13 @@ public class MessagingWebhooks {
     private final Outbox outbox;
     private final EvidenceChain audit;
     private final byte[] secret;
+    // NS-SH09A-004 / NS-SH09B-006: inbound attachments take the upload validation and quarantine path.
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.nsure.portfolio.DocumentQuarantine quarantine;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Value("${nsure.messaging.max-attachments:5}")
+    private int maxAttachments = 5;
 
     public MessagingWebhooks(EntityManager em, CommunicationService communications, ServiceDeskService serviceDesk,
             PlatformSecurityContext security, ObjectMapper mapper, Outbox outbox, EvidenceChain audit,
@@ -85,7 +92,11 @@ public class MessagingWebhooks {
         return new CommunicationViews.CallbackResult(status == null ? "IGNORED" : status, null);
     }
 
-    /** {providerMessageId, channel: EMAIL | WHATSAPP, from, text, receivedAt (optional ISO time)}. */
+    /**
+     * {providerMessageId, channel: EMAIL | WHATSAPP, from, text, receivedAt (optional ISO time), attachments (optional):
+     * [{fileName, contentType, contentBase64}]}. Each attachment is validated like any upload and held in quarantine
+     * (or refused, with the reason recorded); none is ever served or counted as evidence until a person releases it.
+     */
     @Transactional
     public CommunicationViews.CallbackResult inbound(String raw, String signature) {
         JsonNode body = verified(raw, signature);
@@ -121,6 +132,7 @@ public class MessagingWebhooks {
         }
         em.persist(message);
         em.flush();
+        int[] held = attachments(message, body.path("attachments"));
         // SH09B: references only, never the sender or the text (NS-API-003).
         java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("inboundId", message.getId());
@@ -128,6 +140,8 @@ public class MessagingWebhooks {
         data.put("status", message.getStatus());
         data.put("customerRef", message.getCustomerRef());
         data.put("caseRef", message.getCaseRef());
+        data.put("attachmentsHeld", held[0]);
+        data.put("attachmentsRefused", held[1]);
         outbox.publish(Events.INBOUND_MESSAGE_RECEIVED, "IN-" + message.getId(), data, "provider");
         return new CommunicationViews.CallbackResult(message.getStatus(), message.getCaseRef());
     }
@@ -174,6 +188,8 @@ public class MessagingWebhooks {
         String caseRef = serviceDesk.linkCorrespondence(customerRef, message.getChannel(), message.getBody(),
                 user.getUsername());
         message.verified(customerRef, caseRef, method, note, user.getUsername());
+        Long caseId = jdbc.queryForObject("select id from svc_case where record_ref = ?", Long.class, caseRef);
+        quarantine.moveInboundToCase(message.getId(), caseId, caseRef);
         audit.record(user.getUsername(), "Inbound sender verified", "Customer", customerRef,
                 "Inbound " + message.getId() + " by " + message.getChannel() + ": " + method
                         + (note == null ? "" : " · " + note));
@@ -204,6 +220,85 @@ public class MessagingWebhooks {
             throw new ConflictException("This message is already linked to " + message.getCaseRef() + ".");
         }
         return message;
+    }
+
+    /**
+     * Validates and quarantines each attachment: [held, refused]. A linked message's files wait as evidence on its
+     * case; an unverified sender's wait on the message itself until the sender is verified.
+     */
+    private int[] attachments(InboundCorrespondence message, JsonNode list) {
+        int[] counts = new int[2];
+        if (list == null || !list.isArray()) {
+            return counts;
+        }
+        Long caseId = message.getCaseRef() == null ? null
+                : jdbc.queryForObject("select id from svc_case where record_ref = ?", Long.class, message.getCaseRef());
+        String customerName = message.getCustomerRef() == null ? "" : jdbc.queryForList("select name from ins_customer"
+                + " where record_ref = ?", String.class, message.getCustomerRef()).stream().findFirst().orElse("");
+        int n = 0;
+        for (JsonNode a : list) {
+            n++;
+            String name = a.path("fileName").asText("attachment").trim();
+            name = name.length() > 255 ? name.substring(name.length() - 255) : name;
+            String declared = a.path("contentType").asText("");
+            byte[] bytes = new byte[0];
+            String refused = null;
+            Long uploadId = null;
+            if (n > maxAttachments) {
+                refused = "More than " + maxAttachments + " attachments on one message";
+            } else {
+                try {
+                    String encoded = a.path("contentBase64").asText("");
+                    // Base64 is 4/3 of the bytes: refuse an oversized file before decoding it.
+                    if (encoded.length() > (com.nsure.portfolio.DocumentIntake.MAX_BYTES / 3 + 1) * 4 + 4) {
+                        throw new IllegalArgumentException("Files can be at most 10 MB.");
+                    }
+                    bytes = java.util.Base64.getMimeDecoder().decode(encoded);
+                    com.nsure.portfolio.DocumentIntake.Upload upload = com.nsure.portfolio.DocumentIntake.read(bytes, name);
+                    boolean linked = caseId != null;
+                    uploadId = quarantine.receiveEvidence(linked ? com.nsure.portfolio.DocumentQuarantine.SERVICE_CASE
+                                    : com.nsure.portfolio.DocumentQuarantine.INBOUND, linked ? caseId : message.getId(),
+                            linked ? message.getCaseRef() : "IN-" + message.getId(), customerName, upload,
+                            "Inbound " + label(message.getChannel()).replace(" address", "").replace(" number", "")
+                                    + " attachment", "inbound:" + message.getChannel().toLowerCase(Locale.ROOT),
+                            "INBOUND_" + message.getChannel()).getId();
+                } catch (IllegalArgumentException invalid) {
+                    refused = invalid.getMessage();
+                }
+            }
+            jdbc.update("insert into com_inbound_attachment (inbound_id, file_name, declared_type, size_bytes, outcome,"
+                    + " upload_id, reason, received_at) values (?, ?, ?, ?, ?, ?, ?, ?)", message.getId(),
+                    name.isEmpty() ? "attachment" : name, declared.length() > 100 ? declared.substring(0, 100) : declared,
+                    bytes.length, refused == null ? "QUARANTINED" : "REFUSED", uploadId,
+                    refused == null ? null : refused.length() > 300 ? refused.substring(0, 300) : refused,
+                    LocalDateTime.now());
+            counts[refused == null ? 0 : 1]++;
+        }
+        return counts;
+    }
+
+    /** An inbound message's attachments with their outcome and, while held, the quarantine state. */
+    @Transactional(readOnly = true)
+    public List<java.util.Map<String, Object>> attachmentsOf(Long id) {
+        security.authenticatedUser().validateHasPermissionTo("READ_COMMUNICATION");
+        if (em.find(InboundCorrespondence.class, id) == null) {
+            throw new NotFoundException("Inbound message " + id + " not found");
+        }
+        return jdbc.queryForList("select a.id, a.file_name, a.declared_type, a.size_bytes, a.outcome, a.upload_id,"
+                + " a.reason, a.received_at, q.status as quarantine_status, q.owner_kind, q.owner_ref from"
+                + " com_inbound_attachment a left join doc_quarantine q on q.id = a.upload_id where a.inbound_id = ?"
+                + " order by a.id", id).stream().map(r -> {
+                    java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+                    r.forEach((k, v) -> {
+                        String[] parts = k.toLowerCase(Locale.ROOT).split("_");
+                        StringBuilder key = new StringBuilder(parts[0]);
+                        for (int i = 1; i < parts.length; i++) {
+                            key.append(Character.toUpperCase(parts[i].charAt(0))).append(parts[i].substring(1));
+                        }
+                        m.put(key.toString(), v instanceof java.sql.Timestamp t ? t.toLocalDateTime() : v);
+                    });
+                    return m;
+                }).toList();
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────────

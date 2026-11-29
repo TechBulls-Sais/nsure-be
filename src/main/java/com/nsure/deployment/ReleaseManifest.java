@@ -38,13 +38,15 @@ public class ReleaseManifest {
     private final String rollbackTo;
     private final String signingKey;
     private final ObjectMapper canonical;
+    private final FeatureFlags flags;
 
     public ReleaseManifest(JdbcTemplate jdbc, PlatformSecurityContext security, ConfigurationService configuration,
-            InsurerDeploymentProperties insurer, ObjectProvider<BuildProperties> build,
+            InsurerDeploymentProperties insurer, ObjectProvider<BuildProperties> build, FeatureFlags flags,
             @Value("${nsure.release.commit:${NSURE_RELEASE_COMMIT:unknown}}") String commit,
             @Value("${nsure.release.rollback-to:}") String rollbackTo,
             @Value("${nsure.release.signing-key:${nsure.product-packages.signing-key:demo-release-signing-key}}") String signingKey) {
         this.jdbc = jdbc;
+        this.flags = flags;
         this.security = security;
         this.configuration = configuration;
         this.insurer = insurer;
@@ -82,6 +84,19 @@ public class ReleaseManifest {
                 + " version_no").stream().map(ReleaseManifest::lower).toList());
         config.put("operationalControls", jdbc.queryForList("select control_key, enabled, numeric_value from"
                 + " operational_control order by control_key").stream().map(ReleaseManifest::lower).toList());
+        // NS-REL-001: the approved templates and wordings in force, the provider contracts the interfaces run on,
+        // and the feature flags — so a manifest names every versioned thing a release can change.
+        Map<String, Object> templates = new LinkedHashMap<>();
+        templates.put("messageTemplates", rows("select code, channel, audience, version, status from com_template"
+                + " where status = 'APPROVED' order by code, channel, version"));
+        templates.put("documentTemplates", rows("select code, kind, version_no, status, sample_sha256 from doc_template"
+                + " where status = 'APPROVED' order by code, version_no"));
+        templates.put("wordings", rows("select record_ref, version_no, product, clause_type, status, effective_from from"
+                + " doc_wording where status in ('APPROVED', 'SCHEDULED') order by record_ref, version_no"));
+        body.put("templates", templates);
+        body.put("providerContracts", rows("select code, kind, direction, counterpart, data_contract, connection_mode"
+                + " from int_interface order by code"));
+        config.put("featureFlags", flags.manifest());
         body.put("configuration", config);
         body.put("rollbackTo", rollbackTo == null || rollbackTo.isBlank() ? "not declared" : rollbackTo);
         String payload;
@@ -95,6 +110,15 @@ public class ReleaseManifest {
         out.put("signature", "HMAC-SHA256:" + hmac(payload));
         out.put("signedWithDemoKey", "demo-release-signing-key".equals(signingKey));
         return out;
+    }
+
+    /** Rows with lower-case keys and string values; a table an installation does not have yet is left out. */
+    private List<Map<String, Object>> rows(String sql) {
+        try {
+            return jdbc.queryForList(sql).stream().map(ReleaseManifest::lower).toList();
+        } catch (RuntimeException notThere) {
+            return List.of();
+        }
     }
 
     private String hmac(String payload) {

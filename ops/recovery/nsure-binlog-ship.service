@@ -1,0 +1,11 @@
+# NS-NFR-003: ship MySQL binlogs off the host (RPO 15 minutes). Install with nsure-binlog-ship.timer:
+#   cp nsure-binlog-ship.{service,timer} /etc/systemd/system/ && systemctl enable --now nsure-binlog-ship.timer
+[Unit]
+Description=Nsure binlog shipping (RPO 15 minutes)
+After=mysqld.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/nsure/nsure.env
+ExecStart=/opt/nsure/ops/recovery/nsure-binlog-ship.sh
+Nice=10

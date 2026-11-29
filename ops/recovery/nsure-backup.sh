@@ -33,11 +33,25 @@ mkdir -p "$SET_DIR"
 
 log() { echo "$(date -u +%FT%TZ) nsure-backup: $*"; }
 
+# NS-NFR-007: every run leaves a status report the backend ingests (nsure.ops.backup-status-dir); a FAILED run raises
+# the BACKUP_FAILED alert to the owning team, escalating if nobody acknowledges it.
+STATUS_DIR="${NSURE_BACKUP_STATUS_DIR:-/opt/nsure/data/backup-status}"
+STARTED="$(date -u +%FT%TZ)"
+report() { # status detail
+  mkdir -p "$STATUS_DIR" 2>/dev/null || return 0
+  local tmp; tmp="$(mktemp "$STATUS_DIR/.tmp.XXXXXX")" || return 0
+  printf '{"runRef":"BACKUP-%s","kind":"BACKUP","status":"%s","startedAt":"%s","finishedAt":"%s","detail":"%s","sha256":"%s"}\n' \
+    "$STAMP" "$1" "$STARTED" "$(date -u +%FT%TZ)" "$(sed 's/["\\]/ /g' <<<"$2" | tr -d '\n' | cut -c1-900)" "${3:-}" > "$tmp"
+  mv "$tmp" "$STATUS_DIR/BACKUP-$STAMP.json"
+}
+trap 'report FAILED "backup aborted on line $LINENO"' ERR
+
 log "database $DB_NAME on $DB_HOST:$DB_PORT -> $SET_DIR"
 MYSQL_PWD="${NSURE_DB_PASSWORD:-}" mysqldump --host="$DB_HOST" --port="$DB_PORT" --user="$DB_USER" \
   --single-transaction --quick --routines --triggers --events --hex-blob --set-gtid-purged=OFF \
   --source-data=2 "$DB_NAME" 2>"$SET_DIR/mysqldump.err" | gzip -9 > "$SET_DIR/database.sql.gz" || {
-    log "mysqldump failed: $(cat "$SET_DIR/mysqldump.err")"; exit 1; }
+    log "mysqldump failed: $(cat "$SET_DIR/mysqldump.err")"; trap - ERR
+    report FAILED "mysqldump failed: $(cat "$SET_DIR/mysqldump.err")"; exit 1; }
 
 # The binlog file and position the dump is consistent with (for point-in-time recovery to the RPO).
 zcat "$SET_DIR/database.sql.gz" | grep -m1 -E "^-- CHANGE (MASTER|REPLICATION SOURCE) TO" > "$SET_DIR/binlog-position.txt" || true
@@ -72,6 +86,8 @@ fi
 
 ( cd "$SET_DIR" && sha256sum -- * > SHA256SUMS )
 log "checksums written; set complete"
+trap - ERR
+report SUCCEEDED "set $SET_DIR" "$(sha256sum "$SET_DIR/SHA256SUMS" | awk '{print $1}')"
 
 # Retention: sets older than KEEP_DAYS are removed (keep off-site copies under the insurer's own policy).
 find "$BACKUP_ROOT" -maxdepth 1 -type d -name "$DB_NAME-*" -mtime +"$KEEP_DAYS" -print -exec rm -rf {} + || true

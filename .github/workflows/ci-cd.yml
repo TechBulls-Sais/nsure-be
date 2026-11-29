@@ -1,4 +1,4 @@
-# Pull requests into main: build and run the test suite.
+# Pull requests into main: build and run the test suite, then generate the trace matrix from the results.
 # Merge (push) to main: the same checks, then deploy the JAR to the Nsure server.
 # Server side: Server/deploy in the Nsure workspace (deploy user, /usr/local/bin/nsure-deploy-be).
 name: CI/CD
@@ -32,6 +32,22 @@ jobs:
 
       - name: Build and test
         run: mvn -B verify
+
+      # NS-QA-001 / NS-QA-002: the trace matrix with each requirement's test result (from this run's JUnit reports),
+      # open defects and sign-offs, kept with the build. --check fails the job when a cited test failed.
+      - name: Trace matrix
+        if: always()
+        run: node ops/trace-matrix.mjs --results target/surefire-reports --check
+
+      - name: Keep the trace matrix
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trace-matrix
+          path: |
+            docs/TRACE_MATRIX.md
+            docs/trace-matrix.json
+          retention-days: 90
 
       - name: Keep the JAR for deployment
         if: github.event_name != 'pull_request'
