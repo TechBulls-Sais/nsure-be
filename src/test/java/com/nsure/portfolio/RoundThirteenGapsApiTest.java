@@ -70,7 +70,7 @@ class RoundThirteenGapsApiTest {
     void legacyPoliciesAndClaimsLoadAfterTheirCustomerAndOpenACoverEpisode() throws Exception {
         String customerBatch = stage("admin", "CUSTOMER", "CUST-R13",
                 "[{\"legacyId\":\"R13-C\",\"name\":\"Legacy Holder\",\"email\":\"r13-holder@example.com\","
-                        + "\"phone\":\"+267 71 300 001\"}]");
+                        + "\"phone\":\"+267 71 300 001\",\"dateOfBirth\":\"1985-03-01\"}]");
         mockMvc.perform(post("/migration/batches/" + customerBatch + "/commit").with(signedIn("secadmin", "password")))
                 .andExpect(jsonPath("$.reconciliation.loaded").value(1));
         String policyBatch = stage("admin", "POLICY", "POL-R13",
@@ -104,6 +104,9 @@ class RoundThirteenGapsApiTest {
                         "{\"type\":\"RIDER\",\"riderCode\":\"ADB\",\"monthlyPremium\":\"15.00\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.type").value("RIDER"))
+                // NS-IL03-002: the rider is rated from the product's definition (default cover 50,000 at 0.40 per
+                // 1,000 for the main life's age band), not the premium typed in.
+                .andExpect(jsonPath("$.newPremium").value(70.0))
                 .andExpect(jsonPath("$.route").value("UNDERWRITING"));
         String customer = JsonPath.read(mockMvc.perform(get("/migration/external-ids")
                         .param("system", "LEGACY-R13").param("externalId", "R13-C").with(signedIn("admin", "password")))

@@ -85,7 +85,88 @@ public class PolicyLifeCover {
     @Column(name = "dob_evidence", length = 150)
     private String dobEvidence;
 
+    /** NS-IL04-001: the party record of the insured person, and their dated relationship to the principal life. */
+    @Column(name = "party_ref", length = 20)
+    private String partyRef;
+
+    @Column(name = "relationship_from")
+    private LocalDate relationshipFrom;
+
+    @Column(name = "relationship_to")
+    private LocalDate relationshipTo;
+
+    @Column(name = "relationship_ref", length = 20)
+    private String relationshipRef;
+
+    /** NS-IL04-005: STUDENT or DISABILITY when continued past the plan's age on an approved basis, until when. */
+    @Column(name = "eligibility_basis", length = 30)
+    private String eligibilityBasis;
+
+    @Column(name = "eligible_until")
+    private LocalDate eligibleUntil;
+
+    @Column(name = "eligibility_evidence", length = 300)
+    private String eligibilityEvidence;
+
     protected PolicyLifeCover() {
+    }
+
+    public String getPartyRef() {
+        return partyRef;
+    }
+
+    public LocalDate getRelationshipFrom() {
+        return relationshipFrom;
+    }
+
+    public LocalDate getRelationshipTo() {
+        return relationshipTo;
+    }
+
+    public String getRelationshipRef() {
+        return relationshipRef;
+    }
+
+    /** Links the life to its party record with the relationship's start date and register reference. */
+    public void linkParty(String partyRef, LocalDate from, String relationshipRef) {
+        this.partyRef = partyRef;
+        this.relationshipFrom = from;
+        this.relationshipRef = relationshipRef;
+    }
+
+    public void endRelationship(LocalDate on) {
+        this.relationshipTo = on;
+    }
+
+    public String getEligibilityBasis() {
+        return eligibilityBasis;
+    }
+
+    public LocalDate getEligibleUntil() {
+        return eligibleUntil;
+    }
+
+    public String getEligibilityEvidence() {
+        return eligibilityEvidence;
+    }
+
+    /** NS-IL04-005: the approved basis the life stays covered on, its evidence and the date it runs to. */
+    public void continueOn(String basis, LocalDate until, String evidence) {
+        this.eligibilityBasis = basis;
+        this.eligibleUntil = until;
+        this.eligibilityEvidence = evidence;
+    }
+
+    /** A cessation reversed by an approved correction (NS-IL03-006): the life is covered again as it was. */
+    public void reinstate() {
+        this.lifeStatus = "ACTIVE";
+        this.effectiveTo = null;
+        this.ceaseReason = null;
+        this.relationshipTo = null;
+    }
+
+    public void setCoverAmount(BigDecimal coverAmount) {
+        this.coverAmount = coverAmount;
     }
 
     /** A life added to an in-force policy by endorsement. */
@@ -165,6 +246,9 @@ public class PolicyLifeCover {
         this.lifeStatus = "CEASED";
         this.effectiveTo = on;
         this.ceaseReason = reason;
+        if (partyRef != null && relationshipTo == null) {
+            this.relationshipTo = on;
+        }
     }
 
     public void setMonthlyPremium(BigDecimal monthlyPremium) {

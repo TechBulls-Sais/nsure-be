@@ -1,0 +1,108 @@
+databaseChangeLog:
+  - changeSet:
+      id: 304-individual-life-demo-config
+      author: nsure
+      context: demo
+      comment: >
+        Demo configuration for the IL02-IL05 gap closure, pending the insurer's approved tariffs and rules: riders with
+        demo rates (accidental death on every product; critical illness on Term Life; repatriation on Family Funeral),
+        approved student / disability / stillbirth / extended-family eligibility on Family Funeral and Tap Cover, a
+        product-specific authority for the Junior Underwriter (Family Funeral up to BWP 50,000), and an API key for the
+        demo lender LND-0001 (key id "lnd-0001-demo", secret "nsl_demo_LND0001_secret": demo installations only; only
+        its SHA-256 hash is stored).
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO prd_rider (product, rider_code, name, description, rate_basis, flat_premium, min_cover,
+                  max_cover, default_cover, max_entry_age, wording, active, updated_by, updated_at)
+              SELECT p.name, 'ADB', 'Accidental death benefit',
+                     'Pays the rider cover on top of the main benefit when death is caused by an accident (demo rates).',
+                     'PER_MILLE', NULL, 10000, 500000, 50000, 64,
+                     'Accidental death benefit: the rider sum assured is paid in addition to the main benefit if the life insured dies as a direct result of an accident within 90 days of it. Suicide, self-inflicted injury and participation in a criminal act are excluded.',
+                     TRUE, 'system', CURRENT_TIMESTAMP
+              FROM ins_product p
+              WHERE NOT EXISTS (SELECT 1 FROM prd_rider x WHERE x.product = p.name AND x.rider_code = 'ADB');
+
+              INSERT INTO prd_rider (product, rider_code, name, description, rate_basis, flat_premium, min_cover,
+                  max_cover, default_cover, max_entry_age, wording, active, updated_by, updated_at)
+              SELECT 'Term Life', 'CI', 'Critical illness',
+                     'Pays the rider cover on diagnosis of a listed critical illness (demo rates).',
+                     'PER_MILLE', NULL, 25000, 1000000, 100000, 60,
+                     'Critical illness: the rider sum assured is paid once on first diagnosis of cancer, heart attack, stroke, kidney failure or major organ transplant, after a 90-day waiting period from the rider start date.',
+                     TRUE, 'system', CURRENT_TIMESTAMP
+              FROM ins_product p WHERE p.name = 'Term Life'
+                AND NOT EXISTS (SELECT 1 FROM prd_rider x WHERE x.product = 'Term Life' AND x.rider_code = 'CI');
+
+              INSERT INTO prd_rider (product, rider_code, name, description, rate_basis, flat_premium, min_cover,
+                  max_cover, default_cover, max_entry_age, wording, active, updated_by, updated_at)
+              SELECT 'Family Funeral', 'REPAT', 'Repatriation',
+                     'Transports the deceased home from anywhere in the SADC region (demo flat premium).',
+                     'FLAT', 15.00, NULL, NULL, 10000, 70,
+                     'Repatriation: the reasonable cost of transporting the deceased insured life to their place of burial in Botswana, up to the rider cover, when death occurs elsewhere in the SADC region.',
+                     TRUE, 'system', CURRENT_TIMESTAMP
+              FROM ins_product p WHERE p.name = 'Family Funeral'
+                AND NOT EXISTS (SELECT 1 FROM prd_rider x WHERE x.product = 'Family Funeral' AND x.rider_code = 'REPAT');
+
+              INSERT INTO prd_rider_rate (rider_id, age_from, age_to, rate_per_mille)
+              SELECT r.id, s.age_from, s.age_to, s.rate
+              FROM prd_rider r
+              JOIN (
+                SELECT 'ADB' AS code, 0 AS age_from, 40 AS age_to, 0.2500 AS rate UNION ALL
+                SELECT 'ADB', 41, 55, 0.4000 UNION ALL
+                SELECT 'ADB', 56, 75, 0.6000 UNION ALL
+                SELECT 'CI', 0, 40, 0.9000 UNION ALL
+                SELECT 'CI', 41, 55, 1.8000 UNION ALL
+                SELECT 'CI', 56, 70, 3.2000
+              ) s ON s.code = r.rider_code
+              WHERE r.rate_basis = 'PER_MILLE'
+                AND NOT EXISTS (SELECT 1 FROM prd_rider_rate x WHERE x.rider_id = r.id AND x.age_from = s.age_from);
+
+              INSERT INTO prod_dependant_eligibility (product, rule_type, relationships, max_age, max_count,
+                  min_gestation_weeks, benefit_percent, evidence_required, evidence_validity_months, description,
+                  status, proposed_by, proposed_at, decided_by, decided_at, decision_note)
+              SELECT s.product, s.rule_type, s.relationships, s.max_age, s.max_count, s.weeks, s.pct, s.evidence,
+                     s.validity, s.description, 'APPROVED', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP,
+                     'Demo rule pending the insurer''s approved product rules'
+              FROM (
+                SELECT 'Family Funeral' AS product, 'STUDENT' AS rule_type, 'Child' AS relationships, 25 AS max_age,
+                       NULL AS max_count, NULL AS weeks, NULL AS pct,
+                       'Proof of full-time enrolment from the institution' AS evidence, 12 AS validity,
+                       'A child in full-time study stays covered up to 25, confirmed every 12 months.' AS description
+                UNION ALL
+                SELECT 'Family Funeral', 'DISABILITY', 'Child', NULL, NULL, NULL, NULL,
+                       'Medical report confirming permanent disability and dependency', NULL,
+                       'A permanently disabled dependent child stays covered without the child age limit.'
+                UNION ALL
+                SELECT 'Family Funeral', 'STILLBIRTH', 'Child', NULL, NULL, 26, 50.00,
+                       'Stillbirth certificate', NULL,
+                       'A stillborn child of at least 26 weeks is covered for half the child benefit.'
+                UNION ALL
+                SELECT 'Family Funeral', 'EXTENDED_FAMILY', 'Parents,Parents-In-Laws,Grand Parents,Sibling,Other', 85, 4,
+                       NULL, NULL, 'Identity document of the extended family member', NULL,
+                       'Up to four extended family members aged up to 85 at entry.'
+                UNION ALL
+                SELECT 'Tap Cover', 'STUDENT', 'Child', 25, NULL, NULL, NULL,
+                       'Proof of full-time enrolment from the institution', 12,
+                       'A child in full-time study stays covered up to 25, confirmed every 12 months.'
+                UNION ALL
+                SELECT 'Tap Cover', 'STILLBIRTH', 'Child', NULL, NULL, 26, 50.00,
+                       'Stillbirth certificate', NULL,
+                       'A stillborn child of at least 26 weeks is covered for half the child benefit.'
+              ) s
+              WHERE EXISTS (SELECT 1 FROM ins_product p WHERE p.name = s.product)
+                AND NOT EXISTS (SELECT 1 FROM prod_dependant_eligibility x WHERE x.product = s.product
+                                AND x.rule_type = s.rule_type);
+
+              INSERT INTO uw_authority (role_id, product, max_sum_assured, max_loading_percent, decision_types,
+                  updated_by, updated_at)
+              SELECT r.id, 'Family Funeral', 50000, 50, 'ACCEPT_STANDARD,ACCEPT_WITH_TERMS', 'system', CURRENT_TIMESTAMP
+              FROM app_role r
+              WHERE r.name = 'Junior Underwriter'
+                AND NOT EXISTS (SELECT 1 FROM uw_authority x WHERE x.role_id = r.id AND x.product = 'Family Funeral');
+
+              INSERT INTO crd_lender_api_key (key_id, lender_ref, secret_sha256, label, status, created_by, created_at)
+              SELECT 'lnd-0001-demo', 'LND-0001',
+                     'beb58615e9ad43d7d54b190726410f751ccfba55e8c96cef0d99e70bd3d4bd15',
+                     'Demo lender system (demo installations only)', 'ACTIVE', 'system', CURRENT_TIMESTAMP
+              FROM crd_lender l WHERE l.record_ref = 'LND-0001'
+                AND NOT EXISTS (SELECT 1 FROM crd_lender_api_key x WHERE x.key_id = 'lnd-0001-demo');

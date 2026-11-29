@@ -1017,6 +1017,17 @@ public class PortfolioService {
         row.setApplicationRef(application == null ? null : application.getRef());
         em.persist(row);
         saveLives(row, lives);
+        if (underwritten != null && !underwritten.declinedLives().isEmpty()) {
+            // NS-IL02-003: a life underwriting declined or postponed is on the record but not covered by the policy.
+            em.flush();
+            for (PolicyLifeCover life : em.createQuery("select l from PolicyLifeCover l where l.policy = :p",
+                    PolicyLifeCover.class).setParameter("p", row).getResultList()) {
+                if (!life.isMainInsured() && underwritten.declinedLives().contains(life.getFullName())) {
+                    life.cease(com.nsure.common.BusinessTime.today(), "Not covered: declined or postponed by underwriting"
+                            + " (" + underwritten.caseRef() + ")");
+                }
+            }
+        }
         if (quote != null) {
             row.setQuote(quote.getRef(), quote.getVersionNo());
             quotes.linkPolicy(quote, row.getRef());

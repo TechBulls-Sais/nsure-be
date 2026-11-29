@@ -416,6 +416,10 @@ public class PolicyWorkflow {
             }
             String previous = policy.getStatus();
             move(policy, ACTIVE_NO_COVER);
+            if (coverEpisodes != null) {
+                // NS-IL03-006: the cover episode closes on lapse, apart from the contract (still in force).
+                coverEpisodes.lapsed(policy, policy.getGracePeriodEnd(), "Grace period ended with the premium unpaid");
+            }
             // Cover ended the day after grace ran out, whenever the sweep notices it (NS-DAT-002).
             history.record(WorkflowHistory.POLICY, policy.getRef(), policy.getCustomerName(), "Cover Ended", previous,
                     ACTIVE_NO_COVER, "Grace period ended " + policy.getGracePeriodEnd() + " with the premium due "
@@ -736,6 +740,11 @@ public class PolicyWorkflow {
     }
 
     private void publishReinstated(InsurancePolicy policy, String note, String actor) {
+        if (coverEpisodes != null) {
+            // NS-IL03-006: a new cover episode opens on reinstatement.
+            coverEpisodes.reinstated(policy, com.nsure.common.BusinessTime.today(),
+                    "Reinstated" + (note == null || note.isBlank() ? "" : ": " + note));
+        }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("policyRef", policy.getRef());
         data.put("customerName", policy.getCustomerName());
@@ -991,6 +1000,9 @@ public class PolicyWorkflow {
             effective = graceEnd.plusDays(1);
             detail += " · grace was already over, so cover ended on " + graceEnd;
             coverEnded = true;
+            if (coverEpisodes != null) {
+                coverEpisodes.lapsed(policy, graceEnd, "Receipt reversed: " + reason);
+            }
         } else if (ACTIVE.equals(previous) && unpaidFrom.isBefore(com.nsure.common.BusinessTime.today())) {
             move(policy, GRACE);
             effective = unpaidFrom.plusDays(1);

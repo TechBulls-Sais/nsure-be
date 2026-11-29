@@ -1,0 +1,108 @@
+databaseChangeLog:
+  - changeSet:
+      id: 300-underwriting-lines-conditions-overrides
+      author: nsure
+      comment: >
+        NS-IL02-003: a decision carries one line per insured life and benefit (validated against the application), and
+        a conditional offer lists the conditions still to be met before issue. NS-IL02-004: authority limits by product
+        as well as amount, loading and decision type, and an override above authority recorded with its reason and the
+        senior approver.
+      changes:
+        - createTable:
+            tableName: uw_decision_line
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: case_ref, type: varchar(20), constraints: {nullable: false}}
+              # The uw_decision sequence number this line belongs to.
+              - column: {name: sequence_no, type: int, constraints: {nullable: false}}
+              # The application's insured life (ins_policy_life_cover id); null is the applicant on a single-life plan.
+              - column: {name: life_id, type: bigint}
+              - column: {name: life_name, type: varchar(200), constraints: {nullable: false}}
+              # BASE (the plan's own cover) or a rider code the product defines.
+              - column: {name: benefit_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: decision, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: loading_percent, type: 'decimal(7,2)'}
+              - column: {name: exclusion, type: varchar(1000)}
+              - column: {name: postpone_until, type: date}
+              - column: {name: reason, type: varchar(1000)}
+              - column: {name: decided_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: decided_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: uw_decision_line
+            indexName: ix_uw_decision_line_case
+            columns:
+              - column: {name: case_ref}
+        - createTable:
+            tableName: uw_offer_condition
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: case_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: offer_version, type: int, constraints: {nullable: false}}
+              - column: {name: condition_text, type: varchar(500), constraints: {nullable: false}}
+              - column: {name: due_date, type: date}
+              # OPEN, MET, WAIVED or SUPERSEDED (a later decision replaced the offer it belonged to).
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: resolved_by, type: varchar(100)}
+              - column: {name: resolved_at, type: timestamp(6)}
+              - column: {name: resolution_note, type: varchar(500)}
+        - createIndex:
+            tableName: uw_offer_condition
+            indexName: ix_uw_offer_condition_case
+            columns:
+              - column: {name: case_ref}
+        - createTable:
+            tableName: uw_override
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: case_ref, type: varchar(20), constraints: {nullable: false}}
+              # The decision as proposed, as JSON; applied unchanged when approved.
+              - column: {name: proposal, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: decision, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: override_reason, type: varchar(1000), constraints: {nullable: false}}
+              # Why it was above the requester's authority, as it stood when asked.
+              - column: {name: authority_gap, type: varchar(1000), constraints: {nullable: false}}
+              # PENDING, APPROVED or REJECTED.
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: requested_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: requested_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(500)}
+        - createIndex:
+            tableName: uw_override
+            indexName: ix_uw_override_case
+            columns:
+              - column: {name: case_ref}
+        - addColumn:
+            tableName: uw_decision
+            columns:
+              - column: {name: override_reason, type: varchar(1000)}
+              - column: {name: override_approved_by, type: varchar(100)}
+        # NS-IL02-004: one authority row per role and product (null product = every product without its own row).
+        - addColumn:
+            tableName: uw_authority
+            columns:
+              - column: {name: product, type: varchar(60)}
+        - createIndex:
+            tableName: uw_authority
+            indexName: ix_uw_authority_role_product
+            columns:
+              - column: {name: role_id}
+              - column: {name: product}
+        # The foreign key is dropped and added again around the unique key, so neither database keeps the old unique
+        # index alive for the foreign key.
+        - dropForeignKeyConstraint:
+            baseTableName: uw_authority
+            constraintName: fk_uw_authority_role
+        - dropUniqueConstraint:
+            tableName: uw_authority
+            constraintName: uk_uw_authority_role
+        - addForeignKeyConstraint:
+            baseTableName: uw_authority
+            baseColumnNames: role_id
+            referencedTableName: app_role
+            referencedColumnNames: id
+            constraintName: fk_uw_authority_role
+            onDelete: CASCADE
