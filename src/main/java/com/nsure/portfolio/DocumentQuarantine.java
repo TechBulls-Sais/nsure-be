@@ -409,16 +409,34 @@ public class DocumentQuarantine {
                 .setParameter("claim", claimId)
                 .setParameter("released", QuarantinedUpload.RELEASED)
                 .getResultStream()
-                .map(q -> new PortfolioViews.DocumentView(null, q.getDocumentType(), q.getFileName(),
-                        q.getContentType(), q.getSizeBytes(), q.getUploadedBy(),
-                        q.getUploadedAt().withNano(0).toString(),
-                        q.isPending() ? DocumentIntake.QUARANTINED : DocumentIntake.REJECTED, q.getSha256(), null, null,
-                        q.isPending() ? DocumentIntake.QUARANTINED : DocumentIntake.REJECTED,
-                        DocumentIntake.sourceLabel(q.getChannel()), DocumentIntake.classification(q.getDocumentType()),
-                        q.isPending() ? "Being checked before it can be opened or counted as evidence."
-                                : "Not accepted: " + q.getDecisionReason(),
-                        q.getId()))
+                .map(DocumentQuarantine::heldView)
                 .toList();
+    }
+
+    /** {@link #heldViews} of many claims in one query, keyed by claim id. */
+    static java.util.Map<Long, List<PortfolioViews.DocumentView>> heldViewsOf(EntityManager em, List<Long> claimIds) {
+        java.util.Map<Long, List<PortfolioViews.DocumentView>> byClaim = new java.util.HashMap<>();
+        for (QuarantinedUpload q : em.createQuery("select q from QuarantinedUpload q where q.ownerKind = :kind"
+                        + " and q.ownerId in :claims and q.status <> :released order by q.id", QuarantinedUpload.class)
+                .setParameter("kind", CLAIM)
+                .setParameter("claims", claimIds)
+                .setParameter("released", QuarantinedUpload.RELEASED)
+                .getResultList()) {
+            byClaim.computeIfAbsent(q.getOwnerId(), k -> new java.util.ArrayList<>()).add(heldView(q));
+        }
+        return byClaim;
+    }
+
+    private static PortfolioViews.DocumentView heldView(QuarantinedUpload q) {
+        return new PortfolioViews.DocumentView(null, q.getDocumentType(), q.getFileName(),
+                q.getContentType(), q.getSizeBytes(), q.getUploadedBy(),
+                q.getUploadedAt().withNano(0).toString(),
+                q.isPending() ? DocumentIntake.QUARANTINED : DocumentIntake.REJECTED, q.getSha256(), null, null,
+                q.isPending() ? DocumentIntake.QUARANTINED : DocumentIntake.REJECTED,
+                DocumentIntake.sourceLabel(q.getChannel()), DocumentIntake.classification(q.getDocumentType()),
+                q.isPending() ? "Being checked before it can be opened or counted as evidence."
+                        : "Not accepted: " + q.getDecisionReason(),
+                q.getId());
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────────

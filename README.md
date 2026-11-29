@@ -567,3 +567,26 @@ Values marked as demo defaults are starting points for the insurer's decisions, 
 | External identifier cross-reference and staged legacy customer loads | `/migration/...`; Administration → Migration | NS-DAT-001, NS-MIG-001 |
 | Facultative acceptance before cover starts | `FacultativeGate` (`nsure.reinsurance.facultative-gates-activation`) | NS-SH07-002 |
 | Category amendments approved by a second person | `/group/schemes/{ref}/category-amendments` (`nsure.group.category-amendment-approval`) | NS-GL02-002 |
+
+## Read caching, conditional GET and list query budgets (performance)
+
+- **Read caches** (`config/Caches`, Caffeine via Spring Cache): reference lists, the product catalogue (workspace and
+  public), product configurations, rate-table summaries, the role and permission catalogue, the metric dictionary and
+  the interface register. Only data that is the same for every caller is cached, and a permission-gated read is
+  looked up only after the caller's permission check. Nothing per customer, no balance, no user's own authorities and
+  nothing a write decides on (pricing, quotes) is cached; the live management report is read at request time.
+- **Eviction**: `CacheEvictionListener` evicts on every JPA insert/update/delete (and collection change, such as a
+  role's grants) of the entities mapped in `Caches.ENTITY_CACHES`, at once and again after the transaction ends, so
+  no service has to remember to. The few plain-SQL writes (metric dictionary, interface availability) evict with
+  `Caches.evict`. Entries also expire after `nsure.cache.ttl-minutes` (10), which bounds staleness between nodes;
+  `nsure.cache.enabled=false` turns caching off. `PerformanceGapClosureApiTest` checks a write is visible on the
+  next read for each cache.
+- **Conditional GET** (`config/ConditionalGetFilter`): successful GET JSON answers carry a strong `ETag`; a matching
+  `If-None-Match` gets `304` with no body. Spring Security's `Cache-Control: no-store` stays, so browsers never store
+  authenticated data on disk; the workspace keeps the last answer in memory and re-reads conditionally.
+  `nsure.http.etag=false` switches it off.
+- **No N+1 on the hot lists**: claims, applications, policies, receipts, roles and rate tables load their related rows
+  in a fixed number of queries (`hibernate.default_batch_fetch_size: 64` for lazy associations). The test doubles the
+  rows and asserts the query count per request is unchanged, with an absolute budget per list.
+- **Indexes** for the hot filters: migration 390 (claims by policy and status, policies/applications by status,
+  applications by customer, successful premium payments, journal lines by account, outbox events by type and time).

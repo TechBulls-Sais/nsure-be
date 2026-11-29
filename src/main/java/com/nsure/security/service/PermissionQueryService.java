@@ -15,15 +15,21 @@ public class PermissionQueryService {
     private final PermissionRepository permissions;
     private final PlatformSecurityContext security;
 
+    private final org.springframework.cache.CacheManager caches;
+
     public PermissionQueryService(
-            PermissionRepository permissions, PlatformSecurityContext security) {
+            PermissionRepository permissions, PlatformSecurityContext security,
+            org.springframework.cache.CacheManager caches) {
         this.permissions = permissions;
         this.security = security;
+        this.caches = caches;
     }
 
+    /** The permission catalogue, cached after the caller's READ_PERMISSION check; a relabel evicts it. */
     public List<PermissionResponse> list() {
         security.authenticatedUser().validateHasReadPermission("PERMISSION");
-        return permissions.findAllByOrderByGroupingAscCodeAsc().stream().map(this::toResponse).toList();
+        return com.nsure.config.Caches.read(caches, com.nsure.config.Caches.SECURITY_CATALOGUE, "permissions",
+                () -> permissions.findAllByOrderByGroupingAscCodeAsc().stream().map(this::toResponse).toList());
     }
 
     public PermissionResponse get(Long id) {

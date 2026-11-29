@@ -24,6 +24,9 @@ spring:
         timezone:
           default_storage: NORMALIZE_UTC
         auto_quote_keyword: true
+        # Lazy associations and collections (a role's permissions, a table's product) load for up to 64 owners in one
+        # query instead of one query per owner (N+1) when a list touches them.
+        default_batch_fetch_size: 64
   liquibase:
     change-log: classpath:db/changelog/db.changelog-master.yaml
     # Local development migrates on startup. Production runs the separate migrate job instead (guide §8).
@@ -51,6 +54,15 @@ server:
     include-binding-errors: never
 
 nsure:
+  # Read caches for reference data, the product catalogue, rate tables, the role/permission catalogue, the metric
+  # dictionary and the interface register (config/Caches). Writes evict at once; entries also expire after this long,
+  # which bounds staleness between application nodes. false turns caching off.
+  cache:
+    enabled: ${NSURE_CACHE_ENABLED:true}
+    ttl-minutes: ${NSURE_CACHE_TTL_MINUTES:10}
+  # Conditional GET (config/ConditionalGetFilter): GET JSON answers carry an ETag, and If-None-Match gets 304.
+  http:
+    etag: ${NSURE_HTTP_ETAG:true}
   # Browser sessions (NS-SH11-001): ended after this long without use, and at most this long after sign-in.
   auth:
     session-idle-minutes: ${NSURE_SESSION_IDLE_MINUTES:30}

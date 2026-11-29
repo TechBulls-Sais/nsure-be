@@ -42,6 +42,16 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <!-- Read-mostly lookups (reference data, product configuration, rate tables, roles) are cached in-process with
+             Caffeine; every write path that changes them evicts (see config/CacheConfig). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-cache</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+        </dependency>
         <!-- NS-API-003 / NS-NFR-008: the published OpenAPI description of every controller (/v3/api-docs). -->
         <dependency>
             <groupId>org.springdoc</groupId>

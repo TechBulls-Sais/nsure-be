@@ -73,12 +73,18 @@ public class RateTableService {
         return "AGE_" + ageBasis(tier);
     }
 
+    /** Every table with its live version's summary; cached, and evicted by any rate table change. */
     @Transactional(readOnly = true)
+    @org.springframework.cache.annotation.Cacheable(cacheNames = com.nsure.config.Caches.RATE_TABLES, key = "'summaries'")
     public List<RateTableViews.Summary> list() {
         List<RateTableViews.Summary> rows = new ArrayList<>();
-        for (RateTable table : tables()) {
-            Optional<RateTableVersion> current = currentVersion(table);
-            List<RateTableItem> items = current.map(this::items).orElse(List.of());
+        List<RateTable> tables = tables();
+        Map<Long, RateTableVersion> live = currentVersions(tables);
+        Map<Long, List<RateTableItem>> itemsByVersion = itemsOf(live.values());
+        for (RateTable table : tables) {
+            Optional<RateTableVersion> current = Optional.ofNullable(live.get(table.getId()));
+            List<RateTableItem> items = current.map(v -> itemsByVersion.getOrDefault(v.getId(), List.of()))
+                    .orElse(List.of());
             rows.add(new RateTableViews.Summary(
                     table.getRef(), table.getTitle(), table.getProduct().getName(),
                     blank(table.getProduct().getProductType()), table.getTier().getName(),
@@ -322,12 +328,12 @@ public class RateTableService {
     @Transactional(readOnly = true)
     public Map<Long, Priced> pricedTiers() {
         Map<Long, Priced> priced = new HashMap<>();
-        for (RateTable table : tables()) {
-            if (!table.isActive()) {
-                continue;
-            }
-            currentVersion(table).ifPresent(version -> {
-                BigDecimal from = fromPrice(items(version));
+        List<RateTable> active = tables().stream().filter(RateTable::isActive).toList();
+        Map<Long, RateTableVersion> live = currentVersions(active);
+        Map<Long, List<RateTableItem>> itemsByVersion = itemsOf(live.values());
+        for (RateTable table : active) {
+            Optional.ofNullable(live.get(table.getId())).ifPresent(version -> {
+                BigDecimal from = fromPrice(itemsByVersion.getOrDefault(version.getId(), List.of()));
                 if (from != null) {
                     priced.put(table.getTier().getId(), new Priced(table.getRef(), version.getLabel(), from));
                 }
@@ -617,6 +623,37 @@ public class RateTableService {
                 .filter(v -> RateTableVersion.PENDING_APPROVAL.equals(v.getStatus())
                         || RateTableVersion.SCHEDULED.equals(v.getStatus()))
                 .findFirst();
+    }
+
+    /** The live (PUBLISHED, highest-numbered) version of each table, keyed by table id, in one query. */
+    private Map<Long, RateTableVersion> currentVersions(List<RateTable> tables) {
+        if (tables.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, RateTableVersion> live = new HashMap<>();
+        for (RateTableVersion v : em.createQuery("select v from RateTableVersion v where v.rateTable in :tables"
+                        + " and v.status = :published order by v.versionNo desc", RateTableVersion.class)
+                .setParameter("tables", tables)
+                .setParameter("published", RateTableVersion.PUBLISHED)
+                .getResultList()) {
+            live.putIfAbsent(v.getRateTable().getId(), v);
+        }
+        return live;
+    }
+
+    /** The rows of each version, keyed by version id, in one query (same order as {@link #items}). */
+    private Map<Long, List<RateTableItem>> itemsOf(java.util.Collection<RateTableVersion> versions) {
+        if (versions.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<RateTableItem>> byVersion = new HashMap<>();
+        for (RateTableItem item : em.createQuery("select i from RateTableItem i join fetch i.lifeType"
+                        + " where i.version in :versions order by i.displayOrder, i.id", RateTableItem.class)
+                .setParameter("versions", List.copyOf(versions))
+                .getResultList()) {
+            byVersion.computeIfAbsent(item.getVersion().getId(), id -> new ArrayList<>()).add(item);
+        }
+        return byVersion;
     }
 
     List<RateTableItem> items(RateTableVersion version) {

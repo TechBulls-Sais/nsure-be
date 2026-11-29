@@ -39,17 +39,22 @@ public class MetricDictionary {
     private final PlatformSecurityContext security;
     private final EvidenceChain audit;
 
-    public MetricDictionary(JdbcTemplate jdbc, PlatformSecurityContext security, EvidenceChain audit) {
+    private final org.springframework.cache.CacheManager caches;
+
+    public MetricDictionary(JdbcTemplate jdbc, PlatformSecurityContext security, EvidenceChain audit,
+            org.springframework.cache.CacheManager caches) {
         this.jdbc = jdbc;
         this.security = security;
         this.audit = audit;
+        this.caches = caches;
     }
 
     /** Every version, current first within each metric. READ_REPORT. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list() {
         security.authenticatedUser().validateHasPermissionTo("READ_REPORT");
-        return jdbc.query("select * from rpt_metric_definition order by metric_key, version_no desc", (rs, n) -> {
+        return com.nsure.config.Caches.read(caches, com.nsure.config.Caches.METRICS, "versions", () -> List.copyOf(
+                jdbc.query("select * from rpt_metric_definition order by metric_key, version_no desc", (rs, n) -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("key", rs.getString("metric_key"));
             m.put("version", rs.getInt("version_no"));
@@ -64,21 +69,24 @@ public class MetricDictionary {
             m.put("approvedBy", rs.getString("approved_by"));
             m.put("approvedAt", rs.getTimestamp("approved_at") == null ? null
                     : rs.getTimestamp("approved_at").toLocalDateTime());
-            return m;
-        });
+            return java.util.Collections.unmodifiableMap(m);
+        })));
     }
 
     /** Per metric key: APPROVED when an approved version applies, otherwise the latest version's status. */
     public Map<String, String> statuses() {
-        Map<String, String> out = new HashMap<>();
-        jdbc.query("select metric_key, status from rpt_metric_definition order by metric_key, version_no desc", rs -> {
-            String key = rs.getString(1);
-            String status = rs.getString(2);
-            if (APPROVED.equals(status) || !out.containsKey(key)) {
-                out.put(key, APPROVED.equals(out.get(key)) ? APPROVED : status);
-            }
+        return com.nsure.config.Caches.read(caches, com.nsure.config.Caches.METRICS, "statuses", () -> {
+            Map<String, String> out = new HashMap<>();
+            jdbc.query("select metric_key, status from rpt_metric_definition order by metric_key, version_no desc",
+                    rs -> {
+                        String key = rs.getString(1);
+                        String status = rs.getString(2);
+                        if (APPROVED.equals(status) || !out.containsKey(key)) {
+                            out.put(key, APPROVED.equals(out.get(key)) ? APPROVED : status);
+                        }
+                    });
+            return Map.copyOf(out);
         });
-        return out;
     }
 
     /** The definition that applies to a key (approved, else the latest), for drill-through headers. */
@@ -145,6 +153,7 @@ public class MetricDictionary {
                 latest.get("denominator"), latest.get("unit"), latest.get("currency"), latest.get("date_basis"),
                 latest.get("time_basis"), latest.get("time_window"), latest.get("exclusions"), latest.get("owner"),
                 latest.get("requires_approval"), PENDING, note, user.getUsername(), LocalDateTime.now());
+        com.nsure.config.Caches.evict(caches, com.nsure.config.Caches.METRICS);
         audit.record(user.getUsername(), "Metric definition proposed", "Metric", key, "v" + version + ": " + note);
         return Map.of("key", key, "version", version, "status", PENDING);
     }
@@ -166,6 +175,7 @@ public class MetricDictionary {
                 APPROVED);
         jdbc.update("update rpt_metric_definition set status = ?, approved_by = ?, approved_at = ? where metric_key = ?"
                 + " and version_no = ?", APPROVED, user.getUsername(), LocalDateTime.now(), key, version);
+        com.nsure.config.Caches.evict(caches, com.nsure.config.Caches.METRICS);
         audit.record(user.getUsername(), "Metric definition approved", "Metric", key, "v" + version);
         return Map.of("key", key, "version", version, "status", APPROVED);
     }

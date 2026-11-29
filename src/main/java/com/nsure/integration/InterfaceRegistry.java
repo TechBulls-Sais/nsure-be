@@ -23,10 +23,11 @@ public class InterfaceRegistry {
     }
 
     private final JdbcTemplate jdbc;
-    private volatile Map<String, Entry> byCode;
+    private final org.springframework.cache.CacheManager caches;
 
-    public InterfaceRegistry(JdbcTemplate jdbc) {
+    public InterfaceRegistry(JdbcTemplate jdbc, org.springframework.cache.CacheManager caches) {
         this.jdbc = jdbc;
+        this.caches = caches;
     }
 
     public List<Entry> entries() {
@@ -59,15 +60,16 @@ public class InterfaceRegistry {
                 + (e.note() == null || e.note().isBlank() ? "" : ": " + e.note()) + ")";
     }
 
+    /** Called by every write to int_interface (the availability switch). */
     public void invalidate() {
-        byCode = null;
+        com.nsure.config.Caches.evict(caches, com.nsure.config.Caches.INTERFACES);
     }
 
     private Map<String, Entry> load() {
-        Map<String, Entry> cached = byCode;
-        if (cached != null) {
-            return cached;
-        }
+        return com.nsure.config.Caches.read(caches, com.nsure.config.Caches.INTERFACES, "entries", this::read);
+    }
+
+    private Map<String, Entry> read() {
         Map<String, Entry> fresh = new LinkedHashMap<>();
         jdbc.query("select code, name, kind, connection_mode, exception_owner, handlers, available, availability_note"
                 + " from int_interface order by sort_order, code", rs -> {
@@ -78,7 +80,6 @@ public class InterfaceRegistry {
                                     : Arrays.stream(handlers.split(",")).map(String::trim).toList(),
                             rs.getBoolean("available"), rs.getString("availability_note")));
                 });
-        byCode = fresh;
-        return fresh;
+        return java.util.Collections.unmodifiableMap(fresh);
     }
 }

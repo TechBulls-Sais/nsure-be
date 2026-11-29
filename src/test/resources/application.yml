@@ -15,6 +15,9 @@ spring:
         jdbc:
           time_zone: UTC
         auto_quote_keyword: true
+        # Lazy associations and collections (a role's permissions, a table's product) load for up to 64 owners in one
+        # query instead of one query per owner (N+1) when a list touches them.
+        default_batch_fetch_size: 64
 nsure:
   # NS-NFR-010 general budgets are off in tests (RateLimitBudgetTest switches them on); sign-in limits stay on.
   rate-limit:

@@ -15,15 +15,20 @@ public class RoleQueryService {
 
     private final RoleRepository roles;
     private final PlatformSecurityContext security;
+    private final org.springframework.cache.CacheManager caches;
 
-    public RoleQueryService(RoleRepository roles, PlatformSecurityContext security) {
+    public RoleQueryService(RoleRepository roles, PlatformSecurityContext security,
+            org.springframework.cache.CacheManager caches) {
         this.roles = roles;
         this.security = security;
+        this.caches = caches;
     }
 
+    /** The role catalogue, cached after the caller's READ_ROLE check; any role or grant change evicts it. */
     public java.util.List<RoleResponse> list() {
         security.authenticatedUser().validateHasReadPermission("ROLE");
-        return roles.findAllByOrderByNameAsc().stream().map(this::toResponse).toList();
+        return com.nsure.config.Caches.read(caches, com.nsure.config.Caches.SECURITY_CATALOGUE, "roles",
+                () -> roles.findAllByOrderByNameAsc().stream().map(this::toResponse).toList());
     }
 
     public RoleResponse get(Long id) {

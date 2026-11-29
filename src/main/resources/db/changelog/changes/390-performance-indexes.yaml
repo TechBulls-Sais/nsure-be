@@ -1,0 +1,54 @@
+databaseChangeLog:
+  - changeSet:
+      id: 390-performance-indexes
+      author: nsure
+      comment: >
+        Performance (slow data loading): indexes for the filters the busiest reads use. Claims by policy (the claims
+        list's related-claim and limit checks) and by status (work queue, dashboard); policies and applications by
+        status (dashboard, renewals, the evidence queue) and applications by customer (customer view, portal);
+        successful premium payments (dashboard totals); journal lines by account (finance summary and the
+        management report's reconciliation); outbox events by type and time (report reconciliation, integration
+        monitor). Indexes only: no data changes.
+      changes:
+        - createIndex:
+            tableName: ins_claim
+            indexName: ix_ins_claim_policy_ref
+            columns:
+              - column: {name: policy_ref}
+        - createIndex:
+            tableName: ins_claim
+            indexName: ix_ins_claim_status
+            columns:
+              - column: {name: status}
+        - createIndex:
+            tableName: ins_policy
+            indexName: ix_ins_policy_status
+            columns:
+              - column: {name: status}
+        - createIndex:
+            tableName: ins_application
+            indexName: ix_ins_application_status
+            columns:
+              - column: {name: status}
+        - createIndex:
+            tableName: ins_application
+            indexName: ix_ins_application_customer_ref
+            columns:
+              - column: {name: customer_ref}
+        - createIndex:
+            tableName: premium_payment
+            indexName: ix_premium_payment_status_paid
+            columns:
+              - column: {name: status}
+              - column: {name: paid_at}
+        - createIndex:
+            tableName: fin_journal_line
+            indexName: ix_fin_journal_line_account
+            columns:
+              - column: {name: account_code}
+        - createIndex:
+            tableName: int_outbox_event
+            indexName: ix_int_outbox_event_type_time
+            columns:
+              - column: {name: event_type}
+              - column: {name: occurred_at}

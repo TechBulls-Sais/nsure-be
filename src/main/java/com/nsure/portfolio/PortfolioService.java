@@ -190,10 +190,23 @@ public class PortfolioService {
     @Transactional(readOnly = true)
     public List<PortfolioViews.ClaimView> claims() {
         PortfolioScope.Access book = book();
-        return list(InsuranceClaim.class).stream().filter(book::allowsClaim).map(this::claim).toList();
+        return claimViews(list(InsuranceClaim.class).stream().filter(book::allowsClaim).toList());
+    }
+
+    /**
+     * Claim views for a list: documents, evidence and related claims read for all of them at once, so the number of
+     * queries does not grow with the number of claims (one claim at a time cost five or more each).
+     */
+    private List<PortfolioViews.ClaimView> claimViews(List<InsuranceClaim> rows) {
+        List<Long> ids = rows.stream().map(InsuranceClaim::getId).toList();
+        Map<Long, List<PortfolioViews.DocumentView>> documents = ClaimDocumentService.viewsOf(em, ids);
+        ClaimFinancials.ListContext context = claimFinancials.listContext(rows);
+        return rows.stream().map(row -> claim(row, documents.getOrDefault(row.getId(), List.of()),
+                claimFinancials.evidence(row, context), claimFinancials.related(row, context))).toList();
     }
 
     @Transactional(readOnly = true)
+    @org.springframework.cache.annotation.Cacheable(cacheNames = com.nsure.config.Caches.PRODUCTS, key = "'staff'")
     public List<PortfolioViews.ProductView> products() {
         Map<Long, List<PortfolioViews.TierView>> tiers = activeTiers();
         return list(InsuranceProduct.class).stream()
@@ -212,6 +225,7 @@ public class PortfolioService {
 
     /** Products for the public landing page, in catalogue order. */
     @Transactional(readOnly = true)
+    @org.springframework.cache.annotation.Cacheable(cacheNames = com.nsure.config.Caches.PRODUCTS, key = "'public'")
     public List<PortfolioViews.PublicProductView> publicProducts() {
         Map<Long, List<PortfolioViews.TierView>> tiers = activeTiers();
         return list(InsuranceProduct.class).stream()
@@ -284,10 +298,13 @@ public class PortfolioService {
 
     @Transactional(readOnly = true)
     public List<PortfolioViews.CoverView> receipts() {
-        return list(PremiumReceipt.class).stream().map(row -> cover(row, List.of(), List.of(), List.of())).toList();
+        Map<String, Integer> maxBeneficiaries = maxBeneficiariesByProduct();
+        return list(PremiumReceipt.class).stream()
+                .map(row -> cover(row, List.of(), List.of(), List.of(), maxBeneficiaries)).toList();
     }
 
     @Transactional(readOnly = true)
+    @org.springframework.cache.annotation.Cacheable(cacheNames = com.nsure.config.Caches.PRODUCT_CONFIGS, key = "'all'")
     public List<PortfolioViews.ConfigView> productConfigs() {
         return list(ProductConfiguration.class).stream().map(this::config).toList();
     }
@@ -2457,6 +2474,13 @@ public class PortfolioService {
 
     private PortfolioViews.CoverView cover(CoverRecord row, List<PortfolioViews.LifeCoverView> lives,
             List<PortfolioViews.BeneficiaryView> beneficiaries, List<PortfolioViews.DocumentView> documents) {
+        return cover(row, lives, beneficiaries, documents, null);
+    }
+
+    /** maxBeneficiaries: each product's limit by name, read once for a list; null reads it for this row. */
+    private PortfolioViews.CoverView cover(CoverRecord row, List<PortfolioViews.LifeCoverView> lives,
+            List<PortfolioViews.BeneficiaryView> beneficiaries, List<PortfolioViews.DocumentView> documents,
+            Map<String, Integer> maxBeneficiaries) {
         InsurancePolicy policy = row instanceof InsurancePolicy p ? p : null;
         LocalDate today = com.nsure.common.BusinessTime.today();
         return new PortfolioViews.CoverView(
@@ -2478,7 +2502,9 @@ public class PortfolioService {
                         && !policy.getGracePeriodEnd().isBefore(today),
                 beneficiaries,
                 documents,
-                policy != null ? policyWorkflow.terms(policy).getMaxBeneficiaries() : maxBeneficiaries(row.getProduct()),
+                policy != null ? policyWorkflow.terms(policy).getMaxBeneficiaries()
+                        : maxBeneficiaries == null ? maxBeneficiaries(row.getProduct())
+                        : maxBeneficiaries.getOrDefault(row.getProduct(), PolicyWorkflow.MAX_BENEFICIARIES),
                 row instanceof InsuranceApplication a ? blank(a.getQuoteRef()) : policy != null ? blank(policy.getQuoteRef()) : "",
                 row instanceof InsuranceApplication a2 ? a2.getQuoteVersion() : policy != null ? policy.getQuoteVersion() : null,
                 blank(row.getCustomerRef()),
@@ -2528,9 +2554,37 @@ public class PortfolioService {
                 ? beneficiariesOf(ids) : Map.of();
         Map<Long, List<PortfolioViews.DocumentView>> documents = type == InsurancePolicy.class
                 ? PolicyDocumentService.viewsOf(em, ids) : Map.of();
+        Map<String, Integer> maxBeneficiaries = maxBeneficiariesByProduct();
+        if (type == InsurancePolicy.class) {
+            preloadPinnedTerms(rows);
+        }
         return rows.stream().map(row -> cover(row, lives.getOrDefault(row.getId(), List.of()),
-                beneficiaries.getOrDefault(row.getId(), List.of()), documents.getOrDefault(row.getId(), List.of())))
-                .toList();
+                beneficiaries.getOrDefault(row.getId(), List.of()), documents.getOrDefault(row.getId(), List.of()),
+                maxBeneficiaries)).toList();
+    }
+
+    /** Each product's beneficiary limit, by name, in one query (a list read it once per row before). */
+    private Map<String, Integer> maxBeneficiariesByProduct() {
+        Map<String, Integer> limits = new HashMap<>();
+        for (Object[] row : em.createQuery("select p.name, p.maxBeneficiaries from InsuranceProduct p", Object[].class)
+                .getResultList()) {
+            limits.putIfAbsent((String) row[0], (Integer) row[1]);
+        }
+        return limits;
+    }
+
+    /**
+     * Loads the product versions the policies are pinned to in one query, so each policy's terms lookup
+     * ({@code em.find}) is answered from the persistence context instead of a query per policy.
+     */
+    private void preloadPinnedTerms(List<? extends CoverRecord> rows) {
+        List<Long> pinned = rows.stream().filter(InsurancePolicy.class::isInstance)
+                .map(row -> ((InsurancePolicy) row).getProductVersionId()).filter(java.util.Objects::nonNull)
+                .distinct().toList();
+        if (!pinned.isEmpty()) {
+            em.createQuery("select v from ProductVersion v where v.id in :ids", ProductVersion.class)
+                    .setParameter("ids", pinned).getResultList();
+        }
     }
 
     /** Policy Life Cover rows of applications or policies (only those ids, unless null), keyed by record id. */
@@ -2569,6 +2623,12 @@ public class PortfolioService {
                 && em.contains(row)) {
             em.flush();
         }
+        return claim(row, ClaimDocumentService.views(em, row.getId()), claimFinancials.evidence(row),
+                claimFinancials.related(row));
+    }
+
+    private PortfolioViews.ClaimView claim(InsuranceClaim row, List<PortfolioViews.DocumentView> documents,
+            List<PortfolioViews.EvidenceItem> evidence, List<PortfolioViews.RelatedClaim> related) {
         return new PortfolioViews.ClaimView(
                 row.getRef(), row.getCustomerName(), row.getProduct(), row.getAmount(), row.getPremium(),
                 row.getStatus(), row.getRecordDate(), blank(row.getClaimType()), blank(row.getDescription()),
@@ -2585,7 +2645,7 @@ public class PortfolioService {
                 blank(row.getRejectionReason()), row.getPayoutAmount(), blank(row.getPayoutReference()),
                 row.getPaidAt() == null ? "" : row.getPaidAt().withNano(0).toString(),
                 ClaimWorkflow.allowedActions(row),
-                ClaimDocumentService.views(em, row.getId()),
+                documents,
                 blank(row.getCheckOverrideReason()),
                 blank(ClaimWorkflow.auditFlag(row)),
                 row.getStpEligible(),
@@ -2598,8 +2658,8 @@ public class PortfolioService {
                 row.getRowVersion(),
                 blank(row.getCoveredLifeName()).isEmpty() ? row.getCustomerName() : row.getCoveredLifeName(),
                 row.getReserveAmount(),
-                claimFinancials.evidence(row),
-                claimFinancials.related(row),
+                evidence,
+                related,
                 blank(row.getNotificationSource()),
                 blank(row.getExclusionNote()), row.getReferredLimit(), blank(row.getReferralNote()),
                 blank(row.getPayeeChangedBy()));

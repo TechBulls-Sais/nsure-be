@@ -277,15 +277,34 @@ public class ClaimDocumentService {
                         "select d from ClaimDocument d where d.claimId = :claim order by d.id", ClaimDocument.class)
                 .setParameter("claim", claimId)
                 .getResultStream()
-                .map(d -> new PortfolioViews.DocumentView(
-                        d.getId(), d.getDocumentType(), d.getFileName(), d.getContentType(), d.getSizeBytes(),
-                        d.getUploadedBy(), d.getUploadedAt().withNano(0).toString(), d.getStatus(), d.getSha256(),
-                        d.getSupersededBy(), d.getSupersededReason(), d.getScanStatus(),
-                        DocumentIntake.sourceLabel(d.getSourceChannel()),
-                        DocumentIntake.classification(d.getDocumentType()), intakeNote(d), null))
+                .map(ClaimDocumentService::view)
                 .toList());
         views.addAll(DocumentQuarantine.heldViews(em, claimId));
         return views;
+    }
+
+    /** {@link #views} of many claims in two queries, keyed by claim id (a claim without documents is absent). */
+    static java.util.Map<Long, List<PortfolioViews.DocumentView>> viewsOf(EntityManager em, List<Long> claimIds) {
+        java.util.Map<Long, List<PortfolioViews.DocumentView>> byClaim = new java.util.HashMap<>();
+        if (claimIds.isEmpty()) {
+            return byClaim;
+        }
+        for (ClaimDocument d : em.createQuery("select d from ClaimDocument d where d.claimId in :claims order by d.id",
+                ClaimDocument.class).setParameter("claims", claimIds).getResultList()) {
+            byClaim.computeIfAbsent(d.getClaimId(), k -> new java.util.ArrayList<>()).add(view(d));
+        }
+        DocumentQuarantine.heldViewsOf(em, claimIds).forEach((claim, held) ->
+                byClaim.computeIfAbsent(claim, k -> new java.util.ArrayList<>()).addAll(held));
+        return byClaim;
+    }
+
+    private static PortfolioViews.DocumentView view(ClaimDocument d) {
+        return new PortfolioViews.DocumentView(
+                d.getId(), d.getDocumentType(), d.getFileName(), d.getContentType(), d.getSizeBytes(),
+                d.getUploadedBy(), d.getUploadedAt().withNano(0).toString(), d.getStatus(), d.getSha256(),
+                d.getSupersededBy(), d.getSupersededReason(), d.getScanStatus(),
+                DocumentIntake.sourceLabel(d.getSourceChannel()),
+                DocumentIntake.classification(d.getDocumentType()), intakeNote(d), null);
     }
 
     private static String intakeNote(ClaimDocument d) {

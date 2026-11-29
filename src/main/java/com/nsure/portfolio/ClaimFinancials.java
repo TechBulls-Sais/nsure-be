@@ -307,6 +307,122 @@ public class ClaimFinancials {
         return related;
     }
 
+    // ── list views: the same evidence and related-claim answers for many claims in a fixed number of queries ──
+
+    /** What {@link #evidence(InsuranceClaim, ListContext)} and {@link #related(InsuranceClaim, ListContext)} read. */
+    public record ListContext(Map<Long, List<String>> received, List<ClaimLedgers.EvidenceRequirement> requirements,
+            Map<String, List<InsuranceClaim>> claimsByPolicy, Map<String, ClaimLedgers.Link> links,
+            Map<String, String> lifeKeys) {
+    }
+
+    /** Loads, in four queries whatever the number of claims, what the evidence and related views of these need. */
+    public ListContext listContext(List<InsuranceClaim> claims) {
+        List<Long> ids = claims.stream().map(InsuranceClaim::getId).filter(java.util.Objects::nonNull).toList();
+        Map<Long, List<String>> received = new java.util.HashMap<>();
+        if (!ids.isEmpty()) {
+            for (Object[] row : em.createQuery("select d.claimId, d.documentType from ClaimDocument d"
+                            + " where d.claimId in :ids and d.status <> 'SUPERSEDED'", Object[].class)
+                    .setParameter("ids", ids).getResultList()) {
+                received.computeIfAbsent((Long) row[0], k -> new ArrayList<>()).add((String) row[1]);
+            }
+        }
+        List<ClaimLedgers.EvidenceRequirement> requirements = em.createQuery("select r from ClaimEvidenceRequirement r"
+                + " order by r.displayOrder, r.id", ClaimLedgers.EvidenceRequirement.class).getResultList();
+        List<String> policies = claims.stream().map(InsuranceClaim::getPolicyRef).filter(java.util.Objects::nonNull)
+                .distinct().toList();
+        Map<String, List<InsuranceClaim>> byPolicy = new java.util.HashMap<>();
+        Map<String, ClaimLedgers.Link> links = new java.util.HashMap<>();
+        if (!policies.isEmpty()) {
+            for (InsuranceClaim c : em.createQuery("select c from InsuranceClaim c where c.policyRef in :policies"
+                    + " order by c.id", InsuranceClaim.class).setParameter("policies", policies).getResultList()) {
+                byPolicy.computeIfAbsent(c.getPolicyRef(), k -> new ArrayList<>()).add(c);
+            }
+            List<String> refs = byPolicy.values().stream().flatMap(List::stream).map(InsuranceClaim::getRef).toList();
+            // Ascending id, so the latest link for a pair is the one kept (as link() picks the highest id).
+            for (ClaimLedgers.Link l : em.createQuery("select l from ClaimLink l where l.claimRef in :refs"
+                    + " and l.relatedRef in :refs order by l.id", ClaimLedgers.Link.class)
+                    .setParameter("refs", refs).getResultList()) {
+                links.put(pair(l.getClaimRef(), l.getRelatedRef()), l);
+            }
+        }
+        return new ListContext(received, requirements, byPolicy, links, lifeKeys(byPolicy));
+    }
+
+    /** {@link #lifeKey} of every claim given, keyed by claim reference, in at most two queries. */
+    private Map<String, String> lifeKeys(Map<String, List<InsuranceClaim>> byPolicy) {
+        List<InsuranceClaim> all = byPolicy.values().stream().flatMap(List::stream).toList();
+        Map<String, Long> mainLife = new java.util.HashMap<>();
+        List<String> unnamed = all.stream().filter(c -> c.getCoveredLifeId() == null).map(InsuranceClaim::getPolicyRef)
+                .distinct().toList();
+        if (!unnamed.isEmpty()) {
+            for (Object[] row : em.createQuery("select l.policy.ref, l.id from PolicyLifeCover l where l.policy.ref in :refs"
+                    + " and l.relationship.selfRelationship = true order by l.id", Object[].class)
+                    .setParameter("refs", unnamed).getResultList()) {
+                mainLife.putIfAbsent((String) row[0], (Long) row[1]);
+            }
+        }
+        Map<Long, Long> person = new java.util.HashMap<>();
+        List<Long> lives = java.util.stream.Stream.concat(
+                all.stream().map(InsuranceClaim::getCoveredLifeId), mainLife.values().stream())
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (!lives.isEmpty()) {
+            for (PolicyLifeCover row : em.createQuery("select l from PolicyLifeCover l where l.id in :ids",
+                    PolicyLifeCover.class).setParameter("ids", lives).getResultList()) {
+                person.put(row.getId(), row.getPersonId());
+            }
+        }
+        Map<String, String> keys = new java.util.HashMap<>();
+        for (InsuranceClaim c : all) {
+            Long life = c.getCoveredLifeId() != null ? c.getCoveredLifeId() : mainLife.get(c.getPolicyRef());
+            keys.put(c.getRef(), life == null ? "PRINCIPAL" : "LIFE-" + person.getOrDefault(life, life));
+        }
+        return keys;
+    }
+
+    /** {@link #evidence(InsuranceClaim)} answered from a {@link ListContext}. */
+    public List<PortfolioViews.EvidenceItem> evidence(InsuranceClaim claim, ListContext context) {
+        List<String> received = claim.getId() == null ? List.of() : context.received().getOrDefault(claim.getId(), List.of());
+        List<PortfolioViews.EvidenceItem> items = new ArrayList<>();
+        for (ClaimLedgers.EvidenceRequirement r : context.requirements()) {
+            // As the query: claim type equal (never null) and the product unset or equal.
+            if (claim.getClaimType() == null || !claim.getClaimType().equals(r.getClaimType())
+                    || (r.getProduct() != null && !r.getProduct().equals(claim.getProduct()))) {
+                continue;
+            }
+            items.add(new PortfolioViews.EvidenceItem(r.getDocumentType(), r.isMandatory(),
+                    received.contains(r.getDocumentType())));
+        }
+        return items;
+    }
+
+    /** {@link #related(InsuranceClaim)} answered from a {@link ListContext}. */
+    public List<PortfolioViews.RelatedClaim> related(InsuranceClaim claim, ListContext context) {
+        if (claim.getPolicyRef() == null) {
+            return List.of();
+        }
+        LocalDate event = date(claim.getEventDate());
+        List<PortfolioViews.RelatedClaim> related = new ArrayList<>();
+        for (InsuranceClaim other : context.claimsByPolicy().getOrDefault(claim.getPolicyRef(), List.of())) {
+            if (other.getRef().equals(claim.getRef())) {
+                continue;
+            }
+            LocalDate otherEvent = date(other.getEventDate());
+            boolean sameLife = context.lifeKeys().get(other.getRef()).equals(context.lifeKeys().get(claim.getRef()));
+            boolean close = event != null && otherEvent != null
+                    && Math.abs(ChronoUnit.DAYS.between(event, otherEvent)) <= DUPLICATE_WINDOW_DAYS;
+            ClaimLedgers.Link link = context.links().get(pair(claim.getRef(), other.getRef()));
+            boolean possible = link == null ? sameLife && close : ClaimLedgers.Link.SAME_EVENT.equals(link.getType());
+            related.add(new PortfolioViews.RelatedClaim(other.getRef(), other.getStatus(), other.getEventDate(),
+                    nameOf(other), other.getClaimType(), possible, link == null ? null : link.getType(),
+                    link == null ? null : link.getNote(), link == null ? null : link.getLinkedBy()));
+        }
+        return related;
+    }
+
+    private static String pair(String a, String b) {
+        return a.compareTo(b) <= 0 ? a + "|" + b : b + "|" + a;
+    }
+
     /** The link between two claims, whichever way it was recorded. */
     ClaimLedgers.Link link(String claimRef, String otherRef) {
         return em.createQuery("select l from ClaimLink l where (l.claimRef = :a and l.relatedRef = :b)"
