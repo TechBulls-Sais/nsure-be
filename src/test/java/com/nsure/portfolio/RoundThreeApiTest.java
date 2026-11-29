@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.nsure.testsupport.PricingInputs;
 import com.jayway.jsonpath.JsonPath;
 import com.nsure.platform.PlatformService;
 import java.time.LocalDate;
@@ -59,7 +60,8 @@ class RoundThreeApiTest {
     @Test
     void theCalculationTesterPricesAnyInputsWithoutSavingAQuote() throws Exception {
         Long quotesBefore = jdbc.queryForObject("select count(*) from nb_quote", Long.class);
-        String inputs = "{\"product\":\"Term Life\",\"tier\":\"Bronze\",\"dateOfBirth\":\"1985-06-15\"}";
+        String explicit = PricingInputs.fields(mockMvc, "Term Life");
+        String inputs = "{\"product\":\"Term Life\",\"tier\":\"Bronze\",\"dateOfBirth\":\"1985-06-15\"," + explicit + "}";
         String first = mockMvc.perform(json(post("/portfolio/calculation-test"), "admin", inputs))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.product").value("Term Life"))
@@ -71,7 +73,7 @@ class RoundThreeApiTest {
         assertThat(hash).matches("[0-9a-f]{64}");
         // The same inputs, in any order, hash the same: a result can be matched to a golden case.
         mockMvc.perform(json(post("/portfolio/calculation-test"), "admin",
-                        "{\"dateOfBirth\":\"1985-06-15\",\"tier\":\"Bronze\",\"product\":\"Term Life\"}"))
+                        "{" + explicit + ",\"dateOfBirth\":\"1985-06-15\",\"tier\":\"Bronze\",\"product\":\"Term Life\"}"))
                 .andExpect(jsonPath("$.inputHash").value(hash));
         mockMvc.perform(json(post("/portfolio/calculation-test"), "admin", "{\"product\":\"Term Life\",\"tier\":\"Bronze\"}"))
                 .andExpect(status().isBadRequest())

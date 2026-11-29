@@ -1,0 +1,288 @@
+{
+  "baseline": {
+    "revision": 1,
+    "approvedBy": "actuary (demo baseline, awaiting the insurer's actuarial sign-off)",
+    "approvedOn": "2026-11-29",
+    "checksum": "bbaf63acfad563addcbf78c28a79e86bab3557b7045c75290b241aa4a8e4c696",
+    "note": "Changing any vector, or a formula so that a vector no longer passes, fails the build and the deployment until a revised baseline is approved: new revision, approver and checksum."
+  },
+  "vectors": [
+    {
+      "id": "AGE-LEAP-01",
+      "formula": "age-basis/1",
+      "description": "Born 29 Feb: still 25 on 28 Feb of a common year",
+      "inputs": {
+        "dateOfBirth": "2000-02-29",
+        "on": "2026-02-28",
+        "basis": "LAST_BIRTHDAY"
+      },
+      "expected": "25"
+    },
+    {
+      "id": "AGE-LEAP-02",
+      "formula": "age-basis/1",
+      "description": "Born 29 Feb: 26 from 1 Mar of a common year",
+      "inputs": {
+        "dateOfBirth": "2000-02-29",
+        "on": "2026-03-01",
+        "basis": "LAST_BIRTHDAY"
+      },
+      "expected": "26"
+    },
+    {
+      "id": "AGE-LEAP-03",
+      "formula": "age-basis/1",
+      "description": "Born 29 Feb: 28 on 29 Feb of a leap year",
+      "inputs": {
+        "dateOfBirth": "2000-02-29",
+        "on": "2028-02-29",
+        "basis": "LAST_BIRTHDAY"
+      },
+      "expected": "28"
+    },
+    {
+      "id": "AGE-EDGE-01",
+      "formula": "age-basis/1",
+      "description": "Nearest birthday: one day before the half-year",
+      "inputs": {
+        "dateOfBirth": "1990-06-15",
+        "on": "2026-12-14",
+        "basis": "NEAREST_BIRTHDAY"
+      },
+      "expected": "36"
+    },
+    {
+      "id": "AGE-EDGE-02",
+      "formula": "age-basis/1",
+      "description": "Nearest birthday: on the half-year rounds up",
+      "inputs": {
+        "dateOfBirth": "1990-06-15",
+        "on": "2026-12-15",
+        "basis": "NEAREST_BIRTHDAY"
+      },
+      "expected": "37"
+    },
+    {
+      "id": "AGE-EDGE-03",
+      "formula": "age-basis/1",
+      "description": "Next birthday: 17 last birthday is 18 next",
+      "inputs": {
+        "dateOfBirth": "2008-11-30",
+        "on": "2026-11-29",
+        "basis": "NEXT_BIRTHDAY"
+      },
+      "expected": "18"
+    },
+    {
+      "id": "AGE-EDGE-04",
+      "formula": "age-basis/1",
+      "description": "Minimum entry age reached on the birthday",
+      "inputs": {
+        "dateOfBirth": "2008-11-29",
+        "on": "2026-11-29",
+        "basis": "LAST_BIRTHDAY"
+      },
+      "expected": "18"
+    },
+    {
+      "id": "AGE-EDGE-05",
+      "formula": "age-basis/1",
+      "description": "Maximum entry age: the day before the 65th birthday",
+      "inputs": {
+        "dateOfBirth": "1961-11-30",
+        "on": "2026-11-29",
+        "basis": "LAST_BIRTHDAY"
+      },
+      "expected": "64"
+    },
+    {
+      "id": "CHG-01",
+      "formula": "premium-charges/1",
+      "description": "Demo Whole of Life Gold: 5% discount, 12.50 fee, 1% levy",
+      "inputs": {
+        "riskPremium": "360.00",
+        "charges": [
+          {
+            "code": "LOYALTY5",
+            "kind": "DISCOUNT",
+            "method": "PERCENT",
+            "value": "5"
+          },
+          {
+            "code": "ADMINFEE",
+            "kind": "FEE",
+            "method": "FIXED",
+            "value": "12.5"
+          },
+          {
+            "code": "LEVY1",
+            "kind": "TAX",
+            "method": "PERCENT",
+            "value": "1"
+          }
+        ]
+      },
+      "expected": "358.05"
+    },
+    {
+      "id": "CHG-02",
+      "formula": "premium-charges/1",
+      "description": "Half-up rounding at each step",
+      "inputs": {
+        "riskPremium": "99.99",
+        "charges": [
+          {
+            "code": "D",
+            "kind": "DISCOUNT",
+            "method": "PERCENT",
+            "value": "2.5"
+          },
+          {
+            "code": "T",
+            "kind": "TAX",
+            "method": "PERCENT",
+            "value": "15"
+          }
+        ]
+      },
+      "expected": "112.11"
+    },
+    {
+      "id": "PRO-LEAP-01",
+      "formula": "proration-daily/1",
+      "description": "February of a leap year has 29 days",
+      "inputs": {
+        "monthlyChange": "30.00",
+        "periodEnd": "2028-03-01",
+        "effective": "2028-02-15"
+      },
+      "expected": "15.52"
+    },
+    {
+      "id": "PRO-02",
+      "formula": "proration-daily/1",
+      "description": "February of a common year has 28 days",
+      "inputs": {
+        "monthlyChange": "30.00",
+        "periodEnd": "2027-03-01",
+        "effective": "2027-02-15"
+      },
+      "expected": "15.00"
+    },
+    {
+      "id": "PRO-BACK-03",
+      "formula": "proration-daily/1",
+      "description": "Backdated decrease: this period plus one whole month",
+      "inputs": {
+        "monthlyChange": "-12.00",
+        "periodEnd": "2026-12-01",
+        "effective": "2026-09-10"
+      },
+      "expected": "-24.00"
+    },
+    {
+      "id": "REF-LEAP-01",
+      "formula": "refund-pro-rata/1",
+      "description": "Unearned premium in a leap year (366 days)",
+      "inputs": {
+        "premiumPaid": "1200.00",
+        "coverFrom": "2028-01-01",
+        "coverTo": "2029-01-01",
+        "cancelledOn": "2028-03-01"
+      },
+      "expected": "1003.28"
+    },
+    {
+      "id": "REF-02",
+      "formula": "refund-pro-rata/1",
+      "description": "Unearned premium in a common year (365 days)",
+      "inputs": {
+        "premiumPaid": "1200.00",
+        "coverFrom": "2027-01-01",
+        "coverTo": "2028-01-01",
+        "cancelledOn": "2027-03-01"
+      },
+      "expected": "1006.03"
+    },
+    {
+      "id": "REF-COOL-03",
+      "formula": "refund-cooling-off/1",
+      "description": "Cooling-off refunds every premium collected",
+      "inputs": {
+        "premiums": [
+          "150.00",
+          "150.00",
+          "37.5"
+        ]
+      },
+      "expected": "337.50"
+    },
+    {
+      "id": "CLM-01",
+      "formula": "claim-benefit/1",
+      "description": "Outstanding premium deducted",
+      "inputs": {
+        "sumAssured": "50000",
+        "deductions": "450.00",
+        "limitRemaining": "100000"
+      },
+      "expected": "49550.00"
+    },
+    {
+      "id": "CLM-02",
+      "formula": "claim-benefit/1",
+      "description": "Capped by the remaining benefit limit",
+      "inputs": {
+        "sumAssured": "50000",
+        "deductions": "0",
+        "limitRemaining": "20000.00"
+      },
+      "expected": "20000.00"
+    },
+    {
+      "id": "CLM-03",
+      "formula": "claim-benefit/1",
+      "description": "Deductions above the sum assured pay nothing",
+      "inputs": {
+        "sumAssured": "100",
+        "deductions": "150",
+        "limitRemaining": "1000"
+      },
+      "expected": "0.00"
+    },
+    {
+      "id": "CC-01",
+      "formula": "carecash-benefit/1",
+      "description": "Admission: ward, ICU, surgery and a long-stay uplift",
+      "inputs": {
+        "dailyBenefit": "500.00",
+        "wardDays": "8",
+        "icuDays": "2",
+        "icuPercent": "200",
+        "surgeryPercent": "100",
+        "dailyMultiples": "1"
+      },
+      "expected": "7000.00"
+    },
+    {
+      "id": "CC-02",
+      "formula": "carecash-benefit/1",
+      "description": "Day case at 50% of the daily benefit",
+      "inputs": {
+        "dailyBenefit": "250",
+        "dayCasePercent": "50"
+      },
+      "expected": "125.00"
+    },
+    {
+      "id": "CC-03",
+      "formula": "carecash-benefit/1",
+      "description": "Accidental death fixed benefit",
+      "inputs": {
+        "dailyBenefit": "500.00",
+        "fixedAmount": "20000"
+      },
+      "expected": "20000.00"
+    }
+  ]
+}

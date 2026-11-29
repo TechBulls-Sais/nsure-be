@@ -1,0 +1,18 @@
+databaseChangeLog:
+  - changeSet:
+      id: 347-claim-split-payouts
+      author: nsure
+      comment: >-
+        NS-SH05-003: a claim's benefit lines drive the payout. A line's own payee is verified by someone other than who
+        entered it; the approved payout is allocated to the lines (recorded with its rounding) and each line is paid by
+        its own payout instruction.
+      changes:
+        - addColumn:
+            tableName: clm_benefit_line
+            columns:
+              - column: {name: payee_method, type: varchar(30)}
+              - column: {name: payee_verified_by, type: varchar(100)}
+              - column: {name: payee_verified_at, type: timestamp(6)}
+              - column: {name: payout_amount, type: 'decimal(19,2)'}
+              - column: {name: allocation_trace, type: varchar(500)}
+              - column: {name: instruction_ref, type: varchar(20)}

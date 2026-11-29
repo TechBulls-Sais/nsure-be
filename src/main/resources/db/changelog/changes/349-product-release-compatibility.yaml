@@ -1,0 +1,12 @@
+databaseChangeLog:
+  - changeSet:
+      id: 349-product-release-compatibility
+      author: nsure
+      comment: >-
+        NS-SH02-002: the manifest of the release last put on sale is kept, so the next release of the configuration is
+        checked for cross-version compatibility (formula versions, benefits held by in-force policies, age basis).
+      changes:
+        - addColumn:
+            tableName: ins_product_config
+            columns:
+              - column: {name: released_manifest, type: varchar(4000)}

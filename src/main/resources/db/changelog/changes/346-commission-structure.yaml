@@ -1,0 +1,157 @@
+databaseChangeLog:
+  - changeSet:
+      id: 346-commission-dimensions
+      author: nsure
+      comment: >-
+        NS-SH06-002: commission rules by intermediary level, premium basis (collected or annualised) and agreement
+        version as well as product, intermediary type and date; the intermediary carries its level. NS-SH06-004:
+        overrides to the upline on a downline's business (proposed by one person, approved by another), persistency
+        terms, runs and measures (RFP-PERS, demo terms awaiting D08). NS-SH06-001: licence and appointment evidence
+        documents, verified by a second person. NS-SH06-006: the simulated bank's settlement of a payment batch.
+      changes:
+        - addColumn:
+            tableName: dist_intermediary
+            columns:
+              - column: {name: intermediary_level, type: varchar(20), defaultValue: STANDARD, constraints: {nullable: false}}
+        - addColumn:
+            tableName: dist_commission_rule
+            columns:
+              - column: {name: intermediary_level, type: varchar(20)}
+              - column: {name: premium_basis, type: varchar(20), defaultValue: COLLECTED, constraints: {nullable: false}}
+              - column: {name: agreement_ref, type: varchar(20)}
+              - column: {name: agreement_version, type: int}
+        # A rule is now unique by level and agreement as well; general rules stay unique through the service.
+        - dropUniqueConstraint:
+            tableName: dist_commission_rule
+            constraintName: uk_dist_rule_product_type_from
+        - addUniqueConstraint:
+            tableName: dist_commission_rule
+            columnNames: product, intermediary_type, effective_from, intermediary_level, agreement_ref
+            constraintName: uk_dist_rule_scope_from
+        - addColumn:
+            tableName: dist_payment_batch
+            columns:
+              - column: {name: settled_amount, type: 'decimal(15,2)'}
+              - column: {name: bank_reference, type: varchar(60)}
+        - createTable:
+            tableName: dist_commission_override
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_dist_commission_override}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_dist_override_ref}}
+              - column: {name: intermediary_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: product, type: varchar(100)}
+              - column: {name: basis, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: rate_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: effective_from, type: date, constraints: {nullable: false}}
+              - column: {name: effective_to, type: date}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: reason, type: varchar(300)}
+              - column: {name: proposed_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: proposed_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(300)}
+        - createTable:
+            tableName: dist_persistency_terms
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_dist_persistency_terms}}
+              - column: {name: version_no, type: int, constraints: {nullable: false, unique: true, uniqueConstraintName: uk_dist_persistency_version}}
+              - column: {name: measure_months, type: int, constraints: {nullable: false}}
+              - column: {name: cohort_months, type: int, constraints: {nullable: false}}
+              - column: {name: min_policies, type: int, constraints: {nullable: false}}
+              - column: {name: bonus_threshold_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: bonus_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: clawback_threshold_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: clawback_percent, type: 'decimal(5,2)', constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: note, type: varchar(300)}
+              - column: {name: proposed_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: proposed_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: approved_by, type: varchar(100)}
+              - column: {name: approved_at, type: timestamp(6)}
+        - createTable:
+            tableName: dist_persistency_run
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_dist_persistency_run}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_dist_persistency_run_ref}}
+              - column: {name: as_of, type: date, constraints: {nullable: false}}
+              - column: {name: terms_version, type: int, constraints: {nullable: false}}
+              - column: {name: cohort_from, type: date, constraints: {nullable: false}}
+              - column: {name: cohort_to, type: date, constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: run_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: run_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: posted_by, type: varchar(100)}
+              - column: {name: posted_at, type: timestamp(6)}
+        - createTable:
+            tableName: dist_persistency_measure
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_dist_persistency_measure}}
+              - column: {name: run_id, type: bigint, constraints: {nullable: false}}
+              - column: {name: intermediary_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: issued_count, type: int, constraints: {nullable: false}}
+              - column: {name: in_force_count, type: int, constraints: {nullable: false}}
+              - column: {name: persistency_percent, type: 'decimal(7,2)'}
+              - column: {name: outcome, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: basis_amount, type: 'decimal(15,2)', constraints: {nullable: false}}
+              - column: {name: adjustment_amount, type: 'decimal(15,2)', constraints: {nullable: false}}
+              - column: {name: commission_ref, type: varchar(20)}
+              - column: {name: detail, type: varchar(500)}
+        - createIndex:
+            tableName: dist_persistency_measure
+            indexName: ix_dist_persistency_measure_run
+            columns:
+              - column: {name: run_id}
+        - createTable:
+            tableName: dist_licence_evidence
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_dist_licence_evidence}}
+              - column: {name: intermediary_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: kind, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: reference_no, type: varchar(60)}
+              - column: {name: issued_on, type: date}
+              - column: {name: expires_on, type: date}
+              - column: {name: file_name, type: varchar(200), constraints: {nullable: false}}
+              - column: {name: content_type, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: size_bytes, type: bigint, constraints: {nullable: false}}
+              - column: {name: sha256, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: content, type: longblob, constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: uploaded_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: uploaded_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(300)}
+        - createIndex:
+            tableName: dist_licence_evidence
+            indexName: ix_dist_licence_evidence_int
+            columns:
+              - column: {name: intermediary_ref}
+  - changeSet:
+      id: 346-commission-structure-demo
+      author: nsure
+      context: demo
+      comment: >-
+        Demo hierarchy: Kagiso Sebina (INT-00001, the agent portal login) is a principal agent with Boitumelo Tau
+        (INT-00003) in the downline and a 2.5% override on that downline's initial commission (approved, demo).
+        Demo persistency terms v1 (RFP-PERS) awaiting decision D08; a production installation starts with none and
+        approves its own.
+      changes:
+        - sql:
+            sql: >-
+              INSERT INTO dist_persistency_terms (version_no, measure_months, cohort_months, min_policies,
+              bonus_threshold_percent, bonus_percent, clawback_threshold_percent, clawback_percent, status, note,
+              proposed_by, proposed_at, approved_by, approved_at)
+              VALUES (1, 13, 12, 1, 85.00, 10.00, 60.00, 15.00, 'APPROVED',
+              'DEMO TERMS awaiting decision D08: 13-month persistency of policies issued in the cohort year; at or above 85% earns a bonus of 10% of their initial commission, below 60% claws back 15%.',
+              'system', CURRENT_TIMESTAMP, 'system (demo terms)', CURRENT_TIMESTAMP)
+        - sql:
+            sql: >-
+              UPDATE dist_intermediary SET intermediary_level = 'PRINCIPAL' WHERE record_ref = 'INT-00001';
+              UPDATE dist_intermediary SET parent_id = (SELECT p.id FROM (SELECT id FROM dist_intermediary WHERE record_ref = 'INT-00001') p)
+              WHERE record_ref = 'INT-00003';
+              INSERT INTO dist_commission_override (record_ref, intermediary_ref, product, basis, rate_percent,
+              effective_from, status, reason, proposed_by, proposed_at, decided_by, decided_at, decision_note)
+              VALUES ('OVR-00001', 'INT-00001', NULL, 'INITIAL', 2.50, DATE '2026-01-01', 'APPROVED',
+              'Demo: principal agent override on the downline''s initial commission', 'system', CURRENT_TIMESTAMP,
+              'system (demo terms)', CURRENT_TIMESTAMP, 'Demo terms awaiting D08')

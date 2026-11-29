@@ -25,8 +25,31 @@ public final class ProductRules {
 
     /** One rule's schema. {@code type}: INT, MONEY, ENUM or LIST. */
     public record RuleDef(String key, String label, String type, String unit, Integer min, Integer max,
-            List<String> allowed, String owner, String releaseGroup, String help) {
+            List<String> allowed, String owner, String releaseGroup, String help, Map<String, List<String>> itemSchema) {
+
+        public RuleDef(String key, String label, String type, String unit, Integer min, Integer max,
+                List<String> allowed, String owner, String releaseGroup, String help) {
+            this(key, label, type, unit, min, max, allowed, owner, releaseGroup, help, null);
+        }
     }
+
+    // ── NS-SH02-001: typed benefit definitions (not free text) ──────────────────────────────────────
+    public static final List<String> BENEFIT_CODES = List.of("DEATH", "ACCIDENTAL_DEATH", "FUNERAL",
+            "CRITICAL_ILLNESS", "DISABILITY", "INCOME_PROTECTION", "HOSPITAL_CASH", "CASHBACK", "RETURN_OF_PREMIUM");
+    public static final List<String> BENEFIT_EVENTS = List.of("DEATH", "ACCIDENTAL_DEATH", "CI_DIAGNOSIS",
+            "PERMANENT_DISABILITY", "TEMPORARY_DISABILITY", "HOSPITALISATION", "SURVIVAL");
+    public static final List<String> BENEFIT_BASES = List.of("SUM_ASSURED_PERCENT", "FIXED", "DAILY_BENEFIT");
+    /** Which insured event pays which benefit (a benefit paid on any other event is refused). */
+    static final Map<String, List<String>> BENEFIT_EVENT = Map.of(
+            "DEATH", List.of("DEATH"),
+            "ACCIDENTAL_DEATH", List.of("ACCIDENTAL_DEATH"),
+            "FUNERAL", List.of("DEATH", "ACCIDENTAL_DEATH"),
+            "CRITICAL_ILLNESS", List.of("CI_DIAGNOSIS"),
+            "DISABILITY", List.of("PERMANENT_DISABILITY"),
+            "INCOME_PROTECTION", List.of("TEMPORARY_DISABILITY", "PERMANENT_DISABILITY"),
+            "HOSPITAL_CASH", List.of("HOSPITALISATION"),
+            "CASHBACK", List.of("SURVIVAL"),
+            "RETURN_OF_PREMIUM", List.of("SURVIVAL"));
 
     public static final List<RuleDef> CATALOG = List.of(
             new RuleDef("ageBasis", "Age basis", "ENUM", null, null, null,
@@ -57,7 +80,47 @@ public final class ProductRules {
                     "Optional benefits sold with the plan."),
             new RuleDef("claimEvidence", "Claim evidence", "LIST", null, null, null,
                     List.of("DEATH_CERTIFICATE", "ID_DOCUMENT", "MEDICAL_REPORT", "HOSPITAL_INVOICE", "POLICE_REPORT"),
-                    "Claims", null, "Documents a claim on this product needs."));
+                    "Claims", null, "Documents a claim on this product needs."),
+            new RuleDef("benefits", "Benefit definitions", "BENEFITS", null, 0, 10_000_000, BENEFIT_CODES, "Product",
+                    "Benefits", "Each benefit: code, the insured event that pays it, the amount basis (percent of sum"
+                            + " assured, fixed or daily benefit), its value and waiting period.",
+                    Map.of("code", BENEFIT_CODES, "event", BENEFIT_EVENTS, "basis", BENEFIT_BASES)),
+            new RuleDef("claimCalculation", "Claim calculation", "ENUM", null, null, null,
+                    List.of("SUM_ASSURED_LESS_ARREARS", "SUM_ASSURED"), "Claims", "Claims",
+                    "How a claim's benefit is worked out: the sum assured less outstanding premium, or in full."),
+            new RuleDef("billingTiming", "Billing timing", "ENUM", null, null, null,
+                    List.of("IN_ADVANCE", "IN_ARREARS"), "Finance", "Billing",
+                    "Whether premium is billed before or after the period it pays for."),
+            new RuleDef("billingDay", "Billing day", "INT", "day of month", 1, 28, null, "Finance", null,
+                    "The day of the month instalments fall due."),
+            new RuleDef("prorationBasis", "Proration basis", "ENUM", null, null, null,
+                    List.of("DAILY", "NONE"), "Finance", "Billing",
+                    "How a mid-period change is charged or refunded."));
+
+    /**
+     * NS-SH02-002: the versioned calculation formulas the rules call for. Pinned in the release manifest; a rule
+     * value without a formula in this service version is a compatibility failure, not a silent default.
+     */
+    static Map<String, String> formulasFor(JsonNode rules) {
+        Map<String, String> out = new LinkedHashMap<>();
+        out.put("age", rules.hasNonNull("ageBasis") ? "age-basis/1" : null);
+        out.put("premiumCharges", "premium-charges/1");
+        String claim = text(rules, "claimCalculation");
+        out.put("claim", claim == null ? null : "SUM_ASSURED_LESS_ARREARS".equals(claim) ? "claim-benefit/1"
+                : "claim-benefit-full/1");
+        String refund = text(rules, "refundOnCancellation");
+        out.put("refund", refund == null || "NO_REFUND".equals(refund) ? null
+                : "PRO_RATA_UNEARNED".equals(refund) ? "refund-pro-rata/1" : "refund-cooling-off/1");
+        String proration = text(rules, "prorationBasis");
+        out.put("proration", proration == null || "NONE".equals(proration) ? null : "proration-daily/1");
+        boolean hospital = false;
+        for (JsonNode b : rules.path("benefits")) {
+            hospital |= "HOSPITAL_CASH".equals(b.path("code").asText());
+        }
+        out.put("hospitalCash", hospital ? "carecash-benefit/1" : null);
+        out.values().removeIf(java.util.Objects::isNull);
+        return out;
+    }
 
     private static final Map<String, RuleDef> BY_KEY = new LinkedHashMap<>();
 
@@ -144,6 +207,69 @@ public final class ProductRules {
                         }
                     }
                 }
+                case "BENEFITS" -> {
+                    if (!value.isArray()) {
+                        errors.add(def.label() + " must be a list of benefits.");
+                        continue;
+                    }
+                    ArrayNode list = out.putArray(def.key());
+                    Set<String> seen = new java.util.HashSet<>();
+                    int n = 0;
+                    for (JsonNode item : value) {
+                        n++;
+                        String code = item.path("code").asText("").trim();
+                        String event = item.path("event").asText("").trim();
+                        String basis = item.path("basis").asText("").trim();
+                        String where = "Benefit " + n + (code.isEmpty() ? "" : " (" + code + ")");
+                        if (!BENEFIT_CODES.contains(code)) {
+                            errors.add(where + ": code must be one of " + String.join(", ", BENEFIT_CODES) + ".");
+                            continue;
+                        }
+                        if (!seen.add(code)) {
+                            errors.add(where + ": defined twice.");
+                            continue;
+                        }
+                        if (!BENEFIT_EVENT.get(code).contains(event)) {
+                            errors.add(where + ": paid on " + String.join(" or ", BENEFIT_EVENT.get(code))
+                                    + ", not '" + event + "'.");
+                            continue;
+                        }
+                        if (!BENEFIT_BASES.contains(basis)) {
+                            errors.add(where + ": basis must be one of " + String.join(", ", BENEFIT_BASES) + ".");
+                            continue;
+                        }
+                        if ("HOSPITAL_CASH".equals(code) != "DAILY_BENEFIT".equals(basis)) {
+                            errors.add(where + ": only hospital cash is paid as a daily benefit, and it always is.");
+                            continue;
+                        }
+                        String raw = item.path("value").asText("").trim();
+                        if (!raw.matches("\\d{1,8}")) {
+                            errors.add(where + ": value must be a whole number.");
+                            continue;
+                        }
+                        long amount = Long.parseLong(raw);
+                        if ("SUM_ASSURED_PERCENT".equals(basis) && (amount < 1 || amount > 200)) {
+                            errors.add(where + ": a percentage of the sum assured is 1 to 200.");
+                            continue;
+                        }
+                        if (amount < 1 || amount > def.max()) {
+                            errors.add(where + ": value must be between 1 and " + def.max() + ".");
+                            continue;
+                        }
+                        String waitingRaw = item.path("waitingMonths").asText("0").trim();
+                        int waiting = waitingRaw.matches("\\d{1,2}") ? Integer.parseInt(waitingRaw) : -1;
+                        if (waiting < 0 || waiting > 36) {
+                            errors.add(where + ": waiting period is 0 to 36 months.");
+                            continue;
+                        }
+                        ObjectNode clean = list.addObject();
+                        clean.put("code", code);
+                        clean.put("event", event);
+                        clean.put("basis", basis);
+                        clean.put("value", amount);
+                        clean.put("waitingMonths", waiting);
+                    }
+                }
                 default -> errors.add(def.label() + " has an unknown type.");
             }
         }
@@ -200,6 +326,18 @@ public final class ProductRules {
                 && row.getCoverAmount() > evidenceLimit) {
             problems.add(row.getUnderwriting() + " cannot accept cover of " + row.getCoverAmount() + " above the "
                     + evidenceLimit + " evidence limit: choose manual review or lower the cover.");
+        }
+        List<String> benefitCodes = new ArrayList<>();
+        rules.path("benefits").forEach(b -> benefitCodes.add(b.path("code").asText()));
+        if (benefitCodes.contains("RETURN_OF_PREMIUM") && (term == null || term == 0)) {
+            problems.add("A return of premium benefit needs a survival date: set a policy term.");
+        }
+        if (benefitCodes.contains("CASHBACK") && benefitCodes.contains("RETURN_OF_PREMIUM")) {
+            problems.add("Cashback and return of premium together are not an approved combination (demo rule, D05).");
+        }
+        if ("PRO_RATA_UNEARNED".equals(text(rules, "refundOnCancellation"))
+                && "NONE".equals(text(rules, "prorationBasis"))) {
+            problems.add("A pro-rata refund needs a proration basis other than NONE.");
         }
         Integer reinstatement = intRule(rules, "reinstatementMonths");
         if (reinstatement != null && reinstatement > 6 && "NONE".equals(text(rules, "reinstatementEvidence"))) {

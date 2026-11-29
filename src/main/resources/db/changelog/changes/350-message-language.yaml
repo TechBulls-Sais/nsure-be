@@ -1,0 +1,50 @@
+databaseChangeLog:
+  - changeSet:
+      id: 350-message-language
+      author: nsure
+      comment: >-
+        NS-SH09B-002: message templates carry a language, and a translated template names the template it translates;
+        a customer's language preference picks the variant when one is approved (English otherwise, noted on the
+        message).
+      changes:
+        - addColumn:
+            tableName: com_template
+            columns:
+              - column: {name: template_language, type: varchar(10), defaultValue: en, constraints: {nullable: false}}
+              - column: {name: variant_of, type: varchar(40)}
+        - createTable:
+            tableName: com_language_preference
+            columns:
+              - column: {name: customer_ref, type: varchar(20), constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_com_language_preference}}
+              - column: {name: language, type: varchar(10), constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: updated_at, type: timestamp(6), constraints: {nullable: false}}
+  - changeSet:
+      id: 350-setswana-templates
+      author: nsure
+      context: demo
+      comment: >-
+        Demo Setswana (tn) variants of customer claim and premium notices. DEMO TRANSLATIONS: a qualified translator
+        and the insurer approve the wording before real use.
+      changes:
+        - sql:
+            sql: >-
+              INSERT INTO com_template (code, event_type, channel, audience, version, subject, body, status, created_by,
+              created_at, approved_by, approved_at, provider_status, template_language, variant_of)
+              SELECT v.code, b.event_type, b.channel, b.audience, 1, v.subject, v.body, 'APPROVED', 'system',
+              CURRENT_TIMESTAMP, 'system (demo translation)', CURRENT_TIMESTAMP, 'NOT_REQUIRED', 'tn', b.code
+              FROM (
+                SELECT 'CLAIM_RECEIVED_EMAIL_TN' AS code, 'CLAIM_RECEIVED_EMAIL' AS base,
+                       'Re amogetse kopo ya gago ya {{claimRef}}' AS subject,
+                       'Dumela {{customerName}}, re amogetse kopo ya gago {{claimRef}} ya pholisi {{policyRef}}. Re tla e sekaseka mo diureng di le 24. E latele mo portal ya gago e e sireletsegileng ya Nsure Life: {{portalLink}}' AS body
+                UNION ALL
+                SELECT 'CLAIM_APPROVED_EMAIL_TN', 'CLAIM_APPROVED_EMAIL',
+                       'Kopo ya gago {{claimRef}} e amogetswe',
+                       'Dumela {{customerName}}, kopo ya gago {{claimRef}} e amogetswe. Tuelo ya P{{amount}} e tla duelwa ka bonako. Dintlha di mo portal ya gago e e sireletsegileng ya Nsure Life: {{portalLink}}'
+                UNION ALL
+                SELECT 'PREMIUM_DUE_EMAIL_TN', 'PREMIUM_DUE_EMAIL',
+                       'Tuelo ya pholisi {{policyRef}} e tshwanetse ka {{dueDate}}',
+                       'Dumela {{customerName}}, tuelo ya gago ya {{product}} ya {{amount}} ya pholisi {{policyRef}} e tshwanetse go duelwa ka {{dueDate}}. Duela ka tshireletsego mo portal ya gago: {{portalLink}}'
+              ) v
+              JOIN com_template b ON b.code = v.base AND b.status = 'APPROVED'
+              WHERE NOT EXISTS (SELECT 1 FROM com_template x WHERE x.code = v.code)

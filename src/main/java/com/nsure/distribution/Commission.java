@@ -188,6 +188,19 @@ public class Commission {
                 null);
     }
 
+    /** RFP-PERS: a persistency bonus (positive) or clawback (negative) for a run, not tied to one premium. */
+    public static final String PERSISTENCY = "PERSISTENCY";
+
+    static Commission persistency(Intermediary intermediary, String runRef, String sourceEventId,
+            BigDecimal basisAmount, BigDecimal ratePercent, BigDecimal amount, String trace) {
+        Commission line = new Commission(intermediary, runRef, "All products", sourceEventId, PERSISTENCY, basisAmount,
+                ratePercent, amount, null);
+        line.basis = PERSISTENCY;
+        line.calcTrace = trace == null || trace.length() <= 500 ? trace : trace.substring(0, 500);
+        line.premiumDate = com.nsure.common.BusinessTime.today();
+        return line;
+    }
+
     /** Reverses {@code original} in full, owed by the same intermediary. */
     static Commission clawback(Commission original, String sourceEventId) {
         Commission line = new Commission(original.intermediary, original.policyRef, original.product,

@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.nsure.testsupport.PricingInputs;
 import com.jayway.jsonpath.JsonPath;
 import java.time.LocalDate;
 import java.util.List;
@@ -78,7 +79,8 @@ class ProductPackBoundaryTest {
     private void funeral(LocalDate born, boolean accepted) throws Exception {
         String customer = customer(born);
         var result = mockMvc.perform(json(post("/portfolio/quote"), "admin", "{\"customerRef\":\"" + customer
-                + "\",\"product\":\"Family Funeral\",\"tier\":\"Bronze\"}"));
+                + "\",\"product\":\"Family Funeral\",\"tier\":\"Bronze\"," + PricingInputs.fields(mockMvc, "Family Funeral")
+                + "}"));
         if (accepted) {
             result.andExpect(status().isOk()).andExpect(jsonPath("$.rated").value(true));
         } else {
@@ -119,7 +121,7 @@ class ProductPackBoundaryTest {
     private void quote(String product, LocalDate born, boolean accepted) throws Exception {
         String customer = customer(born);
         var result = mockMvc.perform(json(post("/portfolio/quote"), "admin", "{\"customerRef\":\"" + customer
-                + "\",\"product\":\"" + product + "\",\"tier\":\"Bronze\"}"));
+                + "\",\"product\":\"" + product + "\",\"tier\":\"Bronze\"," + PricingInputs.fields(mockMvc, product) + "}"));
         if (accepted) {
             result.andExpect(status().isOk());
         } else {

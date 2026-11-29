@@ -42,12 +42,14 @@ public class CommissionEventHandler implements DomainEventHandler {
     private final EntityManager em;
     private final Outbox outbox;
     private final int defaultClawbackMonths;
+    private final CommissionCaps caps;
 
     public CommissionEventHandler(EntityManager em, Outbox outbox,
-            @Value("${nsure.distribution.clawback-months:12}") int defaultClawbackMonths) {
+            @Value("${nsure.distribution.clawback-months:12}") int defaultClawbackMonths, CommissionCaps caps) {
         this.em = em;
         this.outbox = outbox;
         this.defaultClawbackMonths = defaultClawbackMonths;
+        this.caps = caps;
     }
 
     @Override
@@ -138,30 +140,125 @@ public class CommissionEventHandler implements DomainEventHandler {
         if (split != null) {
             return split;
         }
-        Optional<CommissionRule> rule = ruleInForce(em, premium.product(), intermediary.getType(), premium.date());
+        Optional<CommissionRule> rule = ruleFor(em, premium.product(), intermediary, agreement, premium.date());
         if (rule.isEmpty()) {
             return new Outcome(null, CommissionException.NO_RULE, "No commission rule for " + premium.product() + " and "
                     + intermediary.getType().toLowerCase() + "s in force on " + premium.date(), intermediary.getRef());
         }
         BigDecimal rate = Commission.INITIAL.equals(premium.basis()) ? rule.get().getInitialRatePercent()
                 : rule.get().getRenewalRatePercent();
-        BigDecimal amount = premium.amount().multiply(rate).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+        Base base = base(premium, rule.get());
+        List<UplineShare> overrides = overrides(intermediary, premium, HUNDRED);
+        BigDecimal total = rate.add(overrides.stream().map(UplineShare::weightedRate).reduce(BigDecimal.ZERO, BigDecimal::add));
+        if (total.compareTo(caps.max(premium.basis())) > 0) {
+            return new Outcome(null, CommissionException.EXCEEDS_MAXIMUM, "Rate " + rate.toPlainString() + "% plus "
+                    + overrides.size() + " override(s) is " + total.toPlainString() + "%, above the maximum permitted "
+                    + caps.max(premium.basis()).toPlainString() + "% " + premium.basis().toLowerCase() + " total",
+                    intermediary.getRef());
+        }
+        BigDecimal amount = base.amount().multiply(rate).divide(HUNDRED, 2, RoundingMode.HALF_UP);
         String trace = rate.toPlainString() + "% " + premium.basis().toLowerCase() + " rate of rule #"
                 + rule.get().getId() + " (" + premium.product() + ", " + intermediary.getType().toLowerCase()
-                + ", from " + rule.get().getEffectiveFrom() + ") × collected premium " + com.nsure.common.InsurerCurrency.code() + " "
-                + premium.amount().toPlainString() + " on " + premium.date()
+                + (rule.get().getIntermediaryLevel() == null ? "" : ", " + rule.get().getIntermediaryLevel().toLowerCase()
+                        + " level")
+                + ", from " + rule.get().getEffectiveFrom() + ") × " + base.description() + " on " + premium.date()
                 + (premium.receiptRef() == null ? "" : " (receipt " + premium.receiptRef() + ")")
                 + (agreement == null ? "" : " under " + agreement.getRef() + " v" + agreement.getVersion())
                 + " = " + com.nsure.common.InsurerCurrency.code() + " " + amount.toPlainString();
         Commission line = Commission.accrual(intermediary, premium.policyRef(), premium.product(), premium.eventId(),
-                premium.amount(), rate, amount)
+                base.amount(), rate, amount)
                 .traced(premium.receiptRef(), rule.get().getId(), premium.basis(), trace, premium.date(),
                         agreement == null ? null : agreement.getRef());
         em.persist(line);
         em.flush();
         line.numbered();
         publish(Events.COMMISSION_ACCRUED, line, amount, correlationId);
+        payOverrides(overrides, premium, base, intermediary, correlationId, 0);
         return new Outcome(line, null, null, intermediary.getRef());
+    }
+
+    /** What the rate applies to: the collected premium, or for annualised initial commission a year's premium. */
+    record Base(BigDecimal amount, String description) {
+    }
+
+    private Base base(Premium premium, CommissionRule rule) {
+        String code = com.nsure.common.InsurerCurrency.code();
+        if (CommissionRule.ANNUALISED.equals(rule.getPremiumBasis()) && Commission.INITIAL.equals(premium.basis())) {
+            String frequency = em.createQuery("select p.premiumFrequency from InsurancePolicy p where p.ref = :ref",
+                            String.class).setParameter("ref", premium.policyRef()).getResultStream().findFirst()
+                    .orElse("MONTHLY");
+            int perYear = switch (frequency == null ? "MONTHLY" : frequency.toUpperCase(java.util.Locale.ROOT)) {
+                case "ANNUALLY", "ANNUAL", "YEARLY" -> 1;
+                case "SEMI-ANNUALLY", "HALF-YEARLY", "SEMI_ANNUALLY" -> 2;
+                case "QUARTERLY" -> 4;
+                default -> 12;
+            };
+            BigDecimal annual = premium.amount().multiply(BigDecimal.valueOf(perYear)).setScale(2, RoundingMode.HALF_UP);
+            return new Base(annual, "annualised premium " + code + " " + annual.toPlainString() + " (" + perYear
+                    + " × collected " + premium.amount().toPlainString() + ", " + frequency.toLowerCase(java.util.Locale.ROOT)
+                    + ")");
+        }
+        return new Base(premium.amount(), "collected premium " + code + " " + premium.amount().toPlainString());
+    }
+
+    /** NS-SH06-004: an approved override paid to an upline intermediary on a downline's premium. */
+    record UplineShare(Intermediary upline, String ref, BigDecimal rate, BigDecimal sharePercent, int depth) {
+
+        BigDecimal weightedRate() {
+            return rate.multiply(sharePercent).divide(HUNDRED, 4, RoundingMode.HALF_UP);
+        }
+    }
+
+    /** The approved overrides in force up {@code writer}'s hierarchy for this premium (at most five levels). */
+    List<UplineShare> overrides(Intermediary writer, Premium premium, BigDecimal sharePercent) {
+        List<UplineShare> out = new ArrayList<>();
+        Intermediary up = writer.getParent();
+        int depth = 1;
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        seen.add(writer.getId());
+        while (up != null && depth <= 5 && seen.add(up.getId())) {
+            @SuppressWarnings("unchecked")
+            List<Object[]> rows = em.createNativeQuery("select record_ref, rate_percent from dist_commission_override"
+                            + " where intermediary_ref = ?1 and status = 'APPROVED' and (product is null or product = ?2)"
+                            + " and basis in (?3, 'BOTH') and effective_from <= ?4 and (effective_to is null or"
+                            + " effective_to >= ?4) order by product desc, effective_from desc")
+                    .setParameter(1, up.getRef()).setParameter(2, premium.product() == null ? "" : premium.product())
+                    .setParameter(3, premium.basis()).setParameter(4, premium.date())
+                    .setMaxResults(1).getResultList();
+            if (!rows.isEmpty()) {
+                out.add(new UplineShare(up, String.valueOf(rows.get(0)[0]), new BigDecimal(rows.get(0)[1].toString()),
+                        sharePercent, depth));
+            }
+            up = up.getParent();
+            depth++;
+        }
+        return out;
+    }
+
+    private void payOverrides(List<UplineShare> overrides, Premium premium, Base base, Intermediary writer,
+            String correlationId, int shareIndex) {
+        for (UplineShare o : overrides) {
+            BigDecimal amount = base.amount().multiply(o.weightedRate()).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+            if (amount.signum() == 0) {
+                continue;
+            }
+            String source = premium.eventId() + "#O" + shareIndex + "." + o.depth();
+            if (exists(source)) {
+                continue;
+            }
+            String trace = "Override " + o.ref() + ": " + o.rate().toPlainString() + "% to upline " + o.upline().getRef()
+                    + " on " + writer.getRef() + "'s " + premium.basis().toLowerCase() + " business"
+                    + (o.sharePercent().compareTo(HUNDRED) == 0 ? "" : " (" + o.sharePercent().toPlainString() + "% share)")
+                    + " × " + base.description() + " = " + com.nsure.common.InsurerCurrency.code() + " "
+                    + amount.toPlainString();
+            Commission line = Commission.accrual(o.upline(), premium.policyRef(), premium.product(), source,
+                    base.amount(), o.rate(), amount)
+                    .traced(premium.receiptRef(), null, premium.basis(), trace, premium.date(), null);
+            em.persist(line);
+            em.flush();
+            line.numbered();
+            publish(Events.COMMISSION_ACCRUED, line, amount, correlationId);
+        }
     }
 
     /** The intermediary code an AGENT or BROKER application named, for the policy issued from it. */
@@ -295,7 +392,7 @@ public class CommissionEventHandler implements DomainEventHandler {
                 return new Outcome(null, CommissionException.NOT_IN_AGREEMENT, "Agreement " + agreement.getRef()
                         + " of " + payee.getName() + " does not cover " + premium.product(), payee.getRef());
             }
-            Optional<CommissionRule> rule = ruleInForce(em, premium.product(), payee.getType(), premium.date());
+            Optional<CommissionRule> rule = ruleFor(em, premium.product(), payee, agreement, premium.date());
             if (rule.isEmpty()) {
                 return new Outcome(null, CommissionException.NO_RULE, "No commission rule for " + premium.product()
                         + " and " + payee.getType().toLowerCase() + "s in force on " + premium.date(), payee.getRef());
@@ -303,11 +400,24 @@ public class CommissionEventHandler implements DomainEventHandler {
             shares.add(new Share(payee, rule.get(), split.getSharePercent()));
         }
         List<BigDecimal> portions = new ArrayList<>();
+        BigDecimal total = BigDecimal.ZERO;
+        List<List<UplineShare>> ups = new ArrayList<>();
         for (Share share : shares) {
             BigDecimal rate = Commission.INITIAL.equals(premium.basis()) ? share.rule().getInitialRatePercent()
                     : share.rule().getRenewalRatePercent();
             BigDecimal full = premium.amount().multiply(rate).divide(HUNDRED, 2, RoundingMode.HALF_UP);
             portions.add(full.multiply(share.percent()).divide(HUNDRED, 2, RoundingMode.HALF_UP));
+            total = total.add(rate.multiply(share.percent()).divide(HUNDRED, 4, RoundingMode.HALF_UP));
+            List<UplineShare> shareUps = overrides(share.intermediary(), premium, share.percent());
+            ups.add(shareUps);
+            total = total.add(shareUps.stream().map(UplineShare::weightedRate).reduce(BigDecimal.ZERO, BigDecimal::add));
+        }
+        // NS-SH06-004: the shares' weighted rates plus every override must stay within the maximum permitted total.
+        if (total.compareTo(caps.max(premium.basis())) > 0) {
+            return new Outcome(null, CommissionException.EXCEEDS_MAXIMUM, "Split rates plus overrides total "
+                    + total.stripTrailingZeros().toPlainString() + "%, above the maximum permitted "
+                    + caps.max(premium.basis()).toPlainString() + "% " + premium.basis().toLowerCase() + " total",
+                    shares.get(0).intermediary().getRef());
         }
         Commission first = null;
         for (int i = 0; i < shares.size(); i++) {
@@ -324,6 +434,9 @@ public class CommissionEventHandler implements DomainEventHandler {
             em.flush();
             line.numbered();
             publish(Events.COMMISSION_ACCRUED, line, portions.get(i), correlationId);
+            payOverrides(ups.get(i), premium, new Base(premium.amount(), "collected premium "
+                    + com.nsure.common.InsurerCurrency.code() + " " + premium.amount().toPlainString()),
+                    share.intermediary(), correlationId, i);
             if (first == null) {
                 first = line;
             }
@@ -339,8 +452,26 @@ public class CommissionEventHandler implements DomainEventHandler {
                 .isEmpty();
     }
 
+    /**
+     * NS-SH06-002: the rule that prices this intermediary's business on {@code day}: among the rules in force for the
+     * product and intermediary type, those whose level and agreement (when they name one) match, the most specific
+     * first (agreement, then level), then the latest effective date.
+     */
+    static Optional<CommissionRule> ruleFor(EntityManager em, String product, Intermediary intermediary,
+            Agreement agreement, LocalDate day) {
+        List<CommissionRule> candidates = em.createQuery("select r from CommissionRule r where r.product = :product"
+                        + " and r.intermediaryType = :type and r.effectiveFrom <= :day order by r.effectiveFrom desc",
+                        CommissionRule.class)
+                .setParameter("product", product).setParameter("type", intermediary.getType()).setParameter("day", day)
+                .getResultList();
+        return candidates.stream().filter(r -> r.appliesTo(intermediary, agreement))
+                .max(java.util.Comparator.comparingInt(CommissionRule::specificity)
+                        .thenComparing(CommissionRule::getEffectiveFrom));
+    }
+
     static Optional<CommissionRule> ruleInForce(EntityManager em, String product, String type, LocalDate day) {
         return em.createQuery("select r from CommissionRule r where r.product = :product and r.intermediaryType = :type"
+                        + " and r.intermediaryLevel is null and r.agreementRef is null"
                         + " and r.effectiveFrom <= :day order by r.effectiveFrom desc", CommissionRule.class)
                 .setParameter("product", product)
                 .setParameter("type", type)

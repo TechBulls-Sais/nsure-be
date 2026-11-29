@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.nsure.testsupport.PricingInputs;
 import com.jayway.jsonpath.JsonPath;
 import com.nsure.common.InsurerCurrency;
 import com.nsure.common.Money;
@@ -78,11 +79,13 @@ class RoundElevenApiTest {
     void aQuoteOutsideTheProductsChannelsIsRefusedAtQuoteTime() throws Exception {
         String customer = customer();
         mockMvc.perform(json(post("/portfolio/quote"), "admin", "{\"customerRef\":\"" + customer
-                        + "\",\"product\":\"Individual Credit\",\"tier\":\"Standard\",\"channel\":\"DIRECT\"}"))
+                        + "\",\"product\":\"Individual Credit\",\"tier\":\"Standard\",\"channel\":\"DIRECT\","
+                        + PricingInputs.fields(mockMvc, "Individual Credit") + "}"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.message").value(containsString("is not distributed through the DIRECT channel")));
         mockMvc.perform(json(post("/portfolio/quote"), "admin", "{\"customerRef\":\"" + customer
-                        + "\",\"product\":\"Term Life\",\"tier\":\"Silver\",\"channel\":\"NOWHERE\"}"))
+                        + "\",\"product\":\"Term Life\",\"tier\":\"Silver\",\"channel\":\"NOWHERE\","
+                        + PricingInputs.fields(mockMvc, "Term Life") + "}"))
                 .andExpect(status().isUnprocessableEntity());
     }
 
@@ -101,12 +104,12 @@ class RoundElevenApiTest {
         String customer = customer();
         mockMvc.perform(json(post("/portfolio/quote"), "admin", "{\"customerRef\":\"" + customer
                         + "\",\"product\":\"Term Life\",\"tier\":\"Silver\",\"channel\":\"AGENT\",\"intermediaryCode\":\""
-                        + agent + "\"}"))
+                        + agent + "\"," + PricingInputs.fields(mockMvc, "Term Life") + "}"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.message").value(containsString("does not cover the AGENT channel")));
         mockMvc.perform(json(post("/portfolio/quote"), "admin", "{\"customerRef\":\"" + customer
                         + "\",\"product\":\"Term Life\",\"tier\":\"Silver\",\"channel\":\"BROKER\",\"intermediaryCode\":\""
-                        + agent + "\"}"))
+                        + agent + "\"," + PricingInputs.fields(mockMvc, "Term Life") + "}"))
                 .andExpect(status().isOk());
     }
 

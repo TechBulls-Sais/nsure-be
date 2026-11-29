@@ -55,8 +55,13 @@ public class OpsService {
     private final GroupLifeService groupLife;
     private final DocumentQuarantine quarantine;
 
+    /** NS-SH06-006: a parent intermediary's portal shows its authorised hierarchy below it. */
+    private final com.nsure.distribution.CommissionStructure commissionStructure;
+
     public OpsService(JdbcTemplate jdbc, PlatformSecurityContext security, EvidenceChain audit,
-            GroupLifeService groupLife, DocumentQuarantine quarantine) {
+            GroupLifeService groupLife, DocumentQuarantine quarantine,
+            com.nsure.distribution.CommissionStructure commissionStructure) {
+        this.commissionStructure = commissionStructure;
         this.jdbc = jdbc;
         this.security = security;
         this.audit = audit;
@@ -109,6 +114,20 @@ public class OpsService {
                 out.put("commissions", jdbc.query("select c.record_ref, c.policy_ref, c.product, c.line_kind, c.amount,"
                         + " c.status, c.created_at from dist_commission c join dist_intermediary i on i.id ="
                         + " c.intermediary_id where i.record_ref = ? order by c.id desc", ROW, scope));
+                // NS-SH06-006: the downline below this intermediary (its authorised hierarchy) and that downline's
+                // policies in force today; nothing outside the hierarchy is shown.
+                List<Map<String, Object>> downline = commissionStructure.downlineOf(scope);
+                out.put("downline", downline);
+                List<Map<String, Object>> downlinePolicies = new java.util.ArrayList<>();
+                for (Map<String, Object> member : downline) {
+                    downlinePolicies.addAll(jdbc.query("select p.record_ref, p.product, p.status, p.premium, i.record_ref"
+                            + " as intermediary_ref, i.name as intermediary_name from ins_policy p join"
+                            + " dist_policy_assignment a on a.policy_ref = p.record_ref join dist_intermediary i on i.id ="
+                            + " a.intermediary_id where i.record_ref = ? and a.status = 'APPLIED' and a.effective_from <= ?"
+                            + " and (a.ended_on is null or a.ended_on > ?) order by p.id desc", ROW, member.get("ref"),
+                            today, today));
+                }
+                out.put("downlinePolicies", downlinePolicies);
             }
             case "EMPLOYER" -> {
                 out.put("partner", first("select record_ref, name, sector, scheme_status as status, renewal, policy_year from ins_scheme"

@@ -218,7 +218,10 @@ public final class PortfolioViews {
             java.time.LocalDate effectiveDate,
             String currency,
             Integer productVersion,
-            String ageBasis
+            String ageBasis,
+            // NS-SH03-002: the risk premium before charges and each discount, fee and tax step (empty when none).
+            BigDecimal riskPremium,
+            List<java.util.Map<String, String>> chargeSteps
     ) {
     }
 

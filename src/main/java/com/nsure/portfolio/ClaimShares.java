@@ -11,6 +11,7 @@ import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -81,8 +82,49 @@ public class ClaimShares {
                 Integer.class).setParameter("ref", claimRef).getSingleResult();
         String payee = blank(body.path("payeeName").asText(null));
         String account = blank(body.path("payeeAccount").asText(null));
-        em.persist(new ClaimBenefitLine(claimRef, last == null ? 1 : last + 1, benefit, amount, payee, account, due,
-                user.getUsername()));
+        if (account != null && payee == null) {
+            throw new IllegalArgumentException("A payee account needs the payee's name.");
+        }
+        if (account != null && !ClaimWorkflow.OPEN_STATES.contains(claim.getStatus())) {
+            throw new IllegalArgumentException("A payee to be paid can be added only while the claim is open.");
+        }
+        ClaimBenefitLine line = new ClaimBenefitLine(claimRef, last == null ? 1 : last + 1, benefit, amount, payee,
+                account, due, user.getUsername());
+        String method = blank(body.path("payeeMethod").asText(null));
+        if (account != null) {
+            method = method == null ? "Bank Account" : method;
+            if (!Set.of("Bank Account", "Mobile Wallet").contains(method)) {
+                throw new IllegalArgumentException("payeeMethod must be Bank Account or Mobile Wallet.");
+            }
+            line.payeeMethod(method);
+        }
+        em.persist(line);
+        return views(claimRef);
+    }
+
+    /**
+     * NS-SH05-003, NS-SH01-005: a line's payee details are checked against the claim documents by someone other than
+     * who entered them; a split payout is approved only with every line payee verified.
+     */
+    @Transactional
+    public List<Map<String, Object>> verifyPayee(String claimRef, int lineNo) {
+        com.nsure.security.domain.AppUser user = security.authenticatedUser();
+        if (!user.hasPermissionTo("ASSESS_CLAIM") && !user.hasPermissionTo("UPDATE_CLAIM")) {
+            user.validateHasPermissionTo("ASSESS_CLAIM");
+        }
+        require(claimRef);
+        ClaimBenefitLine line = em.createQuery("select l from ClaimBenefitLine l where l.claimRef = :ref"
+                        + " and l.lineNo = :no", ClaimBenefitLine.class)
+                .setParameter("ref", claimRef).setParameter("no", lineNo).getResultStream().findFirst()
+                .orElseThrow(() -> new NotFoundException("Line " + lineNo + " of " + claimRef + " not found"));
+        if (line.getPayeeName() == null || line.getPayeeAccount() == null) {
+            throw new IllegalArgumentException("Line " + lineNo + " pays the claim's payee; verify that on the claim.");
+        }
+        if (user.getUsername().equalsIgnoreCase(line.getRecordedBy())) {
+            throw new com.nsure.security.exception.NoAuthorizationException("You entered these payee details, so"
+                    + " someone else verifies them.");
+        }
+        line.verifyPayee(user.getUsername());
         return views(claimRef);
     }
 
@@ -100,6 +142,13 @@ public class ClaimShares {
                     v.put("payeeName", l.getPayeeName());
                     v.put("payeeAccount", l.getPayeeAccount());
                     v.put("dueDate", l.getDueDate());
+                    v.put("payeeMethod", l.getPayeeMethod());
+                    v.put("ownPayee", l.getPayeeName() != null && l.getPayeeAccount() != null);
+                    v.put("payeeVerifiedBy", l.getPayeeVerifiedBy());
+                    v.put("recordedBy", l.getRecordedBy());
+                    v.put("payoutAmount", l.getPayoutAmount());
+                    v.put("allocationTrace", l.getAllocationTrace());
+                    v.put("instructionRef", l.getInstructionRef());
                     return v;
                 })
                 .toList();

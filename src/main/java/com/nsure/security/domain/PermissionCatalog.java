@@ -95,6 +95,8 @@ public enum PermissionCatalog {
     EDD_CUSTOMER("customer.write"),
     // SH01 data steward: approves a merge someone else asked for.
     APPROVE_PARTY_MERGE(null),
+    // NS-SH01-005: approves a verified change of a party's bank details or a mandate's account (not one's own).
+    APPROVE_PAYMENT_DETAILS(null),
     DELETE_CUSTOMER(null),
     READ_PRODUCT("product.read"),
     CREATE_PRODUCT("product.write"),

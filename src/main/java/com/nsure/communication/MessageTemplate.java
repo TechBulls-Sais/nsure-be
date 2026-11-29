@@ -87,6 +87,26 @@ public class MessageTemplate {
     private LocalDateTime withdrawnAt;
 
     // BP-COMMS: the WhatsApp provider's own approval of the template (NOT_REQUIRED for Email and SMS).
+    /** NS-SH09B-002: the template's language (ISO 639-1, e.g. en, tn) and, for a variant, the code it translates. */
+    @Column(name = "template_language", nullable = false, length = 10)
+    private String language = "en";
+
+    @Column(name = "variant_of", length = 40)
+    private String variantOf;
+
+    void language(String language, String variantOf) {
+        this.language = language;
+        this.variantOf = variantOf;
+    }
+
+    public String getLanguage() {
+        return language;
+    }
+
+    public String getVariantOf() {
+        return variantOf;
+    }
+
     @Column(name = "provider_status", nullable = false, length = 20)
     private String providerStatus;
 

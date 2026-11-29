@@ -58,6 +58,13 @@ public class CommissionPaymentBatch {
     @Column(name = "settled_at")
     private LocalDateTime settledAt;
 
+    /** NS-SH06-006: what the (simulated) bank confirmed it paid out, and its reference, for reconciliation. */
+    @Column(name = "settled_amount", precision = 15, scale = 2)
+    private BigDecimal settledAmount;
+
+    @Column(name = "bank_reference", length = 60)
+    private String bankReference;
+
     protected CommissionPaymentBatch() {
     }
 
@@ -85,6 +92,17 @@ public class CommissionPaymentBatch {
     void settled() {
         this.status = SETTLED;
         this.settledAt = LocalDateTime.now();
+        // The simulated bank confirms the file in full; a real bank statement line would be matched here instead.
+        this.settledAmount = totalAmount;
+        this.bankReference = "SIMBANK-" + bankFileRef;
+    }
+
+    public BigDecimal getSettledAmount() {
+        return settledAmount;
+    }
+
+    public String getBankReference() {
+        return bankReference;
     }
 
     public Long getId() {

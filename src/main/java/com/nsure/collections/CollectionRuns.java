@@ -125,6 +125,17 @@ public class CollectionRuns {
             throw new IllegalArgumentException("A debit order needs the debit day.");
         }
         String holder = optional(body, "accountHolder", 150);
+        // NS-SH01-005: changing the account of a live mandate is a sensitive change. It goes through a mandate
+        // account change (a code to the payer's contact on record, then a second person's approval), never here.
+        String finalAccount = account;
+        em.createQuery("select m from CollectionMandate m where m.activePolicyRef = :ref", CollectionMandate.class)
+                .setParameter("ref", policy.getRef()).getResultStream()
+                .filter(m -> !m.getAccountNumber().replaceAll("\\s", "").equalsIgnoreCase(finalAccount))
+                .findFirst().ifPresent(m -> {
+                    throw new ConflictException("Policy " + policy.getRef() + " already collects from "
+                            + m.maskedAccount() + " (" + m.getRef() + "). Change the account with a mandate account"
+                            + " change: a code to the payer's contact on record and a second person's approval.");
+                });
         CollectionMandate mandate = create(policy, channel, institution, account, holder, debitDay,
                 CollectionMandate.FROM_STAFF, user.getUsername());
         return view(mandate);
@@ -433,7 +444,7 @@ public class CollectionRuns {
                 app.getPayerName(), app.getMandateDebitDay(), CollectionMandate.FROM_APPLICATION, actor);
     }
 
-    private CollectionMandate create(InsurancePolicy policy, String channel, String institution, String account,
+    CollectionMandate create(InsurancePolicy policy, String channel, String institution, String account,
             String holder, Integer debitDay, String source, String actor) {
         String ref = references.next("MDT-", 6, () -> 0L);
         em.createQuery("select m from CollectionMandate m where m.activePolicyRef = :ref", CollectionMandate.class)

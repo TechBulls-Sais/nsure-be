@@ -101,6 +101,18 @@ public class ProductConfiguration {
     @Column(name = "manifest_checksum", length = 64)
     private String manifestChecksum;
 
+    /** NS-SH02-002: the manifest of the release last put on sale, kept for the cross-version compatibility check. */
+    @Column(name = "released_manifest", length = 4000)
+    private String releasedManifest;
+
+    public String getReleasedManifest() {
+        return releasedManifest;
+    }
+
+    public void setReleasedManifest(String releasedManifest) {
+        this.releasedManifest = releasedManifest;
+    }
+
     @Column(name = "approved_by", length = 100)
     private String approvedBy;
 

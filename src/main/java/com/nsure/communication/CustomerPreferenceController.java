@@ -31,6 +31,12 @@ public class CustomerPreferenceController {
         return communications.setOwnPreference(portfolio.customerForLogin(), body);
     }
 
+    /** NS-SH09B-002: {language}, e.g. en or tn. */
+    @PutMapping("/language")
+    public CommunicationViews.CustomerPreferencesView setLanguage(@RequestBody JsonNode body) {
+        return communications.setOwnLanguage(portfolio.customerForLogin(), body);
+    }
+
     @PutMapping("/purposes")
     public CommunicationViews.CustomerPreferencesView setPurpose(@RequestBody JsonNode body) {
         return communications.chooseOwnPurpose(portfolio.customerForLogin(), body);

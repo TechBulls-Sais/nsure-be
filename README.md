@@ -567,3 +567,33 @@ Values marked as demo defaults are starting points for the insurer's decisions, 
 | External identifier cross-reference and staged legacy customer loads | `/migration/...`; Administration → Migration | NS-DAT-001, NS-MIG-001 |
 | Facultative acceptance before cover starts | `FacultativeGate` (`nsure.reinsurance.facultative-gates-activation`) | NS-SH07-002 |
 | Category amendments approved by a second person | `/group/schemes/{ref}/category-amendments` (`nsure.group.category-amendment-approval`) | NS-GL02-002 |
+
+## Shared capabilities: payment details, calculation services, commission structure, message language (ws4)
+
+- **Payment details** (NS-SH01-005): `/portfolio/customers/{ref}/bank-accounts` (and `/portfolio/shop/bank-accounts`)
+  record a party's bank or wallet details; a mandate's account changes through
+  `/collections/mandates/{ref}/account-change`. Both send a one-time code to the contact already on record and need
+  someone other than the requester holding `APPROVE_PAYMENT_DETAILS` (Super Admin). A live mandate's account is no
+  longer replaced by posting a new mandate (409).
+- **Explicit pricing inputs** (NS-SH03-001): `/portfolio/quote`, `/portfolio/shop/quote`, `/ops/portal/quote` and
+  `/portfolio/calculation-test` refuse a request without `effectiveDate`, `currency` and (when the product has approved
+  terms) `productVersion` (400 naming the field). `GET /portfolio/pricing-inputs?product=` tells a screen what to send.
+- **Calculation services** (`/calculations/**`, NS-SH03-002/005/006): versioned formulas (`/formulas`, `/evaluate`),
+  immutable traces of booked claim, Care Cash, proration and refund calculations with replay
+  (`/traces/{ref}/replay`), premium discounts/fees/taxes (`/charges`, proposed and approved by different people; demo
+  values on Whole of Life Gold in the `demo` context) and the golden vectors in `calculation/golden-vectors.json`.
+  `GoldenVectorBaselineTest` fails the build, and start-up fails the deployment
+  (`nsure.calculation.fail-on-golden-drift`, default true), when a vector drifts or the vectors change without a
+  revised baseline checksum.
+- **Product rules** (NS-SH02-001/002): typed `benefits`, `claimCalculation`, `billingTiming` and `prorationBasis` are
+  release requirements; the manifest pins the formula versions the rules need and the checklist checks compatibility
+  with the release on sale.
+- **Claims** (NS-SH05-003): benefit lines with their own payee are verified by a second person, allocated from the
+  approved payout and paid as one `CLAIM_SPLIT` instruction each.
+- **Commission structure** (NS-SH06-001/002/004/006, RFP-PERS): intermediary levels; rules by level, premium basis
+  (collected/annualised) and agreement version; overrides and persistency terms approved by a second person; maximum
+  totals `nsure.distribution.max-initial-percent` / `max-renewal-percent` (demo 35 / 15); licence evidence documents;
+  `/distribution/reconciliation` (ledger vs subledger vs simulated bank) and the downline in staff views and the agent
+  portal.
+- **Message language** (NS-SH09B-002): `nsure.communications.languages` (demo `en,tn`); a customer's language picks an
+  approved translated template (`variantOf`), English otherwise. Demo Setswana templates are seeded in `demo`.

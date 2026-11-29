@@ -54,6 +54,15 @@ public class CommunicationService {
     private final DeliveryRules rules;
     private final String portalLink;
 
+    /** NS-SH09B-002: the default message language and the languages templates may be written in (demo: en, tn). */
+    static final String DEFAULT_LANGUAGE = "en";
+
+    @org.springframework.beans.factory.annotation.Value("${nsure.communications.languages:en,tn}")
+    private String supportedLanguages = "en,tn";
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
     public CommunicationService(EntityManager em, PlatformSecurityContext security,
             CommunicationDispatcher dispatcher, EvidenceChain audit, MessageTrail trail, DeliveryRules rules,
             @Value("${nsure.communications.portal-link:http://127.0.0.1:5180}") String portalLink) {
@@ -120,8 +129,40 @@ public class CommunicationService {
         String subject = text(body, "subject");
         String content = text(body, "body");
         validateContent(channel, subject, content);
+        // NS-SH09B-002: a template may be a translated variant of another code, in a supported language.
+        String language = text(body, "language");
+        language = language == null ? (latest == null ? DEFAULT_LANGUAGE : latest.getLanguage())
+                : language.toLowerCase(Locale.ROOT);
+        if (!languages().contains(language)) {
+            throw new IllegalArgumentException("Language must be one of " + String.join(", ", languages()) + ".");
+        }
+        String variantOf = upper(text(body, "variantOf"));
+        variantOf = variantOf == null && latest != null ? latest.getVariantOf() : variantOf;
+        if (latest != null && !language.equals(latest.getLanguage())) {
+            throw new IllegalArgumentException(code + " is in " + latest.getLanguage() + "; a translation is its own code"
+                    + " (variantOf " + code + ").");
+        }
+        if (variantOf != null) {
+            MessageTemplate base = em.createQuery("select t from MessageTemplate t where t.code = :code order by"
+                    + " t.version desc", MessageTemplate.class).setParameter("code", variantOf).setMaxResults(1)
+                    .getResultStream().findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("variantOf names no template code."));
+            if (base.getVariantOf() != null || !base.getEventType().equals(eventType)
+                    || !base.getChannel().equals(channel) || !base.getAudience().equals(audience)) {
+                throw new IllegalArgumentException("A translation is for the same event, channel and audience as an"
+                        + " original template (" + base.getCode() + " is " + base.getEventType() + " · "
+                        + base.getChannel() + " · " + base.getAudience() + ").");
+            }
+            if (DEFAULT_LANGUAGE.equals(language)) {
+                throw new IllegalArgumentException("A translation is in a language other than " + DEFAULT_LANGUAGE + ".");
+            }
+        } else if (!DEFAULT_LANGUAGE.equals(language)) {
+            throw new IllegalArgumentException("A template in " + language + " is a translation: name the template it"
+                    + " translates (variantOf).");
+        }
         MessageTemplate template = new MessageTemplate(code, eventType, channel, audience,
                 latest == null ? 1 : latest.getVersion() + 1, subject, content, user.getUsername());
+        template.language(language, variantOf);
         em.persist(template);
         audit.record(user.getUsername(), "Template drafted", "Message template",
                 template.getCode() + " v" + template.getVersion(), template.getEventType() + " · " + template.getChannel()
@@ -406,6 +447,62 @@ public class CommunicationService {
 
     // ── preferences ──────────────────────────────────────────────────────────────────────────────────
 
+    /** NS-SH09B-002: staff record the customer's language for messages: {language}. */
+    @Transactional
+    public CommunicationViews.CustomerPreferencesView setLanguage(String customerRef, JsonNode body) {
+        AppUser user = user("MANAGE_COMMUNICATION");
+        CustomerAccount customer = customerByRef(customerRef);
+        saveLanguage(customer, text(body, "language"), user.getUsername());
+        return preferencesOf(customer);
+    }
+
+    /** The signed-in customer chooses their own message language. */
+    @Transactional
+    public CommunicationViews.CustomerPreferencesView setOwnLanguage(CustomerAccount me, JsonNode body) {
+        saveLanguage(me, text(body, "language"), security.authenticatedUser().getUsername());
+        return preferencesOf(me);
+    }
+
+    private void saveLanguage(CustomerAccount customer, String raw, String actor) {
+        String language = raw == null ? null : raw.trim().toLowerCase(Locale.ROOT);
+        if (language == null || !languages().contains(language)) {
+            throw new IllegalArgumentException("Language must be one of " + String.join(", ", languages()) + ".");
+        }
+        String before = languageOf(customer.getRef());
+        int updated = jdbc.update("update com_language_preference set language = ?, updated_by = ?, updated_at = ?"
+                + " where customer_ref = ?", language, actor, java.time.LocalDateTime.now(), customer.getRef());
+        if (updated == 0) {
+            jdbc.update("insert into com_language_preference (customer_ref, language, updated_by, updated_at) values"
+                    + " (?, ?, ?, ?)", customer.getRef(), language, actor, java.time.LocalDateTime.now());
+        }
+        audit.record(actor, "Message language set", "Customer", customer.getRef(), before + " → " + language);
+    }
+
+    /** The customer's language for messages; the default (en) when none was chosen. */
+    public String languageOf(String customerRef) {
+        if (customerRef == null) {
+            return DEFAULT_LANGUAGE;
+        }
+        List<String> rows = jdbc.queryForList("select language from com_language_preference where customer_ref = ?",
+                String.class, customerRef);
+        return rows.isEmpty() ? DEFAULT_LANGUAGE : rows.get(0);
+    }
+
+    /** The approved translation of {@code original} into {@code language}, or null. */
+    private MessageTemplate variant(List<MessageTemplate> approved, MessageTemplate original, String language) {
+        return approved.stream().filter(t -> original.getCode().equals(t.getVariantOf())
+                && language.equals(t.getLanguage())).findFirst().orElse(null);
+    }
+
+    List<String> languages() {
+        return java.util.Arrays.stream(supportedLanguages.split(",")).map(String::trim).filter(x -> !x.isEmpty())
+                .map(x -> x.toLowerCase(Locale.ROOT)).toList();
+    }
+
+    private static String clipTo(String value, int max) {
+        return value == null || value.length() <= max ? value : value.substring(0, max);
+    }
+
     @Transactional(readOnly = true)
     public CommunicationViews.CustomerPreferencesView preferences(String customerRef) {
         user("READ_COMMUNICATION");
@@ -623,7 +720,12 @@ public class CommunicationService {
         Recipient agent = null;
         Recipient lender = null;
         List<CommunicationMessage> suppressedForCustomer = new ArrayList<>();
-        for (MessageTemplate template : templates) {
+        for (MessageTemplate original : templates) {
+            // NS-SH09B-002: translations are chosen below, per recipient, never sent on their own.
+            if (original.getVariantOf() != null) {
+                continue;
+            }
+            MessageTemplate template = original;
             // NS-SH09B-001: the event-to-recipient matrix decides which roles this event messages.
             if (!rules.sends(event.eventType(), template.getAudience())) {
                 continue;
@@ -643,6 +745,20 @@ public class CommunicationService {
             if (to.key() == null) {
                 continue; // an intermediary template on a policy no intermediary services: nobody to message
             }
+            String languageNote = null;
+            if (to.customer() != null) {
+                String wanted = languageOf(to.customer().getRef());
+                if (!DEFAULT_LANGUAGE.equals(wanted)) {
+                    MessageTemplate variant = variant(templates, original, wanted);
+                    if (variant != null) {
+                        template = variant;
+                        languageNote = "language " + wanted + " (customer's preference)";
+                    } else {
+                        languageNote = "language " + DEFAULT_LANGUAGE + ": no approved " + wanted + " variant of "
+                                + original.getCode();
+                    }
+                }
+            }
             String dedupKey = event.eventId() + ":" + to.key() + ":" + purpose + ":" + template.getCode() + ":v"
                     + template.getVersion();
             // Messages created before the purpose joined the key carry the older key: a replay must not repeat them.
@@ -660,7 +776,8 @@ public class CommunicationService {
             java.util.function.Function<String, String> values = field -> recipient.value(field, event, portalLink);
             message.content(template.getCode(), template.getVersion(),
                     MergeFields.render(template.getSubject(), values), MergeFields.render(template.getBody(), values));
-            message.recipient(template.getAudience(), to.basis(), purpose);
+            message.recipient(template.getAudience(), languageNote == null ? to.basis()
+                    : clipTo(to.basis() + " · " + languageNote, 300), purpose);
             if (to.unavailable() != null) {
                 message.suppress(to.contact(template.getChannel()), to.unavailable());
             } else if (!template.providerAllows()) {
@@ -1183,7 +1300,8 @@ public class CommunicationService {
             purposes.add(new CommunicationViews.PurposePreferenceView(rule.purpose(), rule.label(), rule.contractual(),
                     rule.customerMayOptOut(), rule.marketing(), rule.fallbackChannels(), summary, mine));
         }
-        return new CommunicationViews.CustomerPreferencesView(customer.getRef(), customer.getName(), channels, purposes);
+        return new CommunicationViews.CustomerPreferencesView(customer.getRef(), customer.getName(), channels, purposes,
+                languageOf(customer.getRef()), languages());
     }
 
     private ChannelPreference preference(String customerRef, String channel) {

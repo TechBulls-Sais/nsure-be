@@ -446,6 +446,14 @@ public class ServicingService {
             default -> PENDING_APPROVAL;
         };
         em.persist(e);
+        // NS-SH03-005: the proration behind the adjustment is kept as a replayable trace.
+        BigDecimal monthlyChange = p.newPremium() == null || p.oldPremium() == null ? BigDecimal.ZERO
+                : p.newPremium().subtract(p.oldPremium());
+        if (calculationTraces != null && monthlyChange.signum() != 0 && policy.getNextPremiumDue() != null) {
+            calculationTraces.record("PRORATION", e.ref, "proration-daily/1",
+                    prorationInputs(policy, monthlyChange, p.effectiveDate()),
+                    p.premiumAdjustment() == null ? null : p.premiumAdjustment().toPlainString(), user.getUsername());
+        }
         if (APPLIED.equals(e.status)) {
             apply(policy, e, plan.changes, user.getUsername());
         } else {
@@ -1594,18 +1602,27 @@ public class ServicingService {
         if (monthlyChange.signum() == 0 || policy.getNextPremiumDue() == null) {
             return Money.of(BigDecimal.ZERO);
         }
-        LocalDate periodEnd = policy.getNextPremiumDue();
-        LocalDate periodStart = periodEnd.minusMonths(1);
-        LocalDate from = effective.isBefore(periodStart) ? periodStart : effective;
-        if (!from.isBefore(periodEnd)) {
-            return Money.of(BigDecimal.ZERO);
-        }
-        long days = ChronoUnit.DAYS.between(periodStart, periodEnd);
-        long remaining = ChronoUnit.DAYS.between(from, periodEnd);
-        // A backdated change also owes (or refunds) every whole month since it took effect.
-        long wholeMonths = effective.isBefore(periodStart) ? ChronoUnit.MONTHS.between(effective, periodStart) : 0;
-        return monthlyChange.multiply(BigDecimal.valueOf(remaining)).divide(BigDecimal.valueOf(days), 2,
-                RoundingMode.HALF_UP).add(monthlyChange.multiply(BigDecimal.valueOf(wholeMonths)));
+        // NS-SH03-002: the versioned proration-daily/1 formula (days left in the premium period / days in it, half-up
+        // to the cent, plus whole months for a backdated change); its steps and rounding are kept as a trace.
+        return com.nsure.calculation.CalculationFormulas.run("proration-daily/1",
+                prorationInputs(policy, monthlyChange, effective)).amount();
+    }
+
+    private static com.fasterxml.jackson.databind.node.ObjectNode prorationInputs(InsurancePolicy policy,
+            BigDecimal monthlyChange, LocalDate effective) {
+        com.fasterxml.jackson.databind.node.ObjectNode in = com.nsure.calculation.CalculationFormulas.object();
+        in.put("monthlyChange", monthlyChange.toPlainString());
+        in.put("periodEnd", String.valueOf(policy.getNextPremiumDue()));
+        in.put("effective", effective.toString());
+        in.put("policyRef", policy.getRef());
+        return in;
+    }
+
+    private com.nsure.calculation.CalculationTraces calculationTraces;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void calculationTraces(com.nsure.calculation.CalculationTraces calculationTraces) {
+        this.calculationTraces = calculationTraces;
     }
 
     /** The change in monthly commission at the product's renewal rate, when a rule exists. */

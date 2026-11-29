@@ -721,6 +721,40 @@ public class ProductRelease {
                 termination.isEmpty() ? "Cover ceases at " + rules.path("cessationAge").asText() + "; lapses after "
                         + rules.path("lapseAfterMissedPremiums").asText() + " missed premium(s)"
                         : "Missing: " + String.join(", ", termination)));
+        // NS-SH02-001: typed benefits, the claim calculation and the billing rules are part of the rule package.
+        List<String> benefitsMissing = ProductRules.missingForRelease(rules, "Benefits");
+        List<String> benefitList = new ArrayList<>();
+        rules.path("benefits").forEach(b -> benefitList.add(b.path("code").asText().toLowerCase(Locale.ROOT)
+                .replace('_', ' ') + " on " + b.path("event").asText().toLowerCase(Locale.ROOT).replace('_', ' ')
+                + " (" + b.path("value").asText() + ("SUM_ASSURED_PERCENT".equals(b.path("basis").asText())
+                ? "% of sum assured" : "DAILY_BENEFIT".equals(b.path("basis").asText()) ? " a day" : " fixed") + ")"));
+        items.add(new CheckItem("benefits", "Typed benefit definitions", benefitsMissing.isEmpty(), true,
+                benefitsMissing.isEmpty() ? String.join("; ", benefitList)
+                        : "Missing: typed benefits (code, event, basis, value). Free-text benefits are display only."));
+        List<String> claimRules = ProductRules.missingForRelease(rules, "Claims");
+        items.add(new CheckItem("claims", "Benefit-event and claim calculation rules", claimRules.isEmpty(), true,
+                claimRules.isEmpty() ? rules.path("claimCalculation").asText().toLowerCase(Locale.ROOT).replace('_', ' ')
+                        : "Missing: " + String.join(", ", claimRules)));
+        List<String> billing = ProductRules.missingForRelease(rules, "Billing");
+        items.add(new CheckItem("billing", "Billing rules", billing.isEmpty(), true,
+                billing.isEmpty() ? "Billed " + rules.path("billingTiming").asText().toLowerCase(Locale.ROOT)
+                        .replace('_', ' ') + "; proration " + rules.path("prorationBasis").asText().toLowerCase(Locale.ROOT)
+                        : "Missing: " + String.join(", ", billing)));
+        // NS-SH02-002: the calculation formulas the rules call for, pinned by version and fingerprint.
+        ArrayNode formulas = manifest.putArray("formulas");
+        List<String> unsupported = new ArrayList<>();
+        for (Map.Entry<String, String> f : ProductRules.formulasFor(rules).entrySet()) {
+            if (com.nsure.calculation.CalculationFormulas.supports(f.getValue())) {
+                formulas.addObject().put("use", f.getKey()).put("formula", f.getValue()).put("fingerprint",
+                        com.nsure.calculation.CalculationFormulas.formula(f.getValue()).fingerprint().substring(0, 16));
+            } else {
+                unsupported.add(f.getKey() + " needs " + f.getValue());
+            }
+        }
+        items.add(new CheckItem("formulas", "Calculation formulas", unsupported.isEmpty(), true,
+                unsupported.isEmpty() ? formulas.size() + " formula version(s) pinned: " + String.join(", ",
+                        ProductRules.formulasFor(rules).values())
+                        : "Not supported by this service version: " + String.join("; ", unsupported)));
         List<String> calculation = ProductRules.missingForRelease(rules, "Calculation");
         items.add(new CheckItem("calculation", "Age basis stated", calculation.isEmpty(), true,
                 calculation.isEmpty() ? rules.path("ageBasis").asText().toLowerCase(Locale.ROOT).replace('_', ' ')
@@ -829,6 +863,14 @@ public class ProductRelease {
                 treaties.isEmpty() ? "No active treaty covers " + targetProduct(row) + " (retained in full; D09 open)"
                         : "Treaty " + treaties.get(0).get("record_ref") + " " + treaties.get(0).get("name")));
 
+        // NS-SH02-002: cross-version compatibility with the release last put on sale.
+        List<String> incompatible = compatibility(row, manifest);
+        items.add(new CheckItem("compatibility", "Compatible with the release on sale", incompatible.isEmpty(), true,
+                row.getReleasedManifest() == null ? "First release of this configuration"
+                        : incompatible.isEmpty() ? "Compatible with the release on sale (formula versions, benefits"
+                                + " held by in-force policies, age basis and rates)"
+                        : String.join(" ", incompatible)));
+
         // Golden cases.
         List<GoldenCaseView> golden = new ArrayList<>();
         ArrayNode goldenNode = manifest.putArray("goldenCases");
@@ -863,6 +905,65 @@ public class ProductRelease {
                 row.getApprovedBy() == null ? "Not approved yet (by someone other than " + (maker == null ? "the maker" : maker) + ")"
                         : "Approved by " + row.getApprovedBy() + (maker == null ? "" : "; made by " + maker)));
         return new Evaluation(items, manifest, golden);
+    }
+
+    /**
+     * What would break the release on sale: a formula pinned at a lower version (an older calculation than policies
+     * were sold under), a benefit removed while policies on the plan are in force, or an age basis changed on the same
+     * rate version.
+     */
+    private List<String> compatibility(ProductConfiguration row, ObjectNode manifest) {
+        List<String> problems = new ArrayList<>();
+        if (row.getReleasedManifest() == null) {
+            return problems;
+        }
+        JsonNode before;
+        try {
+            before = mapper.readTree(row.getReleasedManifest());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            problems.add("The manifest on sale cannot be read.");
+            return problems;
+        }
+        Map<String, Integer> was = new LinkedHashMap<>();
+        before.path("formulas").forEach(f -> was.put(f.path("use").asText(), version(f.path("formula").asText())));
+        for (JsonNode f : manifest.path("formulas")) {
+            Integer old = was.get(f.path("use").asText());
+            int now = version(f.path("formula").asText());
+            if (old != null && now < old) {
+                problems.add("The " + f.path("use").asText() + " formula goes back from v" + old + " to v" + now + ".");
+            }
+        }
+        long inForce = jdbc.queryForObject("select count(*) from ins_policy where product = ? and tier = ? and status"
+                + " in ('Active', 'Grace', 'Pending Payment')", Long.class, targetProduct(row), planName(row));
+        if (inForce > 0) {
+            java.util.Set<String> now = new java.util.HashSet<>();
+            manifest.path("rules").path("benefits").forEach(b -> now.add(b.path("code").asText()));
+            for (JsonNode b : before.path("rules").path("benefits")) {
+                if (!now.contains(b.path("code").asText())) {
+                    problems.add(inForce + " in-force policies on " + planName(row) + " hold the "
+                            + b.path("code").asText().toLowerCase(Locale.ROOT).replace('_', ' ')
+                            + " benefit this release removes; move them to a new plan instead.");
+                }
+            }
+            String basisBefore = before.path("rules").path("ageBasis").asText(null);
+            String basisNow = manifest.path("rules").path("ageBasis").asText(null);
+            if (basisBefore != null && !basisBefore.equals(basisNow)
+                    && before.path("rates").path("version").asText("").equals(manifest.path("rates").path("version")
+                            .asText(""))) {
+                problems.add("The age basis changes from " + basisBefore + " to " + basisNow + " on the same rate"
+                        + " version: re-rate with a new rate version first.");
+            }
+        }
+        return problems;
+    }
+
+    private static int version(String formulaKey) {
+        int slash = formulaKey.lastIndexOf('/');
+        try {
+            return slash < 0 ? 0 : Integer.parseInt(formulaKey.substring(slash + 1));
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
     }
 
     /** {result, actual}: PASS or FAIL with what the configuration gives now. */
@@ -908,6 +1009,8 @@ public class ProductRelease {
      */
     private void release(ProductConfiguration row, String actor) {
         ObjectNode rules = ProductRules.parse(mapper, row.getRules());
+        // NS-SH02-002: the manifest put on sale is kept for the next release's compatibility check.
+        row.setReleasedManifest(row.getManifest());
         LocalDate effective = date(row.getEffectiveOn());
         boolean due = effective == null || !effective.isAfter(com.nsure.common.BusinessTime.today());
         // Demo conversion (D02 open): a month of waiting period counts as 30 days in the contract terms.

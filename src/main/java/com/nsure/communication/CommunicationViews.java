@@ -35,7 +35,10 @@ public final class CommunicationViews {
             String purpose,
             // BP-COMMS: the WhatsApp provider's approval (NOT_REQUIRED for Email and SMS).
             String providerStatus,
-            String providerNote) {
+            String providerNote,
+            // NS-SH09B-002: the language and, for a translated variant, the code of the template it translates.
+            String language,
+            String variantOf) {
 
         static TemplateView of(MessageTemplate t) {
             return new TemplateView(t.getId(), t.getCode(), t.getEventType(), t.getChannel(), t.getAudience(),
@@ -45,7 +48,8 @@ public final class CommunicationViews {
                     MergeFields.known(t.getEventType(), t.getAudience()),
                     blank(t.getWithdrawalReason()), blank(t.getWithdrawalRequestedBy()),
                     time(t.getWithdrawalRequestedAt()), blank(t.getWithdrawnBy()), time(t.getWithdrawnAt()),
-                    MessagePurposes.of(t.getEventType()), t.getProviderStatus(), blank(t.getProviderNote()));
+                    MessagePurposes.of(t.getEventType()), t.getProviderStatus(), blank(t.getProviderNote()),
+                    t.getLanguage(), t.getVariantOf());
         }
     }
 
@@ -154,7 +158,7 @@ public final class CommunicationViews {
     }
 
     public record CustomerPreferencesView(String customerRef, String customerName, List<PreferenceView> channels,
-            List<PurposePreferenceView> purposes) {
+            List<PurposePreferenceView> purposes, String language, List<String> languages) {
     }
 
     /** Inbound correspondence (Blueprint §5): matched to a customer and linked to a case, or waiting in triage. */

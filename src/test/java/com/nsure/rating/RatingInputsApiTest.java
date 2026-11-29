@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nsure.testsupport.PricingInputs;
 import java.time.LocalDate;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Test;
@@ -36,27 +37,46 @@ class RatingInputsApiTest {
                                 + "\"dateOfBirth\":\"" + LocalDate.now().minusYears(32) + "\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.id");
         String base = "{\"customerRef\":\"" + customer + "\",\"product\":\"Family Funeral\",\"tier\":\"Bronze\"";
-        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + "}"))
+        String explicit = PricingInputs.fields(mockMvc, "Family Funeral");
+        String today = "\"effectiveDate\":\"" + LocalDate.now() + "\"";
+        String version = explicit.substring(explicit.indexOf("\"productVersion\""));
+        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + "," + explicit + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rateTableVersion").value("RT-00001-v1"))
                 .andExpect(jsonPath("$.effectiveDate").value(LocalDate.now().toString()))
                 .andExpect(jsonPath("$.currency").value("BWP"))
                 .andExpect(jsonPath("$.productVersion").isNumber())
                 .andExpect(jsonPath("$.ageBasis").value("AGE_LAST_BIRTHDAY"));
-        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + ",\"currency\":\"USD\"}"))
-                .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.message").value(Matchers.containsString("USD is not supported")));
-        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + ",\"effectiveDate\":\"" + LocalDate.now().minusDays(1) + "\"}"))
-                .andExpect(status().isUnprocessableEntity());
-        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + ",\"effectiveDate\":\"next week\"}"))
+        // NS-SH03-001: nothing is defaulted. A missing date, currency or product version is refused by name.
+        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + "}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors[0].field").value("effectiveDate"));
-        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + ",\"rateTableVersion\":\"RT-00001-v0\"}"))
+        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + "," + today + "," + version + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("currency"));
+        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + "," + today + ",\"currency\":\"BWP\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("productVersion"));
+        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + "," + today + ",\"currency\":\"USD\","
+                        + version + "}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.message").value(Matchers.containsString("USD is not supported")));
+        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + ",\"effectiveDate\":\""
+                        + LocalDate.now().minusDays(1) + "\",\"currency\":\"BWP\"," + version + "}"))
+                .andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + ",\"effectiveDate\":\"next week\","
+                        + "\"currency\":\"BWP\"," + version + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("effectiveDate"));
+        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + "," + explicit
+                        + ",\"rateTableVersion\":\"RT-00001-v0\"}"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.message").value(Matchers.containsString("not the version in force")));
-        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + ",\"rateTableVersion\":\"RT-00001-v1\"}"))
+        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + "," + explicit
+                        + ",\"rateTableVersion\":\"RT-00001-v1\"}"))
                 .andExpect(status().isOk());
-        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + ",\"productVersion\":999}"))
+        mockMvc.perform(json(post("/portfolio/quote"), "admin", base + "," + today + ",\"currency\":\"BWP\","
+                        + "\"productVersion\":999}"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.message").value(Matchers.containsString("not the product version in force")));
         // A plan is required: no fallback plan is guessed.
