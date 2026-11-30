@@ -18,6 +18,9 @@ nsure:
   # Declaration codes go out through the messaging provider only; never in an API response.
   declaration:
     expose-otp: false
+  # No messaging provider until one is configured. The demo sender must not answer production sign-up.
+  otp:
+    sender: ${NSURE_OTP_SENDER:NONE}
   payments:
     # Demonstration installations only. true lets the mock and the hosted-checkout simulator confirm payments, and
     # activate cover, exactly as in development; start-up logs a warning. Never on a live installation: no money is

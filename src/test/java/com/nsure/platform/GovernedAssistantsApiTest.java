@@ -132,6 +132,9 @@ class GovernedAssistantsApiTest {
 
         mockMvc.perform(get("/platform/ai-coverage").with(signedIn("support", "password")))
                 .andExpect(jsonPath("$.length()").value(6));
+        // The baseline has already accepted FR-012. This check is the decision itself, so put the row back first.
+        jdbc.update("update scope_exception set status = 'PROPOSED', decision_note = null, decided_by = null, "
+                + "decided_at = null where code = 'FR-012'");
         mockMvc.perform(get("/platform/scope-exceptions").with(signedIn("admin", "password")))
                 .andExpect(jsonPath("$[?(@.code == 'FR-012')].status").value(hasItem("PROPOSED")));
         mockMvc.perform(json(post("/platform/scope-exceptions/FR-012/decision"), "support",

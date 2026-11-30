@@ -40,7 +40,9 @@ nsure:
     require-expected-version: false
   documents:
     dir: target/test-documents
-    scanner: MOCK
+    # NONE keeps the simulated scanner, which holds a clean file until a person releases it.
+    # MOCK is the vendor stand-in and releases a clean file at once.
+    scanner: NONE
     ocr: MOCK
     sign: MOCK
   # Tests run the outbox dispatcher explicitly (POST /integration/outbox/dispatch), never on the timer.

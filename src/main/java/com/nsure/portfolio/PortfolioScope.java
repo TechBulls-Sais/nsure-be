@@ -44,7 +44,9 @@ public class PortfolioScope {
         } catch (RuntimeException notSignedIn) {
             return Access.open();
         }
-        if (user.isSuperAdmin()) {
+        // The staff book does not apply to a portal customer. The shop checks that a policy is theirs.
+        // A desk user with no row still sees nothing (NS-SH11-002).
+        if (user.isSuperAdmin() || !user.isStaffUser()) {
             return Access.open();
         }
         List<Map<String, Object>> rows = jdbc.queryForList(

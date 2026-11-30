@@ -48,6 +48,11 @@ public final class ModuleTestUsers {
                     + "AND NOT EXISTS (SELECT 1 FROM app_user_role x WHERE x.user_id = u.id AND x.role_id = r.id)",
                     role, username);
             jdbc.update("UPDATE app_user SET enabled = TRUE WHERE username = ?", username);
+            // The desk role is granted after migration, so the ALL seed has not seen this login yet.
+            jdbc.update("INSERT INTO sec_staff_scope (username, scope_kind, scope_ref, recorded_by, recorded_at) "
+                    + "SELECT ?, 'ALL', 'ALL', 'test', CURRENT_TIMESTAMP WHERE NOT EXISTS ("
+                    + "SELECT 1 FROM sec_staff_scope s WHERE LOWER(s.username) = LOWER(?) AND s.scope_kind = 'ALL')",
+                    username, username);
         });
     }
 }
