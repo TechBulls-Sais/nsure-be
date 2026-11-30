@@ -126,7 +126,7 @@ class GroupBenefitPacksApiTest {
                                 + "\"amount\":200000,\"partial\":true}"))
                 .andExpect(jsonPath("$.partial").value(true))
                 .andReturn().getResponse().getContentAsString(), "$.ref");
-        mockMvc.perform(json(post("/group/claims/" + lsd + "/decision"), "secadmin", "{\"action\":\"APPROVE\",\"note\":\"Assessed\"}"))
+        mockMvc.perform(json(post("/group/claims/" + lsd + "/decision"), "secadmin", "{\"action\":\"APPROVE\",\"note\":\"Assessed\",\"occupationAssessment\":\"ANY_OCCUPATION\"}"))
                 .andExpect(jsonPath("$.status").value("APPROVED"));
         // The partial payment reduces the remaining cover: 200,000 is left.
         mockMvc.perform(json(post("/group/schemes/" + scheme + "/claims"), "admin", "{\"memberKey\":\"S1\",\"benefitType\":"

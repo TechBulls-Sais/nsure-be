@@ -2,7 +2,6 @@ package com.nsure.controls;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.nsure.security.service.PlatformSecurityContext;
-import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -26,24 +25,19 @@ public class ControlController {
 
     private final ControlService controls;
     private final StpMonitor stp;
-    private final ProductStpPolicyRepository stpPolicies;
     private final PlatformSecurityContext security;
-    private final EntityManager em;
 
-    public ControlController(ControlService controls, StpMonitor stp, ProductStpPolicyRepository stpPolicies,
-            PlatformSecurityContext security, EntityManager em) {
+    public ControlController(ControlService controls, StpMonitor stp, PlatformSecurityContext security) {
         this.controls = controls;
         this.stp = stp;
-        this.stpPolicies = stpPolicies;
         this.security = security;
-        this.em = em;
     }
 
     @GetMapping
     @Transactional(readOnly = true)
     public List<ControlView> list() {
         security.authenticatedUser().validateHasPermissionTo("READ_CONTROL");
-        Map<Long, String> names = usernames();
+        Map<Long, String> names = controls.usernames();
         return controls.all().stream().map(row -> view(row, names)).toList();
     }
 
@@ -57,10 +51,9 @@ public class ControlController {
     @Transactional(readOnly = true)
     public List<StpPolicyView> stpPolicies() {
         security.authenticatedUser().validateHasPermissionTo("READ_CONTROL");
-        Map<Long, ProductStpPolicy> byProduct = stpPolicies.findAll().stream()
+        Map<Long, ProductStpPolicy> byProduct = controls.stpPolicies().stream()
                 .collect(Collectors.toMap(ProductStpPolicy::getProductId, p -> p));
-        return em.createQuery("select p.id, p.name from InsuranceProduct p order by p.name", Object[].class)
-                .getResultStream()
+        return controls.products().stream()
                 .map(row -> {
                     ProductStpPolicy policy = byProduct.get((Long) row[0]);
                     return policy == null
@@ -77,34 +70,9 @@ public class ControlController {
     @Transactional
     public StpPolicyView setStpPolicy(@PathVariable Long productId, @RequestBody JsonNode body) {
         security.authenticatedUser().validateHasPermissionTo("UPDATE_CONTROL");
-        Object[] product = em.createQuery("select p.id, p.name from InsuranceProduct p where p.id = :id", Object[].class)
-                .setParameter("id", productId)
-                .getResultStream()
-                .findFirst()
-                .orElseThrow(() -> new com.nsure.common.exception.NotFoundException("Product not found"));
-        ProductStpPolicy policy = stpPolicies.findByProductId(productId).orElseGet(() -> new ProductStpPolicy(productId));
-        if (body.has("stpEnabled")) {
-            policy.setStpEnabled(body.get("stpEnabled").asBoolean());
-        }
-        if (body.has("stpCeiling")) {
-            BigDecimal ceiling = body.get("stpCeiling").isNull() ? null : body.get("stpCeiling").decimalValue();
-            if (ceiling != null && ceiling.signum() < 0) {
-                throw new IllegalArgumentException("The ceiling cannot be negative.");
-            }
-            policy.setStpCeiling(ceiling);
-        }
-        if (body.has("requiresVerifiedPayout")) {
-            policy.setRequiresVerifiedPayout(body.get("requiresVerifiedPayout").asBoolean());
-        }
-        if (body.has("maxClaimsPerPolicyPerYear")) {
-            Integer max = body.get("maxClaimsPerPolicyPerYear").isNull() ? null : body.get("maxClaimsPerPolicyPerYear").asInt();
-            if (max != null && max < 1) {
-                throw new IllegalArgumentException("The yearly claim limit must be at least 1, or empty for no limit.");
-            }
-            policy.setMaxClaimsPerPolicyPerYear(max);
-        }
-        stpPolicies.save(policy);
-        return new StpPolicyView(productId, (String) product[1], true, policy.isStpEnabled(), policy.getStpCeiling(),
+        ControlService.StpSave saved = controls.saveStpPolicy(productId, body);
+        ProductStpPolicy policy = saved.policy();
+        return new StpPolicyView(productId, saved.productName(), true, policy.isStpEnabled(), policy.getStpCeiling(),
                 policy.isRequiresVerifiedPayout(), policy.getMaxClaimsPerPolicyPerYear());
     }
 
@@ -112,7 +80,7 @@ public class ControlController {
     @Transactional(readOnly = true)
     public List<HistoryView> history(@PathVariable String key) {
         security.authenticatedUser().validateHasPermissionTo("READ_CONTROL");
-        Map<Long, String> names = usernames();
+        Map<Long, String> names = controls.usernames();
         return controls.history(key).stream()
                 .map(h -> new HistoryView(h.getChangedAt(), names.getOrDefault(h.getChangedBy(), "#" + h.getChangedBy()),
                         h.getPreviousEnabled(), h.getNewEnabled(), h.getPreviousValue(), h.getNewValue(), h.getReason()))
@@ -134,13 +102,7 @@ public class ControlController {
         }
         String reason = body.hasNonNull("reason") ? body.get("reason").asText() : null;
         OperationalControl changed = controls.change(key, enabled, value, reason, security.authenticatedUser());
-        return view(changed, usernames());
-    }
-
-    private Map<Long, String> usernames() {
-        return em.createQuery("select u.id, u.username from AppUser u", Object[].class)
-                .getResultStream()
-                .collect(Collectors.toMap(r -> (Long) r[0], r -> (String) r[1]));
+        return view(changed, controls.usernames());
     }
 
     private static ControlView view(OperationalControl row, Map<Long, String> names) {

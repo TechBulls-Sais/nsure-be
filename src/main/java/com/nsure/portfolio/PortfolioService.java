@@ -1988,7 +1988,7 @@ public class PortfolioService {
     @Transactional(readOnly = true)
     public PortfolioViews.ClaimFinancialsView claimFinancials(String ref) {
         security.authenticatedUser().validateHasPermissionTo("READ_CLAIM");
-        InsuranceClaim claim = one(InsuranceClaim.class, ref, "Claim");
+        InsuranceClaim claim = claimWorkflow.claim(ref);
         InsurancePolicy policy = claim.getPolicyRef() == null ? null : policyWorkflow.policy(claim.getPolicyRef());
         ClaimFinancials.Limits limits = policy == null ? null : claimFinancials.limits(claim, policy);
         return new PortfolioViews.ClaimFinancialsView(claim.getRef(), claim.getReserveAmount(),
@@ -2276,11 +2276,23 @@ public class PortfolioService {
                 .orElse("Main Insured");
     }
 
-    /** Stores the priced lives as Policy Life Cover rows (R-16), main insured first. */
+    /** NS-IL04-001: every insured life is given its party when it is stored. */
+    private InsuredParties insuredParties;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setInsuredParties(InsuredParties insuredParties) {
+        this.insuredParties = insuredParties;
+    }
+
+    /** Stores the priced lives as Policy Life Cover rows (R-16), main insured first, each with its party. */
     private void saveLives(CoverRecord row, List<RateTableService.PricedLife> lines) {
         int position = 0;
         for (RateTableService.PricedLife line : lines) {
-            em.persist(new PolicyLifeCover(row, line, ++position));
+            PolicyLifeCover life = new PolicyLifeCover(row, line, ++position);
+            if (insuredParties != null) {
+                insuredParties.link(life, row.getCustomerRef(), null, null, null, "system");
+            }
+            em.persist(life);
         }
     }
 

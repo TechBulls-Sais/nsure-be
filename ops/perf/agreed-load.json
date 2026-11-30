@@ -1,0 +1,20 @@
+{
+  "decision": "D10",
+  "agreedOn": "2026-11-30",
+  "concurrentUsers": 25,
+  "durationSeconds": 120,
+  "p95Millis": 3000,
+  "maxErrorRate": 0.01,
+  "soakDurationSeconds": 3600,
+  "availabilityTarget": 0.999,
+  "rpoMinutes": 15,
+  "rtoHours": 2,
+  "journeys": [
+    "GET /portfolio/policies",
+    "GET /portfolio/claims",
+    "GET /ops/queue",
+    "GET /ops/workflow",
+    "GET /portfolio/products",
+    "GET /collections/instalments"
+  ]
+}

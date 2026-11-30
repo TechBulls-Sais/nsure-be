@@ -81,10 +81,12 @@ class GroupAcceptancePackTest {
         String batch = upload(scheme, "AW-1", HEADER + ",activelyAtWork",
                 "W1,Will,Working,1985-01-01,STAFF,100000,JOIN,2026-01-01,Y\n"
                         + "W2,Wes,Absent,1985-01-01,STAFF,100000,JOIN,2026-01-01,N\n"
-                        + "W3,Wim,Unsure,1985-01-01,STAFF,100000,JOIN,2026-01-01,maybe");
+                        + "W3,Wim,Unsure,1985-01-01,STAFF,100000,JOIN,2026-01-01,maybe\n"
+                        + "W4,Blank,Declaration,1985-01-01,STAFF,100000,JOIN,2026-01-01,");
         mockMvc.perform(get("/group/census-batches/" + batch).with(signedIn("admin", "password")))
                 .andExpect(jsonPath("$.validRows").value(2))
-                .andExpect(jsonPath("$.rows[2].error").value(containsString("activelyAtWork must be Y or N")));
+                .andExpect(jsonPath("$.rows[2].error").value(containsString("activelyAtWork must be Y or N")))
+                .andExpect(jsonPath("$.rows[3].error").value(containsString("activelyAtWork must be Y or N")));
         commit(batch);
         String detail = schemeDetail(scheme);
         assertThat((List<String>) JsonPath.read(detail, "$.members[?(@.memberKey == 'W1')].status")).containsExactly("ACTIVE");
@@ -134,7 +136,11 @@ class GroupAcceptancePackTest {
         ok(post("/group/schemes/" + scheme + "/categories"), category("STAFF", "FIXED", null, "100000", "500000", null));
         commit(upload(scheme, "RL-1", HEADER, "R1,Rex,Leaver,1985-01-01,STAFF,,JOIN,2026-01-01"));
         String claim = notifyClaim(scheme, "R1", "GLA", "2026-03-10", "100000");
-        decide(claim, "secadmin", "{\"action\":\"APPROVE\",\"note\":\"Death certificate verified\"}").andExpect(status().isOk());
+        decide(claim, "secadmin", "{\"action\":\"APPROVE\",\"note\":\"Death certificate verified\"}")
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.message").value(containsString("death evidence")));
+        decide(claim, "secadmin", "{\"action\":\"APPROVE\",\"note\":\"Death certificate verified\",\"deathEvidence\":\"DC-2026-0310\"}")
+                .andExpect(status().isOk());
         decide(claim, "admin", "{\"action\":\"PAY\",\"paymentReference\":\"EFT-CLM-1\"}")
                 .andExpect(jsonPath("$.status").value("PAID"));
         String held = upload(scheme, "RL-2", HEADER, "R1,,,,,,LEAVE,2026-03-01");
@@ -177,6 +183,59 @@ class GroupAcceptancePackTest {
     }
 
     @Test
+    void arrearsSuspensionWaitsForGraceDisputeUnallocatedMoneyAndASecondPerson() throws Exception {
+        // NS-GL05-004: cover stays while the premium is in grace, disputed, or sponsor money is unallocated.
+        // The person who issued the invoice does not suspend the member.
+        String scheme = scheme();
+        ok(post("/group/schemes/" + scheme + "/categories"), category("STAFF", "FIXED", null, "100000", "500000", null));
+        commit(upload(scheme, "AR-1", HEADER, "A1,Ada,Owing,1985-01-01,STAFF,,JOIN,2026-01-01"));
+        List<Integer> ids = JsonPath.read(schemeDetail(scheme), "$.members[?(@.memberKey == 'A1')].id");
+        int memberId = ids.get(0);
+
+        mockMvc.perform(json(post("/group/schemes/" + scheme + "/invoices"), "admin", "{\"period\":\"2026-10\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(json(post("/group/members/" + memberId + "/suspend-for-arrears"), "secadmin",
+                        "{\"reason\":\"Still in grace\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.message").value(containsString("grace period")));
+
+        String heldScheme = scheme();
+        ok(post("/group/schemes/" + heldScheme + "/categories"), category("STAFF", "FIXED", null, "100000", "500000", null));
+        commit(upload(heldScheme, "AR-H", HEADER, "H1,Hal,Held,1985-01-01,STAFF,,JOIN,2026-01-01"));
+        List<Integer> heldIds = JsonPath.read(schemeDetail(heldScheme), "$.members[?(@.memberKey == 'H1')].id");
+        mockMvc.perform(json(post("/group/schemes/" + heldScheme + "/invoices"), "admin", "{\"period\":\"2026-02\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(json(post("/group/schemes/" + heldScheme + "/sponsor-payments"), "admin",
+                        "{\"reference\":\"EFT-HELD\",\"amount\":10000}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(json(post("/group/members/" + heldIds.get(0) + "/suspend-for-arrears"), "secadmin",
+                        "{\"reason\":\"Money still held\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.message").value(containsString("unallocated")));
+
+        String invoice = JsonPath.read(mockMvc.perform(json(post("/group/schemes/" + scheme + "/invoices"), "admin",
+                        "{\"period\":\"2026-02\"}")).andReturn().getResponse().getContentAsString(), "$.ref");
+        mockMvc.perform(json(post("/group/invoices/" + invoice + "/disputes"), "admin",
+                        "{\"memberKey\":\"A1\",\"action\":\"RAISE\",\"note\":\"Payroll query\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(json(post("/group/members/" + memberId + "/suspend-for-arrears"), "secadmin",
+                        "{\"reason\":\"Disputed\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.message").value(containsString("disputed")));
+        mockMvc.perform(json(post("/group/invoices/" + invoice + "/disputes"), "admin",
+                        "{\"memberKey\":\"A1\",\"action\":\"RESOLVE\",\"note\":\"Payroll confirms the premium\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(json(post("/group/members/" + memberId + "/suspend-for-arrears"), "admin",
+                        "{\"reason\":\"Same person\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(json(post("/group/members/" + memberId + "/suspend-for-arrears"), "secadmin",
+                        "{\"reason\":\"Grace ended and the dispute is closed\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUSPENDED"));
+    }
+
+    @Test
     void renewalWithOpenClaimsKeepsThemAndIncomeBenefitsInPaymentAreReviewedOrCeased() throws Exception {
         // Renewal with open claims (NS-GL05-006, AT-GL05-03) and income benefit review/cessation (NS-GL02-004).
         String scheme = scheme();
@@ -197,6 +256,10 @@ class GroupAcceptancePackTest {
         decide(income, "secadmin", "{\"action\":\"APPROVE\",\"note\":\"Disability confirmed\"}")
                 .andExpect(jsonPath("$.status").value("IN_PAYMENT"))
                 .andExpect(jsonPath("$.nextReviewDate").value(LocalDate.now().plusMonths(12).toString()));
+        mockMvc.perform(get("/group/claims/" + income + "/instalments").with(signedIn("admin", "password")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("SCHEDULED"))
+                .andExpect(jsonPath("$[0].sequenceNo").value(1));
 
         mockMvc.perform(get("/group-life/schemes/" + scheme + "/impact").param("eventType", "RENEWAL")
                         .with(signedIn("admin", "password")))
@@ -219,12 +282,35 @@ class GroupAcceptancePackTest {
         decide(income, "admin", "{\"action\":\"REVIEW\",\"nextReviewDate\":\"" + next + "\",\"note\":\"Still unable to work\"}")
                 .andExpect(jsonPath("$.status").value("IN_PAYMENT"))
                 .andExpect(jsonPath("$.nextReviewDate").value(next));
+        mockMvc.perform(json(post("/group/claims/" + income + "/instalments/pay"), "admin",
+                        "{\"paymentReference\":\"EFT-IP-1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PAID"))
+                .andExpect(jsonPath("$.sequenceNo").value(1));
         decide(income, "admin", "{\"action\":\"CEASE\",\"note\":\"Returned to work\"}")
                 .andExpect(jsonPath("$.status").value("CEASED"))
                 .andExpect(jsonPath("$.nextReviewDate").value(org.hamcrest.Matchers.nullValue()));
+        mockMvc.perform(get("/group/claims/" + income + "/instalments").with(signedIn("admin", "password")))
+                .andExpect(jsonPath("$[0].status").value("PAID"))
+                .andExpect(jsonPath("$[1].status").value("CEASED"));
         decide(income, "admin", "{\"action\":\"REVIEW\",\"note\":\"late\"}").andExpect(status().isConflict());
         decide(open, "admin", "{\"action\":\"DECLINE\",\"note\":\"Not a covered event\"}")
                 .andExpect(jsonPath("$.status").value("DECLINED"));
+    }
+
+    @Test
+    void leavingDuringIncomeProtectionKeepsCoverUntilTheBenefitCeases() throws Exception {
+        String scheme = scheme();
+        ok(post("/group/schemes/" + scheme + "/categories"), category("STAFF", "FIXED", null, "100000", "500000", null));
+        ok(put("/group-life/schemes/" + scheme + "/benefits"),
+                "{\"benefitType\":\"INCOME_PROTECTION\",\"basis\":\"MONTHLY_INCOME_PERCENT\",\"multiple\":75,\"waitingMonths\":3}");
+        commit(upload(scheme, "CT-1", HEADER, "C9,Cara,Cover,1985-01-01,STAFF,,JOIN,2026-01-01"));
+        String income = notifyClaim(scheme, "C9", "INCOME_PROTECTION", "2026-02-01", "6000");
+        decide(income, "secadmin", "{\"action\":\"APPROVE\",\"note\":\"Unable to work\"}").andExpect(status().isOk());
+        commit(upload(scheme, "CT-2", HEADER, "C9,,,,,,LEAVE,2026-06-01"));
+        java.util.List<String> exits = JsonPath.read(schemeDetail(scheme), "$.members[?(@.memberKey == 'C9')].exitDate");
+        assertThat(exits).isNotEmpty();
+        assertThat(LocalDate.parse(exits.get(0))).isAfter(LocalDate.parse("2026-06-01"));
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────

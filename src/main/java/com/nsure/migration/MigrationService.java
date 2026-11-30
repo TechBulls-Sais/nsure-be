@@ -296,6 +296,93 @@ public class MigrationService {
         return batch(ref);
     }
 
+    /**
+     * D17: the source system's opening premium, sum assured and claims against what this system loaded for that
+     * source. A zero difference is BALANCED. Any difference is BREAK and is kept.
+     */
+    @Transactional
+    public Map<String, Object> reconcileOpening(JsonNode body) {
+        AppUser user = security.authenticatedUser();
+        user.validateHasPermissionTo("MIGRATE_DATA");
+        String system = body.path("system").asText("").trim().toUpperCase(Locale.ROOT);
+        if (!SYSTEM.matcher(system).matches()) {
+            throw new InvalidFieldException("system", "system is required (2-40 letters, digits, _ or -).");
+        }
+        BigDecimal expectedPremium = moneyOrZero(body, "expectedPremium");
+        BigDecimal expectedSum = moneyOrZero(body, "expectedSumAssured");
+        BigDecimal expectedClaims = moneyOrZero(body, "expectedClaims");
+        BigDecimal premium = sum("InsurancePolicy", "premium", system, "POLICY");
+        BigDecimal sumAssured = sum("InsurancePolicy", "amount", system, "POLICY");
+        BigDecimal claims = sum("InsuranceClaim", "amount", system, "CLAIM");
+        BigDecimal premiumGap = premium.subtract(expectedPremium);
+        BigDecimal sumGap = sumAssured.subtract(expectedSum);
+        BigDecimal claimGap = claims.subtract(expectedClaims);
+        String status = premiumGap.signum() == 0 && sumGap.signum() == 0 && claimGap.signum() == 0 ? "BALANCED" : "BREAK";
+        jdbc.update("insert into mig_opening_balance (source_system, expected_premium, actual_premium, premium_gap,"
+                + " expected_sum_assured, actual_sum_assured, sum_gap, expected_claims, actual_claims, claim_gap,"
+                + " status, recorded_by, recorded_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                system, expectedPremium, premium, premiumGap, expectedSum, sumAssured, sumGap, expectedClaims, claims,
+                claimGap, status, user.getUsername(), LocalDateTime.now());
+        audit.record(user.getUsername(), "Opening balance " + status.toLowerCase(Locale.ROOT), "Migration", system,
+                "premium " + premiumGap.toPlainString() + ", sum assured " + sumGap.toPlainString() + ", claims "
+                        + claimGap.toPlainString());
+        return openingView(system, expectedPremium, premium, premiumGap, expectedSum, sumAssured, sumGap, expectedClaims,
+                claims, claimGap, status, user.getUsername());
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> openingBalances() {
+        security.authenticatedUser().validateHasPermissionTo("MIGRATE_DATA");
+        return jdbc.query("select * from mig_opening_balance order by id desc", (rs, n) -> openingView(
+                rs.getString("source_system"), rs.getBigDecimal("expected_premium"), rs.getBigDecimal("actual_premium"),
+                rs.getBigDecimal("premium_gap"), rs.getBigDecimal("expected_sum_assured"),
+                rs.getBigDecimal("actual_sum_assured"), rs.getBigDecimal("sum_gap"), rs.getBigDecimal("expected_claims"),
+                rs.getBigDecimal("actual_claims"), rs.getBigDecimal("claim_gap"), rs.getString("status"),
+                rs.getString("recorded_by")));
+    }
+
+    private BigDecimal sum(String entity, String field, String system, String type) {
+        List<String> refs = jdbc.queryForList("select entity_ref from ref_external_id where source_system = ? and"
+                + " entity_type = ?", String.class, system, type);
+        if (refs.isEmpty()) {
+            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+        BigDecimal total = em.createQuery("select coalesce(sum(e." + field + "), 0) from " + entity
+                + " e where e.ref in :refs", BigDecimal.class).setParameter("refs", refs).getSingleResult();
+        return total == null ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP) : total.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal moneyOrZero(JsonNode body, String field) {
+        String text = body.path(field).asText("").trim();
+        if (text.isEmpty()) {
+            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+        try {
+            return new BigDecimal(text).setScale(2, RoundingMode.HALF_UP);
+        } catch (NumberFormatException ex) {
+            throw new InvalidFieldException(field, field + " must be an amount.");
+        }
+    }
+
+    private static Map<String, Object> openingView(String system, BigDecimal expectedPremium, BigDecimal premium,
+            BigDecimal premiumGap, BigDecimal expectedSum, BigDecimal sumAssured, BigDecimal sumGap,
+            BigDecimal expectedClaims, BigDecimal claims, BigDecimal claimGap, String status, String by) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("system", system);
+        row.put("expectedPremium", expectedPremium);
+        row.put("actualPremium", premium);
+        row.put("premiumGap", premiumGap);
+        row.put("expectedSumAssured", expectedSum);
+        row.put("actualSumAssured", sumAssured);
+        row.put("sumGap", sumGap);
+        row.put("expectedClaims", expectedClaims);
+        row.put("actualClaims", claims);
+        row.put("claimGap", claimGap);
+        row.put("status", status);
+        row.put("recordedBy", by);
+        return row;
+    }
+
     private String validate(String type, String system, JsonNode row, String legacyId, Set<String> seen) {
         String common = legacy(legacyId, seen);
         if (common != null) {

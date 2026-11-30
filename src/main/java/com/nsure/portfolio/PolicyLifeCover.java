@@ -85,6 +85,18 @@ public class PolicyLifeCover {
     @Column(name = "dob_evidence", length = 150)
     private String dobEvidence;
 
+    /** NS-IL04-001: the party this row covers (the policyholder's customer ref for the main insured). */
+    @Column(name = "party_ref", length = 20)
+    private String partyRef;
+
+    public String getPartyRef() {
+        return partyRef;
+    }
+
+    public void setPartyRef(String partyRef) {
+        this.partyRef = partyRef;
+    }
+
     protected PolicyLifeCover() {
     }
 

@@ -122,6 +122,26 @@ public class ProductRelease {
 
     // ── reading ──────────────────────────────────────────────────────────────────────────────────
 
+    /** NS-SH02-002/003: formulas, sign-offs and the wording test. */
+    private ProductControls controls;
+    /** NS-SH02-003: activation needs the three sign-offs ({@code nsure.product.release-signoffs}, on by default). */
+    private boolean releaseSignOffs = true;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void productControls(ProductControls controls,
+            @Value("${nsure.product.release-signoffs:true}") boolean releaseSignOffs) {
+        this.controls = controls;
+        this.releaseSignOffs = releaseSignOffs;
+    }
+
+    /** {function FINANCE|LEGAL|COMMERCIAL, note}: a function's sign-off of the approved release. */
+    @Transactional
+    public List<Map<String, Object>> signOff(String ref, JsonNode body) {
+        ProductConfiguration row = config(ref);
+        requireStatus(row, Set.of(APPROVED), "signed off (approve it first)");
+        return controls.signOff(row, history.madeBy(row), body);
+    }
+
     @Transactional
     public ChecklistView checklist(String ref) {
         user("READ_PRODUCT");
@@ -294,6 +314,14 @@ public class ProductRelease {
                     + " release as it stands now.");
         }
         requirePassed(row, evaluation, false);
+        // NS-SH02-003: Finance, Legal and Commercial have each signed off this version's frozen manifest.
+        if (releaseSignOffs && controls != null) {
+            List<String> missing = controls.missingSignOffs(row);
+            if (!missing.isEmpty()) {
+                throw new IllegalArgumentException(row.getRef() + " needs the " + String.join(", ", missing)
+                        .toLowerCase(Locale.ROOT) + " sign-off(s) of the approved release before it is activated.");
+            }
+        }
         String previous = row.getStatus();
         JsonNode before = history.content(row);
         release(row, actor.getUsername());
@@ -782,6 +810,21 @@ public class ProductRelease {
             wording.put("templateVersion", template[1]);
         }
         boolean wordingOk = !blank(row.getWording()) && template != null;
+        // NS-SH02-003: the wording test: every merge field in the wording resolves at issue.
+        List<String> wordingProblems = ProductControls.wordingProblems(row.getWording());
+        items.add(new CheckItem("wording-test", "Wording merge test", wordingProblems.isEmpty(), true,
+                wordingProblems.isEmpty() ? "Every merge field in the wording resolves"
+                        : "Unknown merge field(s): " + String.join(", ", wordingProblems)));
+        // NS-SH02-002: the calculation formulas are manifest components, each at its approved version.
+        ArrayNode formulas = manifest.putArray("formulas");
+        List<Map<String, Object>> approvedFormulas = controls == null ? List.of() : controls.approvedFormulas();
+        approvedFormulas.forEach(f -> formulas.addObject().put("formula", String.valueOf(f.get("formulaCode")))
+                .put("version", String.valueOf(f.get("versionNo"))).put("checksum", String.valueOf(f.get("checksum"))));
+        List<String> needed = new ArrayList<>(List.of("PREMIUM", "LOADING", "PRORATION", "REFUND"));
+        approvedFormulas.forEach(f -> needed.remove(String.valueOf(f.get("formulaCode"))));
+        items.add(new CheckItem("formulas", "Calculation formula versions", controls == null || needed.isEmpty(), true,
+                needed.isEmpty() ? approvedFormulas.size() + " approved formula version(s)"
+                        : "No approved version of " + String.join(", ", needed)));
         items.add(new CheckItem("wording", "Wording and issue template", wordingOk, true,
                 blank(row.getWording()) ? "No wording named"
                         : template == null ? "No approved PolicyIssued customer template"

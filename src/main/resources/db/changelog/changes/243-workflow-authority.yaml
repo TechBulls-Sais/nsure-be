@@ -1,0 +1,21 @@
+databaseChangeLog:
+  - changeSet:
+      id: 243-workflow-authority
+      author: nsure
+      comment: >
+        NS-SH10-003: amount authority for any workflow. A step above its definition's authority limit is acted on only
+        by a role with an authority row covering the amount; seeded rows are demo defaults (D06).
+      changes:
+        - createTable:
+            tableName: wf_authority
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: workflow_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: role_name, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: max_amount, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100)}
+              - column: {name: updated_at, type: timestamp(6)}
+        - sql:
+            sql: |
+              INSERT INTO wf_authority (workflow_code, role_name, max_amount, updated_by, updated_at)
+              SELECT code, 'Super Admin', 100000000.00, 'system', CURRENT_TIMESTAMP FROM wf_definition;

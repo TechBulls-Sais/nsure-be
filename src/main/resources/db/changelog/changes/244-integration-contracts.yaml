@@ -1,0 +1,36 @@
+databaseChangeLog:
+  - changeSet:
+      id: 244-integration-contracts
+      author: nsure
+      comment: >
+        NS-SH12-002 the mock partner webhook receiver's deliveries; NS-SH12-006 versioned interface field mappings with
+        backward-compatibility checks.
+      changes:
+        - createTable:
+            tableName: int_mock_webhook_receipt
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: event_id, type: varchar(80)}
+              - column: {name: signature_valid, type: boolean, constraints: {nullable: false}}
+              - column: {name: body_sha256, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: received_at, type: timestamp(6), constraints: {nullable: false}}
+        - createTable:
+            tableName: int_mapping_version
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: interface_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: major_version, type: int, constraints: {nullable: false}}
+              - column: {name: minor_version, type: int, constraints: {nullable: false}}
+              - column: {name: fields_json, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: checksum, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: breaking_changes, type: varchar(1000)}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: activated_by, type: varchar(100)}
+              - column: {name: activated_at, type: timestamp(6)}
+        - sql:
+            sql: |
+              INSERT INTO int_mapping_version (interface_code, major_version, minor_version, fields_json, checksum, status, created_by, created_at, activated_by, activated_at) VALUES
+                ('CENSUS', 1, 0, '{"memberKey":"string","fullName":"string","dateOfBirth":"date","salary":"number","category":"string"}', 'seed-census-1-0', 'ACTIVE', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP),
+                ('PARTNER_WEBHOOKS', 1, 0, '{"eventId":"string","eventType":"string","aggregateRef":"string","occurredAt":"string"}', 'seed-webhooks-1-0', 'ACTIVE', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP);

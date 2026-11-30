@@ -22,7 +22,7 @@ class PublicProductApiTest {
     void landingProductsAreReadableWithoutSigningIn() throws Exception {
         mockMvc.perform(get("/public/products"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(6))
+                .andExpect(jsonPath("$.length()").value(7)) // FR-012 adds the Endowment Plan
                 // Tap Cover (spec 02): Bronze is seeded inactive (decision D1), so the public catalogue (BR-1) shows
                 // only the three active plans.
                 .andExpect(jsonPath("$[?(@.name == 'Tap Cover')].tiers.length()").value(3))

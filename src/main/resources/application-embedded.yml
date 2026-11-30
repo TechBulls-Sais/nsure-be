@@ -1,0 +1,31 @@
+# Local installation: the contracted provider endpoints run inside this process.
+nsure:
+  otp:
+    sender: LIVE
+  documents:
+    scanner: LIVE
+    ocr: LIVE
+    sign: LIVE
+  finance:
+    gl: LIVE
+  payments:
+    card-gateway: LIVE
+  providers:
+    payments:
+      url: http://127.0.0.1:8091/public/providers/payments
+    messaging:
+      url: http://127.0.0.1:8091/public/providers/messages
+    malware:
+      url: http://127.0.0.1:8091/public/providers/malware
+    kyc:
+      url: http://127.0.0.1:8091/public/providers/kyc
+    gl:
+      url: http://127.0.0.1:8091/public/providers/gl
+    reinsurer:
+      url: http://127.0.0.1:8091/public/providers/reinsurer
+    ocr:
+      url: http://127.0.0.1:8091/public/providers/ocr
+    sign:
+      url: http://127.0.0.1:8091/public/providers/sign
+    monitoring:
+      url: http://127.0.0.1:8091/public/providers/monitoring

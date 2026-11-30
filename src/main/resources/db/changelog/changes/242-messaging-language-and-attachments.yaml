@@ -1,0 +1,33 @@
+databaseChangeLog:
+  - changeSet:
+      id: 242-messaging-language-and-attachments
+      author: nsure
+      comment: >
+        NS-SH09B-002: templates carry their language and a customer may choose a preferred language. NS-SH09B-006:
+        inbound attachments, each scanned before it is stored.
+      changes:
+        - addColumn:
+            tableName: com_template
+            columns:
+              - column: {name: template_language, type: varchar(10), defaultValue: en}
+        - createTable:
+            tableName: com_language_preference
+            columns:
+              - column: {name: customer_ref, type: varchar(40), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: language, type: varchar(10), constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100)}
+              - column: {name: updated_at, type: timestamp(6)}
+        - createTable:
+            tableName: com_inbound_attachment
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: inbound_id, type: bigint, constraints: {nullable: false}}
+              - column: {name: file_name, type: varchar(200), constraints: {nullable: false}}
+              - column: {name: content_type, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: size_bytes, type: bigint, constraints: {nullable: false}}
+              - column: {name: sha256, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: scan_result, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: scan_detail, type: varchar(300)}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: storage_path, type: varchar(500)}
+              - column: {name: received_at, type: timestamp(6), constraints: {nullable: false}}

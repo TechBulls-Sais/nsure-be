@@ -1,0 +1,38 @@
+databaseChangeLog:
+  - changeSet:
+      id: 239-payment-detail-changes-and-mock-messages
+      author: nsure
+      comment: >
+        NS-SH01-005: payment-detail (mandate) changes proved by the policyholder with a one-time code to the mobile on
+        record and approved by a second person. NS-SH11-001 / NS-SH09B-002: the mock messaging provider's outbox, where
+        codes and messages "sent" by the dummy provider adapters can be read in a test installation.
+      changes:
+        - createTable:
+            tableName: col_mandate_change
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: customer_ref, type: varchar(20)}
+              - column: {name: payload, type: varchar(2000), constraints: {nullable: false}}
+              - column: {name: account_masked, type: varchar(40)}
+              - column: {name: reason, type: varchar(500), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: requested_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: requested_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: verified_at, type: timestamp(6)}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(500)}
+              - column: {name: mandate_ref, type: varchar(20)}
+        - createTable:
+            tableName: int_mock_message
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: provider_message_id, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: channel, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: destination, type: varchar(150), constraints: {nullable: false}}
+              - column: {name: purpose, type: varchar(60)}
+              - column: {name: language, type: varchar(10)}
+              - column: {name: body, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}

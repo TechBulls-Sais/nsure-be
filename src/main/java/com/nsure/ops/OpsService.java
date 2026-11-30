@@ -54,19 +54,29 @@ public class OpsService {
     private final EvidenceChain audit;
     private final GroupLifeService groupLife;
     private final DocumentQuarantine quarantine;
+    private final com.nsure.portfolio.ReferenceNumbers references;
 
     public OpsService(JdbcTemplate jdbc, PlatformSecurityContext security, EvidenceChain audit,
-            GroupLifeService groupLife, DocumentQuarantine quarantine) {
+            GroupLifeService groupLife, DocumentQuarantine quarantine,
+            com.nsure.portfolio.ReferenceNumbers references) {
         this.jdbc = jdbc;
         this.security = security;
         this.audit = audit;
         this.groupLife = groupLife;
         this.quarantine = quarantine;
+        this.references = references;
     }
 
     // ── partner portals ───────────────────────────────────────────────────────────────────────────
 
     /** Everything the signed-in partner may see: its own portfolio, scheme or loans, and its requests. */
+    private com.nsure.distribution.DistributionExtras distributionExtras;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void distributionExtras(com.nsure.distribution.DistributionExtras distributionExtras) {
+        this.distributionExtras = distributionExtras;
+    }
+
     @Transactional(readOnly = true)
     public Map<String, Object> portal() {
         AppUser user = user("USE_PARTNER_PORTAL");
@@ -103,6 +113,10 @@ public class OpsService {
                         + " b.policy_ref = p.record_ref and b.status = 'APPLIED' and j.record_ref <> ?"
                         + " and b.effective_from <= ? and (b.ended_on is null or b.ended_on > ?))) order by p.id desc",
                         ROW, scope, today, today, scope, scope, today, today));
+                // NS-SH06-006: the agent's hierarchy below it (their downline), with each one's book and commission.
+                if (distributionExtras != null) {
+                    out.put("downline", distributionExtras.downline(scope));
+                }
                 out.put("statements", jdbc.query("select s.record_ref, s.net_amount, s.line_count, s.status, s.issued_at,"
                         + " s.paid_at from dist_statement s join dist_intermediary i on i.id = s.intermediary_id where"
                         + " i.record_ref = ? order by s.id desc", ROW, scope));
@@ -242,12 +256,22 @@ public class OpsService {
         Map<String, Object> account = partnerAccount(user);
         String type = required(body, "requestType").toUpperCase(Locale.ROOT);
         String detail = required(body, "detail");
-        Integer n = jdbc.queryForObject("select count(*) from portal_request", Integer.class);
-        String ref = String.format("PRQ-%05d", (n == null ? 0 : n) + 1);
+        String ref = references.next("PRQ-", 5, () -> highestRef("select record_ref from portal_request"));
         jdbc.update("insert into portal_request (record_ref, portal_type, scope_ref, request_type, detail, status,"
                 + " created_by, created_at) values (?, ?, ?, ?, ?, 'OPEN', ?, ?)", ref, account.get("portalType"),
                 account.get("scopeRef"), type, detail, user.getUsername(), LocalDateTime.now());
         return Map.of("ref", ref, "status", "OPEN");
+    }
+
+    private long highestRef(String sql) {
+        long max = 0;
+        for (String ref : jdbc.queryForList(sql, String.class)) {
+            String digits = ref == null ? "" : ref.replaceAll("[^0-9]", "");
+            if (!digits.isEmpty()) {
+                max = Math.max(max, Long.parseLong(digits));
+            }
+        }
+        return max;
     }
 
     @Transactional(readOnly = true)

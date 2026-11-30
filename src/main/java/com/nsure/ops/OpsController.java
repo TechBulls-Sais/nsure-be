@@ -3,6 +3,7 @@ package com.nsure.ops;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.Map;
+import com.nsure.integration.live.MonitoringPublisher;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,9 +19,36 @@ import org.springframework.web.bind.annotation.RestController;
 public class OpsController {
 
     private final OpsService ops;
+    private final ReleasePromotions promotions;
+    private final MonitoringPublisher monitoring;
+    private final ReleaseSignOffs signOffs;
 
-    public OpsController(OpsService ops) {
+    public OpsController(OpsService ops, ReleasePromotions promotions, MonitoringPublisher monitoring,
+            ReleaseSignOffs signOffs) {
         this.ops = ops;
+        this.promotions = promotions;
+        this.monitoring = monitoring;
+        this.signOffs = signOffs;
+    }
+
+    @GetMapping("/sign-offs")
+    public List<Map<String, Object>> signOffs() {
+        return signOffs.list();
+    }
+
+    @PostMapping("/sign-offs/{code}/countersign")
+    public Map<String, Object> countersign(@PathVariable String code) {
+        return signOffs.countersign(code);
+    }
+
+    @GetMapping("/providers")
+    public Map<String, Object> providers() {
+        return monitoring.providers();
+    }
+
+    @PostMapping("/monitoring/publish")
+    public Map<String, Object> publishMonitoring() {
+        return monitoring.publish();
     }
 
     @GetMapping("/portal")
@@ -125,6 +153,17 @@ public class OpsController {
     @PutMapping("/documents/retention")
     public Map<String, Object> saveRetention(@RequestBody JsonNode body) {
         return ops.saveRetention(body);
+    }
+
+    @GetMapping("/promotions")
+    public List<Map<String, Object>> promotions() {
+        return promotions.list();
+    }
+
+    /** {buildRef, stage SERVICE, note}: records the build of this one service. */
+    @PostMapping("/promotions")
+    public Map<String, Object> recordPromotion(@RequestBody JsonNode body) {
+        return promotions.record(body);
     }
 
     @GetMapping("/payouts")

@@ -31,12 +31,14 @@ public class Subledger {
     private final EntityManager em;
     private final Outbox outbox;
     private final String lateEvents;
+    private final com.nsure.portfolio.ReferenceNumbers references;
 
-    public Subledger(EntityManager em, Outbox outbox,
+    public Subledger(EntityManager em, Outbox outbox, com.nsure.portfolio.ReferenceNumbers references,
             @org.springframework.beans.factory.annotation.Value("${nsure.finance.late-events:NEXT_OPEN_PERIOD}")
             String lateEvents) {
         this.em = em;
         this.outbox = outbox;
+        this.references = references;
         this.lateEvents = lateEvents == null ? LATE_NEXT_OPEN : lateEvents.trim().toUpperCase(java.util.Locale.ROOT);
     }
 
@@ -331,8 +333,10 @@ public class Subledger {
     }
 
     <T> String nextRef(String prefix, Class<T> type) {
-        Long max = em.createQuery("select max(x.id) from " + type.getSimpleName() + " x", Long.class)
-                .getSingleResult();
-        return String.format("%s%05d", prefix, (max == null ? 0 : max) + 1);
+        return references.next(prefix, 5, () -> {
+            Long max = em.createQuery("select max(x.id) from " + type.getSimpleName() + " x", Long.class)
+                    .getSingleResult();
+            return max == null ? 0 : max;
+        });
     }
 }

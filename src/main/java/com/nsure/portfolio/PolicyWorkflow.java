@@ -121,9 +121,12 @@ public class PolicyWorkflow {
     private final com.nsure.collections.BillingService billing;
 
     private final ProductTerms productTerms;
+    private final PortfolioScope portfolioScope;
 
     public PolicyWorkflow(EntityManager em, ControlService controls, WorkflowHistory history, Outbox outbox,
-            ReferenceNumbers references, com.nsure.collections.BillingService billing, ProductTerms productTerms) {
+            ReferenceNumbers references, com.nsure.collections.BillingService billing, ProductTerms productTerms,
+            PortfolioScope portfolioScope) {
+        this.portfolioScope = portfolioScope;
         this.productTerms = productTerms;
         this.billing = billing;
         this.references = references;
@@ -930,11 +933,13 @@ public class PolicyWorkflow {
     // ── helpers ───────────────────────────────────────────────────────────────────────────────────
 
     public InsurancePolicy policy(String ref) {
-        return em.createQuery("select p from InsurancePolicy p where p.ref = :ref", InsurancePolicy.class)
+        InsurancePolicy policy = em.createQuery("select p from InsurancePolicy p where p.ref = :ref", InsurancePolicy.class)
                 .setParameter("ref", ref)
                 .getResultStream()
                 .findFirst()
                 .orElseThrow(() -> new NotFoundException("Policy " + ref + " not found"));
+        portfolioScope.access().requirePolicy(policy);
+        return policy;
     }
 
     /** The product terms version the policy was issued under: its waiting period, grace, beneficiary limit, wording. */

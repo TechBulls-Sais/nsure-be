@@ -122,6 +122,12 @@ public class CommunicationService {
         validateContent(channel, subject, content);
         MessageTemplate template = new MessageTemplate(code, eventType, channel, audience,
                 latest == null ? 1 : latest.getVersion() + 1, subject, content, user.getUsername());
+        // NS-SH09B-002: the language the template is written in.
+        String language = text(body, "language");
+        if (language != null && !language.matches("[a-zA-Z]{2,3}(-[A-Za-z]{2})?")) {
+            throw new IllegalArgumentException("language is an ISO code such as en or tn.");
+        }
+        template.setLanguage(language == null ? "en" : language.toLowerCase(Locale.ROOT));
         em.persist(template);
         audit.record(user.getUsername(), "Template drafted", "Message template",
                 template.getCode() + " v" + template.getVersion(), template.getEventType() + " · " + template.getChannel()
@@ -607,6 +613,31 @@ public class CommunicationService {
      * present means the event was handled. A recipient who cannot be messaged gets a SUPPRESSED message with the reason;
      * nothing is dropped silently. Each message records why its recipient was chosen (NS-SH09B-007).
      */
+    /** NS-SH09B-002: the customer's preferred language for messages; en when none is recorded. */
+    public String preferredLanguage(String customerRef) {
+        List<?> rows = em.createNativeQuery("select language from com_language_preference where customer_ref = ?")
+                .setParameter(1, customerRef).getResultList();
+        return rows.isEmpty() || rows.get(0) == null ? "en" : rows.get(0).toString();
+    }
+
+    /** {language}: records the customer's preferred language for messages. */
+    @Transactional
+    public java.util.Map<String, Object> setPreferredLanguage(String customerRef, JsonNode body) {
+        AppUser user = security.authenticatedUser();
+        String language = text(body, "language");
+        if (language == null || !language.matches("[a-zA-Z]{2,3}(-[A-Za-z]{2})?")) {
+            throw new IllegalArgumentException("language is an ISO code such as en or tn.");
+        }
+        em.createNativeQuery("delete from com_language_preference where customer_ref = ?").setParameter(1, customerRef)
+                .executeUpdate();
+        em.createNativeQuery("insert into com_language_preference (customer_ref, language, updated_by, updated_at)"
+                        + " values (?, ?, ?, ?)").setParameter(1, customerRef)
+                .setParameter(2, language.toLowerCase(Locale.ROOT)).setParameter(3, user.getUsername())
+                .setParameter(4, java.time.LocalDateTime.now()).executeUpdate();
+        audit.record(user.getUsername(), "Message language set", "Customer", customerRef, language);
+        return java.util.Map.of("customerRef", customerRef, "language", language.toLowerCase(Locale.ROOT));
+    }
+
     @Transactional
     public int notifyFor(DomainEvent event) {
         List<MessageTemplate> templates = em.createQuery(
@@ -642,6 +673,23 @@ public class CommunicationService {
             }
             if (to.key() == null) {
                 continue; // an intermediary template on a policy no intermediary services: nobody to message
+            }
+            // NS-SH09B-002: where the same message exists in several languages, the recipient's preferred language is
+            // sent (English when they have none or it is not available); only one language version goes out.
+            Set<String> languages = new java.util.TreeSet<>();
+            for (MessageTemplate t : templates) {
+                if (t.getEventType().equals(template.getEventType()) && t.getAudience().equals(template.getAudience())
+                        && t.getChannel().equals(template.getChannel())) {
+                    languages.add(t.getLanguage());
+                }
+            }
+            if (languages.size() > 1) {
+                String wanted = to.customer() == null ? "en" : preferredLanguage(to.customer().getRef());
+                String pick = languages.contains(wanted) ? wanted : languages.contains("en") ? "en"
+                        : languages.iterator().next();
+                if (!pick.equals(template.getLanguage())) {
+                    continue;
+                }
             }
             String dedupKey = event.eventId() + ":" + to.key() + ":" + purpose + ":" + template.getCode() + ":v"
                     + template.getVersion();

@@ -6,6 +6,7 @@ import com.nsure.integration.Events;
 import com.nsure.integration.Outbox;
 import com.nsure.portfolio.GroupScheme;
 import com.nsure.security.domain.AppUser;
+import com.nsure.security.exception.NoAuthorizationException;
 import com.nsure.security.service.PlatformSecurityContext;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -321,6 +322,32 @@ public class SchemeBillingService {
                 .setParameter("id", memberId).setParameter("today", today).getSingleResult() > 0;
         if (!owes) {
             throw new IllegalArgumentException(member.fullName() + " has no unpaid premium after the billing period.");
+        }
+        List<InvoiceLine> owedLines = em.createQuery("select l from InvoiceLine l join fetch l.invoice i"
+                        + " where l.memberId = :id and i.periodEnd < :today and l.paidAmount < l.premium", InvoiceLine.class)
+                .setParameter("id", memberId).setParameter("today", today).getResultList();
+        boolean pastGrace = false;
+        for (InvoiceLine line : owedLines) {
+            if ("OPEN".equals(line.getDisputeStatus())) {
+                throw new IllegalArgumentException(member.fullName() + " has a disputed premium line on "
+                        + line.getInvoice().getRef() + ". Resolve the dispute before suspending cover.");
+            }
+            if ("GRACE_EXPIRED".equals(account.arrearsStage(line.getInvoice(), today).get("stage"))) {
+                pastGrace = true;
+            }
+        }
+        List<String> blockers = account.escalationBlockers(member.getScheme());
+        if (!blockers.isEmpty()) {
+            throw new IllegalArgumentException("Resolve this before suspending " + member.fullName() + ": "
+                    + String.join("; ", blockers) + ".");
+        }
+        if (!pastGrace) {
+            throw new IllegalArgumentException(member.fullName() + " is still inside the premium grace period."
+                    + " Cover is not suspended until grace has ended.");
+        }
+        String issuedBy = owedLines.get(0).getInvoice().getIssuedBy();
+        if (issuedBy != null && issuedBy.equalsIgnoreCase(user.getUsername())) {
+            throw new NoAuthorizationException("You issued the invoice, so someone else must suspend " + member.fullName() + ".");
         }
         if (!SchemeMember.SUSPENDED.equals(member.getStatus())) {
             member.suspend(com.nsure.common.BusinessTime.today());

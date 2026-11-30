@@ -6,6 +6,7 @@ import com.nsure.common.exception.ConflictException;
 import com.nsure.common.exception.InvalidFieldException;
 import com.nsure.common.exception.NotFoundException;
 import com.nsure.controls.StaffAlertService;
+import com.nsure.integration.live.ProviderHttp;
 import com.nsure.security.domain.AppUser;
 import com.nsure.security.exception.NoAuthorizationException;
 import com.nsure.security.service.PlatformSecurityContext;
@@ -45,21 +46,29 @@ public class ScreeningService {
     private final InterfaceRegistry interfaces;
     private final EvidenceChain audit;
     private final StaffAlertService alerts;
+    private final ProviderHttp providers;
     private final List<String> watchlist;
     private final int validMonths;
+    private final String kycUrl;
+    private final String kycToken;
 
     public ScreeningService(JdbcTemplate jdbc, PlatformSecurityContext security, InterfaceRegistry interfaces,
-            EvidenceChain audit, StaffAlertService alerts,
+            EvidenceChain audit, StaffAlertService alerts, ProviderHttp providers,
             @Value("${nsure.integration.screening.watchlist:sanctioned,watchlist,politically exposed}") String watchlist,
-            @Value("${nsure.integration.screening.valid-months:12}") int validMonths) {
+            @Value("${nsure.integration.screening.valid-months:12}") int validMonths,
+            @Value("${nsure.providers.kyc.url:}") String kycUrl,
+            @Value("${nsure.providers.kyc.token:}") String kycToken) {
         this.jdbc = jdbc;
         this.security = security;
         this.interfaces = interfaces;
         this.audit = audit;
         this.alerts = alerts;
+        this.providers = providers;
         this.watchlist = Arrays.stream(watchlist.split(",")).map(s -> s.trim().toLowerCase(Locale.ROOT))
                 .filter(s -> !s.isEmpty()).toList();
         this.validMonths = validMonths;
+        this.kycUrl = kycUrl;
+        this.kycToken = kycToken;
     }
 
     /** {customerRef}: sends a screening request for one customer. */
@@ -84,9 +93,10 @@ public class ScreeningService {
         }
         Integer count = jdbc.queryForObject("select count(*) from int_screening_check", Integer.class);
         String ref = String.format("SCR-%05d", (count == null ? 0 : count) + 1);
+        String providerName = kycUrl != null && !kycUrl.isBlank() ? "Live screening service" : PROVIDER;
         jdbc.update("insert into int_screening_check (record_ref, request_id, customer_ref, provider, status, attempts,"
                 + " requested_by, requested_at) values (?, ?, ?, ?, 'PENDING', 0, ?, ?)", ref,
-                UUID.randomUUID().toString(), customerRef, PROVIDER, user.getUsername(), LocalDateTime.now());
+                UUID.randomUUID().toString(), customerRef, providerName, user.getUsername(), LocalDateTime.now());
         send(ref, names.get(0));
         audit.record(user.getUsername(), "KYC/AML screening requested", "Customer", customerRef, ref);
         return check(ref);
@@ -105,19 +115,34 @@ public class ScreeningService {
             return;
         }
         String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
-        String hit = watchlist.stream().filter(lower::contains).findFirst().orElse(null);
-        String evidence = "SIMSCR-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+        String hit;
+        String evidence;
+        String clearDetail;
+        String hitDetail;
+        if (kycUrl != null && !kycUrl.isBlank()) {
+            com.fasterxml.jackson.databind.JsonNode answer = providers.post(kycUrl, kycToken, java.util.Map.of(
+                    "customerRef", ref, "name", name == null ? "" : name));
+            String outcome = answer.path("outcome").asText("CLEAR");
+            hit = "HIT".equalsIgnoreCase(outcome) ? answer.path("list").asText("listed") : null;
+            evidence = answer.path("evidenceRef").asText("LIVE-" + ref);
+            clearDetail = "No match returned by the contracted screening service.";
+            hitDetail = "Possible match returned by the contracted screening service.";
+        } else {
+            hit = watchlist.stream().filter(lower::contains).findFirst().orElse(null);
+            evidence = "SIMSCR-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+            clearDetail = "No match on the sanctions, PEP and adverse-media lists (simulated provider).";
+            hitDetail = "Possible match: the name contains watch-list entry '" + hit + "' (simulated provider). Compliance decides.";
+        }
         if (hit == null) {
             jdbc.update("update int_screening_check set status = 'CLEAR', attempts = attempts + 1, last_attempt_at = ?,"
                     + " completed_at = ?, evidence_ref = ?, expires_on = ?, outcome_detail = ? where record_ref = ? and"
                     + " status = 'PENDING'", now, now, evidence, com.nsure.common.BusinessTime.today().plusMonths(validMonths),
-                    "No match on the sanctions, PEP and adverse-media lists (simulated provider).", ref);
+                    clearDetail, ref);
         } else {
             jdbc.update("update int_screening_check set status = 'REFERRED', attempts = attempts + 1,"
                     + " last_attempt_at = ?, completed_at = ?, evidence_ref = ?, expires_on = ?, outcome_detail = ?,"
                     + " referral_status = 'OPEN', referral_owner = 'Compliance' where record_ref = ? and status = 'PENDING'",
-                    now, now, evidence, com.nsure.common.BusinessTime.today().plusMonths(validMonths), "Possible match: the name contains"
-                            + " watch-list entry '" + hit + "' (simulated provider). Compliance decides.", ref);
+                    now, now, evidence, com.nsure.common.BusinessTime.today().plusMonths(validMonths), hitDetail, ref);
             alerts.raise("SCREENING_REFERRAL", "DISPOSE_SCREENING", "Screening referral " + ref,
                     "A KYC/AML screening returned a possible match. Clear it or confirm the match in the Integration"
                             + " monitor (KYC/AML screening).", "screening-referral:" + ref, "system");

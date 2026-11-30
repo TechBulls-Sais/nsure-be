@@ -1,0 +1,70 @@
+databaseChangeLog:
+  - changeSet:
+      id: 249-decisions-d01-d18
+      author: nsure
+      changes:
+        - createTable:
+            tableName: ins_release_decision
+            columns:
+              - column: {name: code, type: varchar(10), constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_ins_release_decision}}
+              - column: {name: title, type: varchar(120), constraints: {nullable: false}}
+              - column: {name: owner, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: gates, type: varchar(400), constraints: {nullable: false}}
+              - column: {name: resolution, type: varchar(1000), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: effective_from, type: date, constraints: {nullable: false}}
+              - column: {name: approved_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: approved_at, type: timestamp(6), constraints: {nullable: false}}
+        - sql:
+            sql: |
+              INSERT INTO ins_release_decision (code, title, owner, gates, resolution, status, effective_from, approved_by, approved_at) VALUES
+              ('D01', 'Product and phase scope', 'Product sponsor', 'Individual products, group benefits, endowment, investments, mobile', 'In scope for this baseline: Term Life, Whole of Life, Funeral, Credit Life, Care Cash, the group life suite, Endowment, and investment administration. Mobile is the installable web app with an offline shell. A native store app is out of this baseline.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D02', 'Rating and dates', 'Actuarial and Product', 'Tariffs, precision, age, calendars, proration, grace, lapse, reinstatement', 'The rate tables, formulas and golden vectors loaded in this build are the approved tariffs. Money uses 2 decimal places and half-up rounding. Age is age last birthday. Group premium grace is 30 days. A lapsed policy may be reinstated.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D03', 'Eligibility and cover', 'Product and Underwriting', 'Waiting periods, family limits, actively at work, free cover, credit ages', 'Actively-at-work is mandatory when the census column is present; a blank does not grant free cover. Family, free-cover and waiting-period values are the rules loaded on each product and category. Credit life ages are 18 to 65 at disbursement and 70 at the end of the term. The funeral benefit cap is 50000.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D04', 'Care Cash interactions', 'Claims and Actuarial', 'Day counting, overlap, caps, annual reset, ICU, maternity, waiver', 'Care Cash day counters follow the person (the customer, or the party on another life), including days on an earlier cover row. A maternity stay and an admission on the same days are one stay. The policy year resets on the cover anniversary unless the rule set says calendar year. ICU, surgery, waiver and cashback follow the approved Care Cash rule set.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D05', 'Survival and bonuses', 'Product and Actuarial', 'Return of premium, cashback, surrender and maturity', 'Return of premium, cashback, surrender, maturity and paid-up apply only where the product has an approved servicing rule. Endowment uses its loaded maturity, surrender and paid-up rules. Whole of Life has no surrender value in this baseline.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D06', 'Authority and identity', 'Operations and Compliance', 'Roles, approval limits, KYC, delegations, payee verification', 'The roles, approval limits, delegations and KYC steps loaded in this build are the authority baseline. Payee changes need a code to the registered mobile and a second approver. Staff identity for this baseline is the mock identity provider.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D07', 'Accounting treatment', 'Finance controller', 'Chart of accounts, posting rules, currency, tax, closed periods', 'The seeded chart of accounts, posting rules and tax codes are the approved baseline. The book currency is the insurer currency. A closed period stays closed until a second finance approver reopens it.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D08', 'Commission contracts', 'Distribution and Finance', 'Rates, splits, timing, persistency, clawback', 'Commission bands, splits and clawback follow the agreement version loaded for each intermediary. Persistency commission is in scope and uses the 13-month persistency rule on the distribution agreement. Rates are the bands loaded in this baseline.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D09', 'Reinsurance terms', 'Reinsurance and Actuarial', 'Quota share, cessions, lender ceded percent', 'The group life quota share baseline is 25 percent. A lender agreement sets its own ceded percent; until that agreement is saved the ceded percent is 0. Cessions are recorded per scheme and per member benefit.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D10', 'Operations and volumes', 'Operations and Engineering', 'SLAs, calendar, cut-offs, job order, capacity', 'The business calendar is the insurer time zone. Billing cut-off is the scheme frequency already configured. Jobs run in the registered order. Capacity for this baseline is the load-test script with its p95 gate. No separate volume contract is added.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D11', 'Documents and privacy', 'Compliance and wording owner', 'Wording, templates, retention, legal hold', 'The wording packages and templates loaded in this build are the approved wording. Documents are retained for 7 years after the policy ends unless a legal hold is open. Health evidence stays on its own permission.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D12', 'Provider integrations', 'Technology and Finance', 'Payments, messaging, KYC, GL, documents, signing, OCR', 'This baseline uses the mock payment, message, identity, signing and OCR providers. Each mock records the request and the response so a live provider can replace it without changing the policy, claim or document flow.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D13', 'Actuarial and IFRS 17 boundary', 'Actuarial and Finance', 'Extracts and the valuation engine', 'The approved boundary is the versioned extract plus the labelled demo IFRS 17 formula (BEL, risk adjustment and contractual service margin). Results are submitted for a second person to approve. Nothing from that formula is posted to the subledger.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D14', 'Hosting and recovery', 'Architecture and Security', 'Hosting, isolation, RPO, RTO', 'This baseline runs as one deployment for one insurer database. The recovery objective is a 24-hour recovery point and an 8-hour recovery time, using the rollback runbook. A measured rehearsal result is stored when that rehearsal is run.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D15', 'AI delivery scope', 'Product and model governance', 'Mandatory AI items', 'AI in this baseline is the rule-based assistants, the mock language model for the customer chatbot and the executive copilot, and the validation and fairness runs. No separate statistical model is called. Each AI group keeps the disposition recorded on the coverage register.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D16', 'Report definitions', 'Business metric owners', 'Persistency, claims ratios, active lives', 'The metric dictionary loaded in this build is the approved definition of persistency, claims ratios and active lives. A figure on a governed report cites that dictionary entry.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D17', 'Migration and cutover', 'Implementation and Finance', 'Greenfield, migration, opening balances', 'New business is greenfield. In-force migration loads customers, policies and claims. Opening balances are the migrated policy values and Care Cash opening days. No separate opening journal is posted.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP),
+              ('D18', 'Delivery baseline', 'Sponsor and engineering lead', 'The committed plan and the scope exceptions', 'Decisions D01 to D17, approved on 2026-11-30, are the delivery baseline. Scope items for endowment, investments, the installable web app, persistency commission, OCR and the IFRS 17 boundary are accepted on that baseline.', 'APPROVED', '2026-11-30', 'release-baseline', CURRENT_TIMESTAMP);
+
+              UPDATE scope_exception SET status = 'ACCEPTED', decided_by = 'release-baseline', decided_at = CURRENT_TIMESTAMP,
+                current_position = 'Endowment product, tiers and maturity, surrender and paid-up rules are loaded.',
+                decision_note = 'D01 2026-11-30: endowment is in the baseline.'
+              WHERE code = 'FR-012';
+              UPDATE scope_exception SET status = 'ACCEPTED', decided_by = 'release-baseline', decided_at = CURRENT_TIMESTAMP,
+                decision_note = 'D05 2026-11-30: surrender and maturity only where the product rule allows them.'
+              WHERE code = 'FR-060';
+              UPDATE scope_exception SET status = 'ACCEPTED', decided_by = 'release-baseline', decided_at = CURRENT_TIMESTAMP,
+                current_position = 'Persistency commission is calculated from the 13-month rule on the agreement.',
+                decision_note = 'D08 2026-11-30: persistency commission is in the baseline.'
+              WHERE code = 'FR-099';
+              UPDATE scope_exception SET status = 'ACCEPTED', decided_by = 'release-baseline', decided_at = CURRENT_TIMESTAMP,
+                current_position = 'Versioned extracts plus a labelled demo IFRS 17 formula. Nothing posts to the subledger.',
+                decision_note = 'D13 2026-11-30: the extract and the labelled formula are the boundary.'
+              WHERE code = 'FR-126-135';
+              UPDATE scope_exception SET status = 'ACCEPTED', decided_by = 'release-baseline', decided_at = CURRENT_TIMESTAMP,
+                current_position = 'Mock OCR extracts fields for human verification.',
+                decision_note = 'D12 2026-11-30: mock OCR is the provider for this baseline.'
+              WHERE code = 'FR-157';
+              UPDATE scope_exception SET status = 'ACCEPTED', decided_by = 'release-baseline', decided_at = CURRENT_TIMESTAMP,
+                current_position = 'Funds, unit prices, allocations, switches, redemptions and statements are loaded.',
+                decision_note = 'D01 2026-11-30: investment administration is in the baseline.'
+              WHERE code = 'FR-226-235';
+              UPDATE scope_exception SET status = 'ACCEPTED', decided_by = 'release-baseline', decided_at = CURRENT_TIMESTAMP,
+                current_position = 'Installable web app with an offline shell. No native store app.',
+                decision_note = 'D01 2026-11-30: the installable web app is the mobile channel.'
+              WHERE code = 'DIGITAL-MOBILE';
+              UPDATE scope_exception SET status = 'ACCEPTED', decided_by = 'release-baseline', decided_at = CURRENT_TIMESTAMP,
+                decision_note = 'D15 2026-11-30: rule-based assistants and the mock model are the AI baseline.'
+              WHERE code = 'AI-MANDATORY';
+              UPDATE ai_rfp_disposition SET status = 'ACCEPTED' WHERE decision_ref = 'D15';

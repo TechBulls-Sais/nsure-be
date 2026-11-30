@@ -36,13 +36,15 @@ public class GroupClaimService {
     private final PlatformSecurityContext security;
     private final GroupRecords records;
     private final BenefitRules rules;
+    private final IncomeInstalments instalments;
 
     public GroupClaimService(EntityManager em, PlatformSecurityContext security, GroupRecords records,
-            BenefitRules rules) {
+            BenefitRules rules, IncomeInstalments instalments) {
         this.em = em;
         this.security = security;
         this.records = records;
         this.rules = rules;
+        this.instalments = instalments;
     }
 
     @Transactional(readOnly = true)
@@ -138,6 +140,7 @@ public class GroupClaimService {
                 approvalRules(claim, terms, body);
                 claim.approve(amount, income, income ? reviewDate(body, com.nsure.common.BusinessTime.today(), months(terms, "REVIEW_MONTHS"))
                         : null, note, user.getUsername());
+                instalments.open(claim);
             }
             case "DECLINE" -> {
                 user.validateHasPermissionTo("ASSESS_CLAIM");
@@ -175,6 +178,7 @@ public class GroupClaimService {
                 user.validateHasPermissionTo("ASSESS_CLAIM");
                 expect(claim, GroupClaim.IN_PAYMENT);
                 claim.cease(reason(note, "ceasing the income benefit"), user.getUsername());
+                instalments.ceaseOpen(claim.getRef());
             }
             case "REINSTATE" -> {
                 user.validateHasPermissionTo("ASSESS_CLAIM");
@@ -183,6 +187,35 @@ public class GroupClaimService {
             default -> throw new IllegalArgumentException("Action must be APPROVE, DECLINE, PAY, REVIEW, CEASE or REINSTATE");
         }
         return view(claim);
+    }
+
+    @Transactional(readOnly = true)
+    public java.util.List<java.util.Map<String, Object>> listInstalments(String ref) {
+        return instalments.list(ref);
+    }
+
+    /** Pays the next income instalment that is already due and posts that month's benefit. */
+    @Transactional
+    public Map<String, Object> payInstalment(String ref, JsonNode body) {
+        AppUser user = security.authenticatedUser();
+        GroupClaim claim = em.createQuery("select c from GroupClaim c where c.ref = :ref", GroupClaim.class)
+                .setParameter("ref", ref).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultStream().findFirst()
+                .orElseThrow(() -> new NotFoundException("Claim " + ref + " not found"));
+        if (!GroupClaim.IN_PAYMENT.equals(claim.getStatus())) {
+            throw new IllegalArgumentException(ref + " is " + claim.getStatus() + "; only a benefit in payment has instalments.");
+        }
+        Map<String, Object> paid = instalments.payNext(ref, GroupRecords.text(body, "paymentReference"), user.getUsername());
+        Map<String, Object> event = new java.util.LinkedHashMap<>();
+        event.put("schemeRef", claim.getScheme().getRef());
+        event.put("claimRef", claim.getRef());
+        event.put("memberKey", claim.getMember().getMemberKey());
+        event.put("benefit", claim.getBenefitType());
+        event.put("paymentReference", paid.get("paymentReference"));
+        event.put("amount", paid.get("amount").toString());
+        event.put("instalment", paid.get("sequenceNo"));
+        records.publish(com.nsure.integration.Events.GROUP_CLAIM_PAID, claim.getRef() + "-I" + paid.get("sequenceNo"), event,
+                user.getUsername());
+        return paid;
     }
 
     private static LocalDate reviewDate(JsonNode body, LocalDate from, Integer months) {
@@ -306,9 +339,36 @@ public class GroupClaimService {
                 limit = limit.add(number(terms, "FUNERAL_SUPPORT"));
             }
             case "INCOME_PROTECTION" -> {
-                // Without a salary on record the income limit is left to the assessor (no earnings to apply it to).
-                limit = member.getSalary() == null ? amount : member.getSalary().multiply(number(terms, "INCOME_PERCENT"))
+                // NS-GL02-004: the earnings the benefit is a percentage of follow the scheme's earnings definition.
+                // BASIC is the salary on record; PENSIONABLE or TOTAL earnings are stated on the claim (annual).
+                String earningsDefinition = terms.getOrDefault("EARNINGS_DEFINITION", "BASIC");
+                BigDecimal earnings = member.getSalary();
+                if (!"BASIC".equals(earningsDefinition)) {
+                    BigDecimal stated = GroupRecords.text(body, "annualEarnings") == null ? null
+                            : new BigDecimal(GroupRecords.text(body, "annualEarnings"));
+                    if (stated == null || stated.signum() <= 0) {
+                        throw new IllegalArgumentException("The scheme's earnings definition is "
+                                + earningsDefinition.toLowerCase(Locale.ROOT) + " earnings: give annualEarnings.");
+                    }
+                    earnings = stated;
+                }
+                // Without earnings on record the income limit is left to the assessor (no earnings to apply it to).
+                limit = earnings == null ? amount : earnings.multiply(number(terms, "INCOME_PERCENT"))
                         .divide(BigDecimal.valueOf(1200), 2, java.math.RoundingMode.HALF_UP);
+                // NS-GL02-004: a partial return to work reduces the benefit as the scheme says (PROPORTIONATE) or
+                // ends it (NONE).
+                BigDecimal returnIncome = GroupRecords.text(body, "partialReturnMonthlyIncome") == null ? null
+                        : new BigDecimal(GroupRecords.text(body, "partialReturnMonthlyIncome"));
+                if (returnIncome != null && returnIncome.signum() > 0 && earnings != null) {
+                    BigDecimal monthly = earnings.divide(BigDecimal.valueOf(12), 10, java.math.RoundingMode.HALF_UP);
+                    if ("NONE".equals(terms.get("PARTIAL_INCOME"))) {
+                        throw new IllegalArgumentException("The scheme pays no income benefit on a partial return to"
+                                + " work.");
+                    }
+                    BigDecimal lost = monthly.subtract(returnIncome).max(BigDecimal.ZERO)
+                            .divide(monthly, 10, java.math.RoundingMode.HALF_UP);
+                    limit = limit.multiply(lost);
+                }
                 firstPayment = event.plusMonths(months(terms, "DEFERRED_MONTHS"));
                 cessation = "TIP".equals(terms.get("VARIANT")) ? firstPayment.plusMonths(months(terms, "TIP_MONTHS"))
                         : member.getDateOfBirth().plusYears(months(terms, "RETIREMENT_AGE"));
@@ -343,11 +403,31 @@ public class GroupClaimService {
             }
             claim.survivalConfirmed(survival);
         }
+        if ("GLA".equals(claim.getBenefitType())) {
+            String evidence = GroupRecords.text(body, "deathEvidence");
+            if (evidence == null || evidence.length() < 5) {
+                throw new IllegalArgumentException("A group life claim needs the death evidence seen (deathEvidence:"
+                        + " the certificate or register reference). Cover is not paid on the notification alone.");
+            }
+        }
         if ("LUMP_SUM_DISABILITY".equals(claim.getBenefitType())) {
             LocalDate assessed = claim.getEventDate().plusMonths(months(terms, "ASSESSMENT_MONTHS"));
             if (assessed.isAfter(com.nsure.common.BusinessTime.today())) {
                 throw new IllegalArgumentException("The disability assessment period runs to " + assessed
                         + "; it can be approved after that.");
+            }
+            // NS-GL02-004, section 08: the medical assessment is measured against the scheme's disability definition.
+            // Under ANY_OCCUPATION, being unable to do one's own occupation only is not a disability.
+            String definition = terms.getOrDefault("DEFINITION", "OWN_OCCUPATION");
+            String found = GroupRecords.text(body, "occupationAssessment");
+            if (found == null || !Set.of("OWN_OCCUPATION", "ANY_OCCUPATION").contains(found.toUpperCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("Give the medical assessment against the disability definition"
+                        + " (occupationAssessment OWN_OCCUPATION or ANY_OCCUPATION: the occupations the member cannot"
+                        + " do).");
+            }
+            if ("ANY_OCCUPATION".equals(definition) && "OWN_OCCUPATION".equalsIgnoreCase(found)) {
+                throw new IllegalArgumentException("The scheme's definition is any occupation; a member who cannot do"
+                        + " their own occupation but can do another is not disabled under it.");
             }
         }
     }

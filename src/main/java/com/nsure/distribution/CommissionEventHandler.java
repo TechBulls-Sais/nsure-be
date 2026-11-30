@@ -161,8 +161,16 @@ public class CommissionEventHandler implements DomainEventHandler {
         }
         BigDecimal rate = Commission.INITIAL.equals(premium.basis()) ? rule.get().getInitialRatePercent()
                 : rule.get().getRenewalRatePercent();
+        // NS-SH06-002: a band for the intermediary's level, the policy's premium basis, its duration in force and the
+        // agreement version, when one is configured, sets the rate instead of the base rule.
+        CommissionBands.Band band = CommissionBands.find(em, premium.product(), intermediary, agreement,
+                premium.policyRef(), premium.date());
+        if (band != null) {
+            rate = band.ratePercent();
+        }
         BigDecimal amount = premium.amount().multiply(rate).divide(HUNDRED, 2, RoundingMode.HALF_UP);
-        String trace = rate.toPlainString() + "% " + premium.basis().toLowerCase() + " rate of rule #"
+        String trace = (band == null ? "" : "band #" + band.id() + " (" + band.describe() + ") ")
+                + rate.toPlainString() + "% " + premium.basis().toLowerCase() + " rate of rule #"
                 + rule.get().getId() + " (" + premium.product() + ", " + intermediary.getType().toLowerCase()
                 + ", from " + rule.get().getEffectiveFrom() + ") × collected premium " + com.nsure.common.InsurerCurrency.code() + " "
                 + premium.amount().toPlainString() + " on " + premium.date()

@@ -136,7 +136,8 @@ public class CensusRow {
         this.salary = clip(cells[5], 30);
         this.action = clip(cells[6], 20);
         this.effectiveDate = clip(cells[7], 20);
-        this.activelyAtWork = cells.length > 8 ? clip(cells[8], 5) : null;
+        // A column that is present but blank stays blank. Absent (older files) stays null. NS-GL03-001.
+        this.activelyAtWork = cells.length > 8 && cells[8] != null ? clipPresent(cells[8], 5) : null;
         this.eligibleDate = cells.length > 9 ? clip(cells[9], 20) : null;
         this.rowKey = cells.length > 10 ? clip(cells[10] == null ? null : cells[10].trim(), 80) : null;
         this.nationalId = cells.length > 11 ? clip(cells[11] == null ? null : cells[11].trim(), 30) : null;
@@ -222,6 +223,18 @@ public class CensusRow {
         this.status = APPLIED;
         this.memberId = memberId;
         this.changeId = changeId;
+    }
+
+    /** Keeps a present-but-blank cell as "" so it is not mistaken for a column the file did not have. */
+    static String clipPresent(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        return trimmed.length() <= max ? trimmed : trimmed.substring(0, max);
     }
 
     static String clip(String value, int max) {

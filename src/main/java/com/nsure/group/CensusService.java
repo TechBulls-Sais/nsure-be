@@ -141,6 +141,13 @@ public class CensusService {
     public GroupViews.CensusBatchView upload(String schemeRef, JsonNode body) {
         AppUser user = security.authenticatedUser();
         user.validateHasPermissionTo("PROCESS_CENSUS");
+        return uploadAs(schemeRef, body, user);
+    }
+
+    /** NS-NFR-002: the same upload for a user already checked, run in the background by an operation. */
+    @Transactional
+    public GroupViews.CensusBatchView uploadAs(String schemeRef, JsonNode body, AppUser user) {
+        user.validateHasPermissionTo("PROCESS_CENSUS");
         GroupScheme scheme = records.lockedScheme(schemeRef);
         com.nsure.common.ExpectedVersion.check("Scheme " + schemeRef, scheme.getRowVersion());
         GroupRecords.requireActive(scheme, "a census");
@@ -670,6 +677,15 @@ public class CensusService {
         return records.batchView(batch);
     }
 
+    /** Cover stays until the income benefit ceases when the member leaves during a disability claim. */
+    private LocalDate disabilityContinuity(SchemeMember member, LocalDate leaveOn) {
+        return em.createQuery("select c.cessationDate from GroupClaim c where c.member = :m"
+                        + " and c.benefitType = 'INCOME_PROTECTION' and c.status = :status and c.cessationDate is not null",
+                        LocalDate.class)
+                .setParameter("m", member).setParameter("status", GroupClaim.IN_PAYMENT).getResultStream()
+                .filter(end -> end.isAfter(leaveOn)).max(LocalDate::compareTo).orElse(null);
+    }
+
     private MemberChange apply(Validator validator, CensusBatch batch, CensusRow row, String actor) {
         String action = row.getAction().trim().toUpperCase(Locale.ROOT);
         LocalDate effective = GroupRecords.parseDate(row.getEffectiveDate().trim());
@@ -678,7 +694,8 @@ public class CensusService {
             BenefitCategory category = validator.categories.get(row.getCategoryCode().trim().toUpperCase(Locale.ROOT));
             LocalDate eligible = row.getEligibleDate() == null ? null : GroupRecords.parseDate(row.getEligibleDate().trim());
             boolean lateEntrant = lateEntrant(category, eligible, effective);
-            boolean notAtWork = Boolean.FALSE.equals(activelyAtWork);
+            boolean notAtWork = Boolean.FALSE.equals(activelyAtWork)
+                    || (row.getActivelyAtWork() != null && activelyAtWork == null);
             SchemeMember member = new SchemeMember(batch.getScheme(), category, row.getMemberKey().trim(),
                     row.getFirstName().trim(), row.getLastName().trim(),
                     GroupRecords.parseDate(row.getDateOfBirth().trim()), amount(row.getSalary()), effective,
@@ -707,7 +724,14 @@ public class CensusService {
         BigDecimal coverBefore = member.getAcceptedCover();
         String note = null;
         if (LEAVE.equals(action)) {
-            member.cease(effective);
+            LocalDate exit = effective;
+            LocalDate continued = disabilityContinuity(member, effective);
+            if (continued != null) {
+                exit = continued;
+                note = "Left on " + effective + "; cover continues to " + continued
+                        + " while income protection is in payment (section 08 continuity, demo rule).";
+            }
+            member.cease(exit);
         } else if (CATEGORY.equals(action)) {
             BenefitCategory to = validator.categories.get(row.getCategoryCode().trim().toUpperCase(Locale.ROOT));
             String from = member.getCategory().getCode();
@@ -858,7 +882,8 @@ public class CensusService {
                                     + r.getBatch().getRef() + " line " + r.getLineNo() + "; it is not applied again"));
                 }
             }
-            if (atWorkText != null && yesNo(atWorkText) == null) {
+            // NS-GL03-001: a file that includes the column must answer it. A blank is not "at work".
+            if (cells.length > 8 && cells[8] != null && yesNo(atWorkText) == null) {
                 errors.add("activelyAtWork must be Y or N");
             }
 

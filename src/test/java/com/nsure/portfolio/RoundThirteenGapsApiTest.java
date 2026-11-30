@@ -130,6 +130,25 @@ class RoundThirteenGapsApiTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(visible).contains(keptClaim).doesNotContain(hiddenClaim);
+        mockMvc.perform(get("/portfolio/claims/" + keptClaim + "/financials").with(signedIn("assessor", "password")))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/portfolio/claims/" + hiddenClaim + "/financials").with(signedIn("assessor", "password")))
+                .andExpect(status().isNotFound());
+        // NS-SH11-002: a desk user with no portfolio row sees nothing. Existing roles keep an explicit ALL grant.
+        jdbc.update("insert into app_user (username, password, enabled) "
+                + "select 'noscope', password, TRUE from app_user where username = 'assessor' "
+                + "and not exists (select 1 from app_user x where x.username = 'noscope')");
+        jdbc.update("insert into app_user_role (user_id, role_id) "
+                + "select noscope.id, ar.role_id from app_user noscope "
+                + "join app_user assessor on assessor.username = 'assessor' "
+                + "join app_user_role ar on ar.user_id = assessor.id "
+                + "where noscope.username = 'noscope' "
+                + "and not exists (select 1 from app_user_role x where x.user_id = noscope.id)");
+        mockMvc.perform(get("/portfolio/claims").with(signedIn("noscope", "password")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+        mockMvc.perform(get("/portfolio/claims/" + keptClaim + "/financials").with(signedIn("noscope", "password")))
+                .andExpect(status().isNotFound());
         String all = mockMvc.perform(get("/portfolio/claims").with(signedIn("admin", "password")))
                 .andReturn().getResponse().getContentAsString();
         assertThat(all).contains(keptClaim).contains(hiddenClaim);

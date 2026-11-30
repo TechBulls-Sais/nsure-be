@@ -354,6 +354,14 @@ public class QuoteService {
                 .divide(hundred, 2, java.math.RoundingMode.HALF_UP);
     }
 
+    /** NS-SH03-002/005: price components and calculation traces. */
+    private ProductControls controls;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void productControls(ProductControls controls) {
+        this.controls = controls;
+    }
+
     private Quote build(String ref, int version, CustomerAccount customer, String product, PricedOffer offer,
             String actor) {
         LocalDate today = com.nsure.common.BusinessTime.today();
@@ -423,12 +431,28 @@ public class QuoteService {
             trace.put("flatTierPremium", offer.premium().toPlainString());
             trace.put("rounding", "Flat tier premium; no rating factors");
         }
-        trace.put("premium", offer.premium().toPlainString());
+        // NS-SH03-002: discounts, fees and taxes are part of the one calculation, with their lines on the trace.
+        BigDecimal premium = offer.premium();
+        if (controls != null) {
+            ProductControls.AppliedPrice priced = controls.apply(product, null, offer.premium(), today);
+            if (!priced.lines().isEmpty()) {
+                premium = priced.premium();
+                trace.put("riskPremium", offer.premium().toPlainString());
+                trace.set("priceComponents", mapper.valueToTree(priced.lines()));
+                Map<String, Object> traced = new java.util.LinkedHashMap<>();
+                traced.put("riskPremium", offer.premium().toPlainString());
+                traced.put("lines", priced.lines());
+                controls.trace("PRICE_COMPONENTS", ref, "PREMIUM", traced, premium,
+                        "Risk premium " + offer.premium().toPlainString() + " with " + priced.lines().size()
+                                + " component(s) = " + premium.toPlainString(), actor);
+            }
+        }
+        trace.put("premium", premium.toPlainString());
         trace.put("serviceVersion", SERVICE_VERSION);
 
         String inputsJson = write(inputs);
         return new Quote(ref, version, customer, product, tier.getName(), Money.of(tier.getCoverAmount()),
-                offer.premium(), rated ? Quote.RATE_TABLE : Quote.FLAT_TIER, rateVersion, today,
+                premium, rated ? Quote.RATE_TABLE : Quote.FLAT_TIER, rateVersion, today,
                 today.plusDays(validityDays), inputsJson, write(trace), sha256(inputsJson + "|" + rateVersion),
                 SERVICE_VERSION, actor);
     }

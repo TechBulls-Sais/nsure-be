@@ -70,6 +70,14 @@ public final class ApiAccessRules {
             rule(POST, "/auth/session", authenticated()),
             // Second sign-in step for staff and partners: the challenge from POST /auth/session and its one-time code.
             rule(POST, "/auth/session/verify", publicAccess()),
+            // NS-SH11-001: federated staff sign-in with an IdP ID token, and the mock IdP that stands in for the
+            // insurer's until it is connected.
+            rule(POST, "/auth/sso", publicAccess()),
+            rule(POST, "/auth/sso/exchange", publicAccess()),
+            rule(POST, "/public/idp/mock/token", publicAccess()),
+            // NS-SH12-002: the mock partner's webhook endpoint (signature-checked inside).
+            rule(POST, "/public/mock-partner/webhooks", publicAccess()),
+            rule(POST, "/public/providers/**", publicAccess()),
             rule(DELETE, "/auth/session", authenticated()),
             rule(GET, "/me", authenticated()),
             // Staff alerts; each user sees only alerts whose permission they hold.
@@ -80,6 +88,13 @@ public final class ApiAccessRules {
 
             // ── customer portal: the service limits a customer to their own policies and claims ────────
             rule(GET, "/portfolio/shop", customer()),
+            // Section 15: the customer chatbot (own records only) and the governed copilot.
+            rule(POST, "/portal/assistant/chat", customer()),
+            rule(POST, "/platform/assistant/copilot", anyOf("READ_REPORT")),
+            rule(POST, "/platform/assistant/validation-run", anyOf("MANAGE_CONFIG")),
+            rule(GET, "/platform/assistant/validation-runs", anyOf("READ_AUDIT")),
+            rule(GET, "/platform/assistant/handoffs", anyOf("READ_SERVICE_CASE")),
+            rule(POST, "/platform/assistant/model-availability", anyOf("MANAGE_CONFIG")),
             rule(POST, "/portfolio/shop", customer()),
             rule(POST, "/portfolio/shop/quote", customer()),
             rule(GET, "/portfolio/shop/questions", customer()),
@@ -242,6 +257,18 @@ public final class ApiAccessRules {
             rule(GET, "/portfolio/documents/*/*/access", authenticated()),
             rule(POST, "/portfolio/document-links", authenticated()),
             rule(GET, "/portfolio/document-links/*", authenticated()),
+            // FR-157 / NS-SH09A-004 / §15: OCR and extraction with human verification.
+            rule(GET, "/documents/extractions", anyOf("RELEASE_DOCUMENT", "ASSESS_CLAIM", "UPDATE_CUSTOMER",
+                    "UNDERWRITE_APPLICATION")),
+            rule(GET, "/documents/extractions/*", anyOf("RELEASE_DOCUMENT", "ASSESS_CLAIM", "UPDATE_CUSTOMER",
+                    "UNDERWRITE_APPLICATION")),
+            rule(POST, "/documents/extractions", anyOf("RELEASE_DOCUMENT", "ASSESS_CLAIM", "UPDATE_CUSTOMER",
+                    "UNDERWRITE_APPLICATION")),
+            rule(GET, "/documents/signatures", anyOf("READ_POLICY")),
+            rule(POST, "/documents/signatures", anyOf("UPDATE_POLICY")),
+            rule(POST, "/documents/signatures/*/complete", anyOf("UPDATE_POLICY")),
+            rule(POST, "/documents/extractions/*/verification", anyOf("RELEASE_DOCUMENT", "ASSESS_CLAIM",
+                    "UPDATE_CUSTOMER", "UNDERWRITE_APPLICATION")),
             rule(GET, "/portfolio/document-quarantine/*/file", anyOf("RELEASE_DOCUMENT")),
             rule(POST, "/portfolio/document-quarantine/*/release", anyOf("RELEASE_DOCUMENT")),
             rule(POST, "/portfolio/document-quarantine/*/reject", anyOf("RELEASE_DOCUMENT")),
@@ -267,6 +294,22 @@ public final class ApiAccessRules {
             rule(POST, "/portfolio/products/*/migrations/*/approve", anyOf("ACTIVATE_PRODUCT")),
             rule(POST, "/portfolio/products/*/migrations/*/reject", anyOf("ACTIVATE_PRODUCT")),
             rule(GET, "/portfolio/product-configs/*/checklist", anyOf("READ_PRODUCT")),
+            // NS-SH02-001/002/003, NS-SH03-002/005/006, NS-SH05-005: product controls.
+            rule(GET, "/portfolio/product-settings", anyOf("READ_PRODUCT")),
+            rule(GET, "/portfolio/formulas", anyOf("READ_PRODUCT")),
+            rule(POST, "/portfolio/formulas", anyOf("UPDATE_PRODUCT")),
+            rule(POST, "/portfolio/formulas/*/versions/*/approve", anyOf("ACTIVATE_PRODUCT")),
+            rule(GET, "/portfolio/product-configs/*/signoffs", anyOf("READ_PRODUCT")),
+            rule(POST, "/portfolio/product-configs/*/signoffs", anyOf("SIGN_OFF_FINANCE", "SIGN_OFF_LEGAL",
+                    "SIGN_OFF_COMMERCIAL")),
+            rule(GET, "/portfolio/price-components", anyOf("READ_PRODUCT")),
+            rule(PUT, "/portfolio/price-components", anyOf("UPDATE_PRODUCT")),
+            rule(DELETE, "/portfolio/price-components/*", anyOf("UPDATE_PRODUCT")),
+            rule(GET, "/portfolio/claim-limits", anyOf("READ_PRODUCT")),
+            rule(PUT, "/portfolio/claim-limits", anyOf("UPDATE_PRODUCT")),
+            rule(GET, "/portfolio/calculation-traces", anyOf("READ_RATE_TABLE")),
+            rule(POST, "/portfolio/calculation-traces/*/replay", anyOf("READ_RATE_TABLE")),
+            rule(GET, "/portfolio/golden-vectors", anyOf("READ_RATE_TABLE")),
             rule(GET, "/portfolio/product-configs/*/package", anyOf("READ_PRODUCT")),
             rule(POST, "/portfolio/product-configs/import", anyOf("CREATE_PRODUCT")),
             rule(POST, "/portfolio/product-configs/*/submit", anyOf("UPDATE_PRODUCT")),
@@ -384,6 +427,11 @@ public final class ApiAccessRules {
             rule(GET, "/group/schemes/*/claims", anyOf("READ_SCHEME")),
             rule(POST, "/group/schemes/*/claims", anyOf("CREATE_CLAIM")),
             rule(POST, "/group/claims/*/decision", anyOf("APPROVE_CLAIM", "ASSESS_CLAIM", "SETTLE_CLAIM")),
+            rule(GET, "/group/claims/*/rehabilitation", anyOf("READ_SCHEME")),
+            rule(POST, "/group/claims/*/rehabilitation", anyOf("ASSESS_CLAIM")),
+            rule(POST, "/group/claims/*/rehabilitation/*/close", anyOf("ASSESS_CLAIM")),
+            rule(GET, "/group/claims/*/instalments", anyOf("READ_SCHEME")),
+            rule(POST, "/group/claims/*/instalments/pay", anyOf("SETTLE_CLAIM")),
             // ── group set-up GL01-GL03 (WP b) ──────────────────────────────────────────────────────────
             rule(POST, "/group/schemes/*/activation", anyOf("MANAGE_SCHEME")),
             rule(POST, "/group-life/sponsors", anyOf("MANAGE_SCHEME")),
@@ -444,6 +492,12 @@ public final class ApiAccessRules {
             // ── distribution and commissions SH06 (Distribution Administrator) ─────────────────────────
             rule(GET, "/distribution/**", anyOf("READ_DISTRIBUTION")),
             rule(POST, "/distribution/intermediaries", anyOf("MANAGE_DISTRIBUTION")),
+            // NS-SH06-002/006, FR-099: bands, levels, persistency, reconciliation.
+            rule(POST, "/distribution/commission-bands", anyOf("MANAGE_DISTRIBUTION")),
+            rule(PUT, "/distribution/intermediaries/*/level", anyOf("MANAGE_DISTRIBUTION")),
+            rule(PUT, "/distribution/persistency-rules", anyOf("MANAGE_DISTRIBUTION")),
+            rule(POST, "/distribution/persistency-run", anyOf("MANAGE_DISTRIBUTION")),
+            rule(POST, "/distribution/bank-confirmations", anyOf("PAY_COMMISSION")),
             rule(PUT, "/distribution/intermediaries/*", anyOf("MANAGE_DISTRIBUTION")),
             rule(POST, "/distribution/commission-rules", anyOf("MANAGE_DISTRIBUTION")),
             rule(POST, "/distribution/assignments", anyOf("MANAGE_DISTRIBUTION")),
@@ -472,6 +526,7 @@ public final class ApiAccessRules {
             rule(POST, "/underwriting/rule-changes/*/decision", anyOf("MANAGE_UNDERWRITING")),
             rule(PUT, "/underwriting/rules/*", anyOf("MANAGE_UNDERWRITING")),
             rule(PUT, "/underwriting/authorities/*", anyOf("MANAGE_UNDERWRITING")),
+            rule(POST, "/underwriting/overrides/*/decision", anyOf("MANAGE_UNDERWRITING")),
 
             // ── policy servicing IL03/IL04 ─────────────────────────────────────────────────────────────
             rule(GET, "/servicing/**", anyOf("READ_SERVICING")),
@@ -491,6 +546,10 @@ public final class ApiAccessRules {
             rule(POST, "/servicing/term-ends/run", anyOf("MANAGE_SERVICING")),
             rule(POST, "/servicing/life-reviews/*/close", anyOf("MANAGE_SERVICING")),
             rule(PUT, "/servicing/benefit-rules", anyOf("MANAGE_BENEFIT_RULE")),
+            rule(POST, "/servicing/benefit-rule-changes/*/decision", anyOf("MANAGE_BENEFIT_RULE")),
+            rule(PUT, "/servicing/dependant-rules", anyOf("MANAGE_BENEFIT_RULE")),
+            rule(POST, "/servicing/corrections", anyOf("MANAGE_SERVICING")),
+            rule(POST, "/servicing/corrections/*/decision", anyOf("APPROVE_ENDORSEMENT", "APPROVE_BENEFIT")),
             rule(PUT, "/servicing/rules/*", anyOf("MANAGE_BENEFIT_RULE")),
 
             // ── individual credit life IL05 (Credit Life Administrator) ────────────────────────────────
@@ -553,6 +612,7 @@ public final class ApiAccessRules {
             rule(GET, "/platform/actuarial-results", anyOf("READ_REPORT")),
             rule(GET, "/platform/actuarial-results/*", anyOf("READ_REPORT")),
             rule(POST, "/platform/actuarial-results", anyOf("MANAGE_METRIC")),
+            rule(POST, "/platform/ifrs17/valuations", anyOf("MANAGE_METRIC")),
             rule(POST, "/platform/actuarial-results/*/decision", anyOf("APPROVE_METRIC")),
             rule(GET, "/platform/assistants/log", anyOf("READ_AUDIT")),
             rule(GET, "/platform/assistants/changes", staff()),
@@ -560,6 +620,15 @@ public final class ApiAccessRules {
             rule(POST, "/platform/assistants/*/changes", anyOf("MANAGE_CONFIG")),
             rule(POST, "/platform/assistants/changes/*/decision", anyOf("APPROVE_CONFIG")),
             rule(GET, "/platform/ai-coverage", staff()),
+            rule(GET, "/platform/decisions", staff()),
+            rule(POST, "/platform/secrets", anyOf("MANAGE_CONFIG")),
+            rule(POST, "/platform/secrets/*/rotate", anyOf("MANAGE_CONFIG")),
+            rule(GET, "/platform/secrets/*", anyOf("MANAGE_CONFIG")),
+            rule(POST, "/platform/objects", anyOf("MANAGE_CONFIG")),
+            rule(GET, "/platform/objects/*", anyOf("READ_AUDIT")),
+            rule(POST, "/platform/risk-models/score", anyOf("MANAGE_METRIC")),
+            rule(POST, "/platform/migration/rehearse", anyOf("MANAGE_INTEGRATION")),
+            rule(GET, "/platform/partial-closures", staff()),
             rule(GET, "/platform/scope-exceptions", staff()),
             rule(POST, "/platform/scope-exceptions/*/decision", anyOf("APPROVE_CONFIG")),
             rule(GET, "/platform/assistants", staff()),
@@ -597,6 +666,8 @@ public final class ApiAccessRules {
             rule(GET, "/migration/batches/*", anyOf("MIGRATE_DATA")),
             rule(POST, "/migration/batches", anyOf("MIGRATE_DATA")),
             rule(POST, "/migration/batches/*/commit", anyOf("MIGRATE_DATA")),
+            rule(GET, "/migration/opening-balances", anyOf("MIGRATE_DATA")),
+            rule(POST, "/migration/opening-balances", anyOf("MIGRATE_DATA")),
             // NS-SH11-006: privacy requests (logged by one person, decided by another) and fraud referrals.
             rule(GET, "/compliance/privacy-requests", anyOf("MANAGE_PRIVACY_REQUEST", "DECIDE_PRIVACY_REQUEST")),
             rule(POST, "/compliance/privacy-requests", anyOf("MANAGE_PRIVACY_REQUEST")),
@@ -608,7 +679,24 @@ public final class ApiAccessRules {
             rule(POST, "/compliance/fraud-referrals/*/investigate", anyOf("MANAGE_FRAUD_REFERRAL")),
             rule(POST, "/compliance/fraud-referrals/*/conclusion", anyOf("MANAGE_FRAUD_REFERRAL")),
             // NS-OPS-001: job dashboard and run history; a manual (re)run needs MANAGE_INTEGRATION and a reason.
+            rule(GET, "/ops/promotions", anyOf("READ_INTEGRATION")),
+            rule(POST, "/ops/promotions", anyOf("MANAGE_INTEGRATION")),
+            rule(GET, "/ops/providers", anyOf("READ_INTEGRATION")),
+            rule(GET, "/ops/sign-offs", anyOf("READ_INTEGRATION")),
+            rule(POST, "/ops/sign-offs/*/countersign", anyOf("MANAGE_INTEGRATION")),
+            rule(POST, "/ops/monitoring/publish", anyOf("MANAGE_INTEGRATION")),
             rule(GET, "/ops/jobs", anyOf("READ_INTEGRATION")),
+            // NS-NFR-009: the insurer's full exit export (all tables as CSV with a manifest), audited.
+            rule(GET, "/ops/exit-export", anyOf("MANAGE_INTEGRATION")),
+            // FR-226..235: investment administration.
+            rule(GET, "/investments/**", anyOf("READ_POLICY")),
+            rule(PUT, "/investments/funds", anyOf("UPDATE_PRODUCT")),
+            rule(POST, "/investments/prices", anyOf("UPDATE_PRODUCT")),
+            rule(POST, "/investments/prices/mock-feed", anyOf("UPDATE_PRODUCT")),
+            rule(POST, "/investments/prices/*/approve", anyOf("ACTIVATE_PRODUCT")),
+            rule(PUT, "/investments/policies/*/allocation", anyOf("MANAGE_SERVICING")),
+            rule(POST, "/investments/policies/*/switch", anyOf("MANAGE_SERVICING")),
+            rule(POST, "/investments/policies/*/redemption", anyOf("APPROVE_BENEFIT")),
             rule(GET, "/ops/jobs/runs", anyOf("READ_INTEGRATION")),
             rule(POST, "/ops/jobs/*/run", anyOf("MANAGE_INTEGRATION")),
             rule(GET, "/ops/documents/encryption", anyOf("MANAGE_CONFIG")),
@@ -655,6 +743,7 @@ public final class ApiAccessRules {
             // SH09B delivery rules (work package e): purpose choices with consent evidence, the recipient matrix, the
             // purpose fallback rules and the WhatsApp provider's template approval.
             rule(PUT, "/communications/preferences/*/purposes", anyOf("MANAGE_COMMUNICATION")),
+            rule(PUT, "/communications/preferences/*/language", anyOf("MANAGE_COMMUNICATION")),
             rule(PUT, "/communications/rules/**", anyOf("MANAGE_COMMUNICATION")),
             rule(POST, "/communications/templates/*/provider-submission", anyOf("MANAGE_COMMUNICATION")),
             rule(POST, "/communications/inbound/*/assign", anyOf("MANAGE_COMMUNICATION")),
@@ -703,6 +792,11 @@ public final class ApiAccessRules {
             rule(GET, "/collections/mandates", anyOf("READ_POLICY", "READ_FINANCE")),
             rule(POST, "/collections/mandates", anyOf("MANAGE_FINANCE")),
             rule(POST, "/collections/mandates/*/cancel", anyOf("MANAGE_FINANCE")),
+            // NS-SH01-005: payment-detail changes, verified by the policyholder and approved by a second person.
+            rule(GET, "/collections/mandate-changes", anyOf("READ_FINANCE")),
+            rule(POST, "/collections/mandate-changes", anyOf("MANAGE_FINANCE")),
+            rule(POST, "/collections/mandate-changes/*/verification", anyOf("MANAGE_FINANCE")),
+            rule(POST, "/collections/mandate-changes/*/decision", anyOf("MANAGE_FINANCE")),
             rule(GET, "/collections/batches", anyOf("READ_POLICY", "READ_FINANCE")),
             rule(GET, "/collections/batches/*", anyOf("READ_POLICY", "READ_FINANCE")),
             rule(POST, "/collections/batches", anyOf("MANAGE_FINANCE")),
@@ -715,6 +809,14 @@ public final class ApiAccessRules {
             // ── integration and operational control SH12 (Operations Manager) ──────────────────────────
             // §11 KYC/AML screening: onboarding requests it, Compliance disposes of referrals.
             rule(GET, "/integration/screening", anyOf("READ_CUSTOMER", "READ_INTEGRATION")),
+            // NS-SH12-002/006, mock providers.
+            rule(POST, "/integration/batch-files/encrypt", anyOf("READ_INTEGRATION")),
+            rule(GET, "/integration/mock-partner/webhooks", anyOf("READ_INTEGRATION")),
+            rule(GET, "/integration/mock-messages", anyOf("READ_INTEGRATION")),
+            rule(GET, "/integration/mappings", anyOf("READ_INTEGRATION")),
+            rule(POST, "/integration/mappings", anyOf("MANAGE_INTEGRATION")),
+            rule(POST, "/integration/mappings/*/activate", anyOf("MANAGE_INTEGRATION")),
+            rule(POST, "/integration/mappings/*/contract-test", anyOf("READ_INTEGRATION")),
             rule(POST, "/integration/screening", anyOf("KYC_CUSTOMER")),
             rule(POST, "/integration/screening/retry", anyOf("KYC_CUSTOMER")),
             rule(POST, "/integration/screening/*/disposition", anyOf("DISPOSE_SCREENING")),

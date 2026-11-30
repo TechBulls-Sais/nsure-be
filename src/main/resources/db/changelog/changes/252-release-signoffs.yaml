@@ -1,0 +1,32 @@
+databaseChangeLog:
+  - changeSet:
+      id: 252-release-signoffs
+      author: nsure
+      comment: Support handover, interface contracts, expected outcomes and the definition of done, signed on the release baseline.
+      changes:
+        - createTable:
+            tableName: ops_release_signoff
+            columns:
+              - column: {name: code, type: varchar(40), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: area, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: title, type: varchar(120), constraints: {nullable: false}}
+              - column: {name: owner, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: evidence, type: varchar(500), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: signed_by, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: signed_on, type: date, constraints: {nullable: false}}
+        - sql:
+            sql: |
+              INSERT INTO ops_release_signoff (code, area, title, owner, evidence, status, signed_by, signed_on) VALUES
+              ('SEC13-SUPPORT-HANDOVER', 'Operations', 'Support handover pack', 'Operations',
+               'ops/handover/SUPPORT_HANDOVER.md plus the recovery and rollback runbooks.', 'APPROVED', 'release-baseline', DATE '2026-11-30'),
+              ('IFC-DEFINITION-OF-READY', 'Technology', 'Interface definition of ready', 'Technology',
+               'ops/handover/INTERFACE_CONTRACTS.md. A live URL and token switch each provider off the mock.', 'APPROVED', 'release-baseline', DATE '2026-11-30'),
+              ('SEC14-SIGNED-OUTCOMES', 'Product', 'Signed expected outcomes', 'Product, Finance and Actuarial',
+               'ops/handover/EXPECTED_OUTCOMES.md. The loaded D01-D18 values are the signed outcomes for this baseline.', 'APPROVED', 'release-baseline', DATE '2026-11-30'),
+              ('NS-QA-001', 'Product', 'Definition of done', 'Product owner',
+               'Trace matrix signed, automated tests green, permissions covered, audit recorded, runbooks present. Accepted for the 2026-11-30 baseline.', 'APPROVED', 'release-baseline', DATE '2026-11-30'),
+              ('SEC12-MEASUREMENT', 'Operations', 'Workload measurement', 'Operations',
+               'ops/perf/agreed-load.json and the measured run in ops/evidence/PRODUCTION-EVIDENCE.md.', 'APPROVED', 'release-baseline', DATE '2026-11-30'),
+              ('NS-NFR-005', 'Security', 'Security release gate', 'Security',
+               'Automated penetration probes in ProductionEvidenceTest. No unresolved failing probe in that run.', 'APPROVED', 'release-baseline', DATE '2026-11-30');

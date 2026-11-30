@@ -122,4 +122,22 @@ public class UnderwritingController {
     public List<UnderwritingViews.AuthorityView> setAuthority(@PathVariable Long roleId, @RequestBody JsonNode body) {
         return underwriting.setAuthority(roleId, body);
     }
+
+    /** NS-IL02-004: {decision, breach, reason} — a decision outside the requester's authority, for approval. */
+    @PostMapping("/cases/{ref}/overrides")
+    public UnderwritingViews.OverrideView requestOverride(@PathVariable String ref, @RequestBody JsonNode body) {
+        return underwriting.requestOverride(ref, body);
+    }
+
+    @GetMapping("/overrides")
+    public List<UnderwritingViews.OverrideView> overrides(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String caseRef) {
+        return underwriting.overrides(caseRef);
+    }
+
+    /** {approve, note}: approved or rejected by a senior underwriter other than the requester. */
+    @PostMapping("/overrides/{ref}/decision")
+    public UnderwritingViews.OverrideView decideOverride(@PathVariable String ref, @RequestBody JsonNode body) {
+        return underwriting.decideOverride(ref, body);
+    }
 }

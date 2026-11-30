@@ -69,6 +69,10 @@ public class Treaty {
     @Column(nullable = false)
     private int version = 1;
 
+    @jakarta.persistence.Version
+    @Column(name = "row_version", nullable = false)
+    private long rowVersion;
+
     @jakarta.persistence.ManyToOne(fetch = jakarta.persistence.FetchType.LAZY)
     @jakarta.persistence.JoinColumn(name = "amends_id")
     private Treaty amends;

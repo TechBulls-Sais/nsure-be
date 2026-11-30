@@ -1,4 +1,4 @@
-# Shared environments (UAT, production). Credentials and identity must be supplied; nothing defaults.
+# The one service, when it is run with real credentials. Nothing defaults.
 spring:
   datasource:
     url: ${NSURE_DB_URL}
@@ -32,3 +32,33 @@ nsure:
   integration:
     # No simulated bank or wallet confirms money in a shared environment: unconfirmed receipts wait in suspense.
     provider-simulator: false
+  # Contracted providers. Empty until the insurer sets the URL and token; the embedded profile supplies them locally.
+  providers:
+    payments:
+      url: ${NSURE_PAYMENTS_URL:}
+      token: ${NSURE_PAYMENTS_TOKEN:}
+    messaging:
+      url: ${NSURE_MESSAGING_URL:}
+      token: ${NSURE_MESSAGING_TOKEN:}
+    malware:
+      url: ${NSURE_MALWARE_URL:}
+      token: ${NSURE_MALWARE_TOKEN:}
+    kyc:
+      url: ${NSURE_KYC_URL:}
+      token: ${NSURE_KYC_TOKEN:}
+    gl:
+      url: ${NSURE_GL_URL:}
+      token: ${NSURE_GL_TOKEN:}
+    reinsurer:
+      url: ${NSURE_REINSURER_URL:}
+      token: ${NSURE_REINSURER_TOKEN:}
+    ocr:
+      url: ${NSURE_OCR_URL:}
+      token: ${NSURE_OCR_TOKEN:}
+    sign:
+      url: ${NSURE_SIGN_URL:}
+      token: ${NSURE_SIGN_TOKEN:}
+    monitoring:
+      url: ${NSURE_MONITORING_URL:}
+      token: ${NSURE_MONITORING_TOKEN:}
+

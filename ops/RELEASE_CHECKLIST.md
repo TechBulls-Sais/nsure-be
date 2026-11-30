@@ -9,14 +9,14 @@ Set `nsure.release.signing-key` (or `NSURE_RELEASE_SIGNING_KEY`) per environment
 `signedWithDemoKey: true` until you do. Set `NSURE_RELEASE_COMMIT` to the git commit being deployed and
 `nsure.release.rollback-to` to the previous release's version.
 
-## 1. Before promotion (test → UAT → production)
+## 1. Before releasing this service
 
 - [ ] CI green on the commit: build and tests (`ci-cd.yml`), CodeQL and dependency review (`security.yml`), SBOM kept.
 - [ ] `docs/TRACE_MATRIX.md` regenerated (`node ops/trace-matrix.mjs`). Every requirement in scope has a result and its sign-offs.
-- [ ] Configuration packages exported from UAT, signed and checksummed (`/configuration` releases, product packages).
+- [ ] Configuration packages signed and checksummed (`/configuration` releases, product packages).
 - [ ] Database changes are additive (new tables and columns only) or come with a written down-migration and data plan.
 - [ ] Backup taken and the restore test passed within the last 30 days (`ops/recovery/nsure-restore-test.sh`).
-- [ ] Release manifest from UAT saved as the target state.
+- [ ] Release manifest saved as the target state of this service.
 
 ## 2. Go-live gates (all must hold)
 
@@ -32,7 +32,7 @@ Set `nsure.release.signing-key` (or `NSURE_RELEASE_SIGNING_KEY`) per environment
 1. Announce the window. Switch new business off with an operational control if the release touches issue or billing.
 2. Take a backup (`ops/recovery/nsure-backup.sh`) and save the release manifest (the "before" state).
 3. Deploy the backend JAR. Liquibase applies the changesets at start-up. Then deploy the frontend build.
-4. Save the release manifest again (the "after" state). Compare it with the UAT target: code version, changeset count and last ID, config releases and product versions must match.
+4. Save the release manifest again (the "after" state). Compare it with the target: code version, changeset count and last ID, config releases and product versions must match.
 5. Smoke test: sign in, open a policy, run a quote, view the job dashboard, open the integration monitor.
 6. Switch operational controls back on. Note the time in the change record.
 
@@ -45,7 +45,7 @@ Set `nsure.release.signing-key` (or `NSURE_RELEASE_SIGNING_KEY`) per environment
 | Data damaged | Stop the backend and restore the pre-deployment backup (`RECOVERY_RUNBOOK.md` §3), then redeploy the previous JAR. |
 | Configuration fault | Roll the config release back (`/configuration` rollback creates a new draft; issued contracts keep their pinned versions). |
 
-Rehearse the rollback in UAT before the first production release and after any release with schema changes. Record
+Rehearse the rollback on this service before the first release and after any release with schema changes. Record
 the rehearsal's before and after manifests.
 
 ## 5. Support handover

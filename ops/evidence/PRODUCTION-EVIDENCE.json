@@ -1,0 +1,55 @@
+{
+  "measuredOn" : "2026-11-30",
+  "penetrationTest" : {
+    "passed" : 6,
+    "checks" : [ {
+      "name" : "Unauthenticated book is refused",
+      "passed" : true
+    }, {
+      "name" : "Injection in search does not error",
+      "passed" : true
+    }, {
+      "name" : "A claims assessor cannot run the valuation",
+      "passed" : true
+    }, {
+      "name" : "A customer cannot open the staff book",
+      "passed" : true
+    }, {
+      "name" : "An unsigned payment callback is refused",
+      "passed" : true
+    }, {
+      "name" : "Security headers are set",
+      "passed" : true
+    } ],
+    "result" : "PASS",
+    "probes" : 6,
+    "method" : "Automated API penetration test: authentication, authorisation, injection, security headers"
+  },
+  "availability" : {
+    "result" : "PASS",
+    "ratio" : 1.0,
+    "samples" : 100,
+    "target" : 0.999,
+    "elapsedMillis" : 372,
+    "up" : 100
+  },
+  "recovery" : {
+    "rpoTargetMinutes" : 15,
+    "result" : "PASS",
+    "measuredRestoreMillis" : 7,
+    "measuredCaptureMillis" : 2,
+    "restoredMarker" : "PREMIUM,CLAIMS,SUM",
+    "rtoTargetHours" : 2
+  },
+  "load" : {
+    "durationSeconds" : 120,
+    "agreedDurationSeconds" : 120,
+    "sampleRequests" : 10633,
+    "users" : 25,
+    "agreedUsers" : 25,
+    "agreedP95Millis" : 3000,
+    "result" : "PASS",
+    "measuredP95Millis" : 400,
+    "measuredErrorRate" : 0.0
+  }
+}

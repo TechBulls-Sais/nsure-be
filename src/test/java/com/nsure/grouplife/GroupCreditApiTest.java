@@ -199,6 +199,32 @@ class GroupCreditApiTest {
         assertThat(events(Events.UNEARNED_PREMIUM_REFUND_APPROVED, scheme)).hasSize(1);
     }
 
+    @Test
+    void aLegacyLoanFileWithoutIdentityIsReferredAndDoesNotActivateCover() throws Exception {
+        // NS-GL06-002: version 1 rows are not put on cover when age and identity were not supplied.
+        String scheme = JsonPath.read(ok(post("/group/schemes"), "admin", "{\"name\":\"Legacy Lender " + System.nanoTime()
+                + "\",\"sector\":\"Banking\",\"inceptionDate\":\"2026-01-01\",\"renewalDate\":\"2027-01-01\"}")
+                .andReturn().getResponse().getContentAsString(), "$.scheme.ref");
+        com.nsure.testsupport.GroupSchemeSetup.activate(mockMvc, scheme);
+        ok(put("/group-life/schemes/" + scheme + "/benefits"), "admin",
+                "{\"benefitType\":\"CREDIT\",\"basis\":\"FIXED\",\"fixedAmount\":750000}");
+        ok(post("/group-life/schemes/" + scheme + "/credit-loans"), "admin",
+                "{\"batchReference\":\"V1-BARE\",\"rows\":[{\"lenderLoanId\":\"OLD1\",\"borrowerName\":\"Old Borrower\","
+                        + "\"loanAmount\":80000,\"termMonths\":12}]}")
+                .andExpect(jsonPath("$.accepted").value(0))
+                .andExpect(jsonPath("$.referred").value(1))
+                .andExpect(jsonPath("$.results[0].outcome").value("REFERRED"))
+                .andExpect(jsonPath("$.results[0].note").value(containsString("identity")));
+        assertThat(events(Events.BORROWER_COVER_ACTIVATED, scheme)).isEmpty();
+        ok(post("/group-life/schemes/" + scheme + "/credit-loans"), "admin",
+                "{\"batchReference\":\"V1-FULL\",\"rows\":[{\"lenderLoanId\":\"OLD2\",\"borrowerName\":\"Known Borrower\","
+                        + "\"borrowerIdNumber\":\"123456789\",\"dateOfBirth\":\"1990-01-01\",\"loanAmount\":80000,"
+                        + "\"termMonths\":12}]}")
+                .andExpect(jsonPath("$.accepted").value(1))
+                .andExpect(jsonPath("$.results[0].outcome").value("ACTIVE"));
+        assertThat(events(Events.BORROWER_COVER_ACTIVATED, scheme)).hasSize(1);
+    }
+
     private static String row(String id, String dob, String idNumber, String loanClass, int amount, String benefits) {
         return "{\"lenderLoanId\":\"" + id + "\",\"borrowerName\":\"Borrower " + id + "\",\"borrowerIdNumber\":\"" + idNumber
                 + "\",\"dateOfBirth\":\"" + dob + "\",\"loanClass\":\"" + loanClass + "\",\"loanAmount\":" + amount

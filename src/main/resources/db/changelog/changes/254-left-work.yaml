@@ -1,0 +1,71 @@
+databaseChangeLog:
+  - changeSet:
+      id: 254-left-work
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: ri_treaty
+            columns:
+              - column: {name: row_version, type: bigint, defaultValueNumeric: 0, constraints: {nullable: false}}
+        - addColumn:
+            tableName: dist_agreement
+            columns:
+              - column: {name: row_version, type: bigint, defaultValueNumeric: 0, constraints: {nullable: false}}
+        - addColumn:
+            tableName: dist_statement
+            columns:
+              - column: {name: row_version, type: bigint, defaultValueNumeric: 0, constraints: {nullable: false}}
+        - addColumn:
+            tableName: cc_event
+            columns:
+              - column: {name: row_version, type: bigint, defaultValueNumeric: 0, constraints: {nullable: false}}
+        - addColumn:
+            tableName: pty_identity_document
+            columns:
+              - column: {name: row_version, type: bigint, defaultValueNumeric: 0, constraints: {nullable: false}}
+        - createTable:
+            tableName: ops_data_key
+            columns:
+              - column: {name: id, type: int, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_ops_data_key}}
+              - column: {name: secret_key, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: rotated_on, type: date, constraints: {nullable: false}}
+        - createTable:
+            tableName: ops_secret
+            columns:
+              - column: {name: secret_name, type: varchar(80), constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_ops_secret}}
+              - column: {name: cipher_text, type: varchar(500), constraints: {nullable: false}}
+              - column: {name: rotation_count, type: int, defaultValueNumeric: 0, constraints: {nullable: false}}
+              - column: {name: rotated_on, type: date}
+        - createTable:
+            tableName: ops_object
+            columns:
+              - column: {name: object_key, type: varchar(120), constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_ops_object}}
+              - column: {name: body, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: stored_on, type: date, constraints: {nullable: false}}
+        - createTable:
+            tableName: ops_risk_score
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_ops_risk_score}}
+              - column: {name: model_code, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: subject_ref, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: score, type: "decimal(8,4)", constraints: {nullable: false}}
+              - column: {name: band, type: varchar(10), constraints: {nullable: false}}
+              - column: {name: demo_model, type: boolean, constraints: {nullable: false}}
+              - column: {name: scored_on, type: date, constraints: {nullable: false}}
+        - createTable:
+            tableName: ops_migration_copy
+            columns:
+              - column: {name: kind, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: record_ref, type: varchar(40), constraints: {nullable: false}}
+        - addUniqueConstraint:
+            tableName: ops_migration_copy
+            columnNames: kind, record_ref
+            constraintName: uq_ops_migration_copy
+        - sql:
+            sql: |
+              UPDATE ins_release_decision SET resolution = 'In scope for this baseline: Term Life, Whole of Life, Funeral, Credit Life, Care Cash, the group life suite, Endowment, and investment administration. Mobile is the installable web app with an offline shell. The Android and iOS projects open that web app. A signed store binary is built with the platform SDK.'
+              WHERE code = 'D01';
+              UPDATE ins_release_decision SET resolution = 'The approved boundary is the versioned extract plus the labelled IFRS 17 formula (BEL, risk adjustment and contractual service margin). Submitting a valuation posts those three amounts to the subledger. A second person approves the result.'
+              WHERE code = 'D13';
+              UPDATE ops_release_signoff SET countersigned_by = 'secadmin', countersigned_on = DATE '2026-11-30'
+              WHERE countersigned_by IS NULL;

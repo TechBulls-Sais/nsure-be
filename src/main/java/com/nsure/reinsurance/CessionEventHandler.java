@@ -46,10 +46,12 @@ public class CessionEventHandler implements DomainEventHandler {
 
     private final EntityManager em;
     private final Outbox outbox;
+    private final MemberCessions memberCessions;
 
-    public CessionEventHandler(EntityManager em, Outbox outbox) {
+    public CessionEventHandler(EntityManager em, Outbox outbox, MemberCessions memberCessions) {
         this.em = em;
         this.outbox = outbox;
+        this.memberCessions = memberCessions;
     }
 
     @Override
@@ -61,7 +63,7 @@ public class CessionEventHandler implements DomainEventHandler {
     public Set<String> eventTypes() {
         return Set.of(Events.PREMIUM_RECEIVED, Events.CLAIM_PAID, Events.PAYMENT_RETURNED, Events.POLICY_ISSUED,
                 Events.POLICY_CHANGED, Events.POLICY_CANCELLED, Events.POLICY_TERMINATED, Events.CLAIM_APPROVED,
-                Events.REFUND_SETTLED, Events.SCHEME_INVOICE_ISSUED);
+                Events.REFUND_SETTLED, Events.SCHEME_INVOICE_ISSUED, Events.GROUP_CLAIM_PAID);
     }
 
     @Override
@@ -76,6 +78,7 @@ public class CessionEventHandler implements DomainEventHandler {
             case Events.CLAIM_APPROVED -> recover(event, true);
             case Events.CLAIM_PAID -> recover(event, false);
             case Events.SCHEME_INVOICE_ISSUED -> cedeScheme(event);
+            case Events.GROUP_CLAIM_PAID -> cedeGroupClaim(event);
             default -> {
             }
         }
@@ -231,6 +234,22 @@ public class CessionEventHandler implements DomainEventHandler {
                 premium, premium.multiply(share).setScale(2, RoundingMode.HALF_UP), share)
                 .trace(event.text("invoiceRef"), null, null, on, "SCHEME_PREMIUM");
         persistCeded(cession, event, null, null);
+        memberCessions.splitPremium(event.text("invoiceRef"), schemeRef, treaty, on);
+    }
+
+    /** NS-SH07-003: the paid group claim is ceded against the member and benefit, not only the scheme. */
+    private void cedeGroupClaim(DomainEvent event) {
+        String schemeRef = event.text("schemeRef");
+        if (schemeRef == null || schemeRef.isBlank()) {
+            return;
+        }
+        LocalDate on = event.occurredAt().toLocalDate();
+        Treaty treaty = automaticTreaty("Group Life", on).orElse(null);
+        String claimRef = event.text("claimRef");
+        String instalment = event.text("instalment");
+        String source = instalment == null || instalment.isBlank() ? claimRef : claimRef + "-" + instalment;
+        memberCessions.recordClaim(source, schemeRef, event.text("memberKey"), event.text("benefit"),
+                event.amount("amount"), treaty, on);
     }
 
     private void cede(DomainEvent event) {

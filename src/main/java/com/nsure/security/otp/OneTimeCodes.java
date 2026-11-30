@@ -42,7 +42,9 @@ public class OneTimeCodes {
         /** NS-SH01-005: proves a new email or phone belongs to the customer before the change is approved. */
         CONTACT_CHANGE,
         /** NS-SH11-001: account recovery, sent to the customer's verified mobile. */
-        ACCOUNT_RECOVERY
+        ACCOUNT_RECOVERY,
+        /** NS-SH01-005: the policyholder confirms new payment details on their registered mobile. */
+        PAYMENT_DETAIL_CHANGE
     }
 
     /** The demonstration code. Accepted only while a dev or demo profile is active and prod is not. */

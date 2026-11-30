@@ -45,6 +45,7 @@ public class ServiceDeskService {
     private final EntityManager em;
     private final PlatformSecurityContext security;
     private final WorkflowHistory history;
+    private final com.nsure.portfolio.ReferenceNumbers references;
     private final Outbox outbox;
     private final PortfolioService portfolio;
     private final int serviceRequestHours;
@@ -63,6 +64,7 @@ public class ServiceDeskService {
             Outbox outbox, PortfolioService portfolio, org.springframework.jdbc.core.JdbcTemplate jdbc,
             com.nsure.controls.StaffAlertService alerts, com.nsure.portfolio.DocumentQuarantine quarantine,
             com.nsure.portfolio.DocumentCustody custody, com.nsure.portfolio.DocumentFiles files,
+            com.nsure.portfolio.ReferenceNumbers references,
             @Value("${nsure.service-desk.sla.service-request-hours:72}") int serviceRequestHours,
             @Value("${nsure.service-desk.sla.complaint-hours:120}") int complaintHours,
             @Value("${nsure.service-desk.unowned-alert-hours:4}") int unownedAlertHours) {
@@ -77,6 +79,7 @@ public class ServiceDeskService {
         this.history = history;
         this.outbox = outbox;
         this.portfolio = portfolio;
+        this.references = references;
         this.serviceRequestHours = serviceRequestHours;
         this.complaintHours = complaintHours;
     }
@@ -488,15 +491,17 @@ public class ServiceDeskService {
     }
 
     private String nextRef(String prefix, String caseType) {
-        int max = 0;
-        for (String ref : em.createQuery("select c.ref from ServiceCase c where c.caseType = :type", String.class)
-                .setParameter("type", caseType).getResultList()) {
-            String number = ref.substring(prefix.length()).replaceAll("[^0-9]", "");
-            if (!number.isEmpty()) {
-                max = Math.max(max, Integer.parseInt(number));
+        return references.next(prefix, 4, () -> {
+            int max = 0;
+            for (String ref : em.createQuery("select c.ref from ServiceCase c where c.caseType = :type", String.class)
+                    .setParameter("type", caseType).getResultList()) {
+                String number = ref.substring(prefix.length()).replaceAll("[^0-9]", "");
+                if (!number.isEmpty()) {
+                    max = Math.max(max, Integer.parseInt(number));
+                }
             }
-        }
-        return prefix + String.format("%04d", max + 1);
+            return max;
+        });
     }
 
     private ServiceDeskViews.CaseDetail detailOf(ServiceCase c) {

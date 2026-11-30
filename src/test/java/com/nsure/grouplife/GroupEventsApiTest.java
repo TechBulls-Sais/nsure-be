@@ -149,6 +149,7 @@ class GroupEventsApiTest {
         com.nsure.testsupport.GroupSchemeSetup.activate(mockMvc, scheme);
         mockMvc.perform(json(post("/group-life/schemes/" + scheme + "/credit-loans"), "admin",
                         "{\"batchReference\":\"EVB-1\",\"rows\":[{\"lenderLoanId\":\"EV1\",\"borrowerName\":\"B One\","
+                                + "\"borrowerIdNumber\":\"123456789\",\"dateOfBirth\":\"1990-01-01\","
                                 + "\"loanAmount\":120000,\"termMonths\":12}]}"))
                 .andExpect(jsonPath("$.accepted").value(1));
         assertThat(events(Events.BORROWER_COVER_ACTIVATED, scheme)).hasSize(1);

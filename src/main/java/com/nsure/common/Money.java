@@ -35,9 +35,9 @@ public final class Money {
         return InsurerCurrency.code() + " " + format.format(cents);
     }
 
-    /** The amount as stored: two decimal places. */
+    /** The amount as stored: two decimal places, rounded as the installation configures (NS-DAT-003). */
     public static BigDecimal of(BigDecimal value) {
-        return value == null ? null : value.setScale(2, RoundingMode.HALF_UP);
+        return MoneyRounding.round(value);
     }
 
     public static BigDecimal of(long whole) {

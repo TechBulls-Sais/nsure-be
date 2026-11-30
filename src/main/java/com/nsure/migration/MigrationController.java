@@ -53,4 +53,15 @@ public class MigrationController {
     public Map<String, Object> commit(@PathVariable String ref) {
         return migration.commit(ref);
     }
+
+    @GetMapping("/opening-balances")
+    public List<Map<String, Object>> openingBalances() {
+        return migration.openingBalances();
+    }
+
+    /** {system, expectedPremium, expectedSumAssured, expectedClaims}: loaded totals against the source opening book. */
+    @PostMapping("/opening-balances")
+    public Map<String, Object> reconcileOpening(@RequestBody JsonNode body) {
+        return migration.reconcileOpening(body);
+    }
 }

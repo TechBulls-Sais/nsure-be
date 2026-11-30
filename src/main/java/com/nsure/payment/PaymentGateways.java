@@ -1,5 +1,6 @@
 package com.nsure.payment;
 
+import com.nsure.integration.live.ProviderHttp;
 import jakarta.persistence.EntityManager;
 import java.util.Locale;
 import java.util.Map;
@@ -33,8 +34,10 @@ public class PaymentGateways {
     public static final String SIMULATOR = "SIMULATOR";
     /** {@code nsure.payments.card-gateway}: no card provider is connected, so card payments are refused. */
     public static final String NONE = "NONE";
+    /** {@code nsure.payments.card-gateway}: cards go to the contracted provider at {@code nsure.providers.payments.url}. */
+    public static final String LIVE = "LIVE";
 
-    private static final Set<String> CARD_GATEWAYS = Set.of(SIMULATOR, MOCK, NONE);
+    private static final Set<String> CARD_GATEWAYS = Set.of(SIMULATOR, MOCK, NONE, LIVE);
     private static final Logger log = LoggerFactory.getLogger(PaymentGateways.class);
 
     private final Map<String, PaymentGateway> byProvider;
@@ -46,7 +49,9 @@ public class PaymentGateways {
             @Value("${nsure.payments.demo:false}") boolean demo,
             @Value("${nsure.payments.card-gateway:SIMULATOR}") String cardGateway,
             @Value("${nsure.payments.public-base-url:http://127.0.0.1:5180/api}") String publicBaseUrl,
-            @Value("${nsure.payments.token-minutes:30}") int tokenMinutes) {
+            @Value("${nsure.payments.token-minutes:30}") int tokenMinutes,
+            @Value("${nsure.providers.payments.url:}") String paymentsUrl,
+            @Value("${nsure.providers.payments.token:}") String paymentsToken, ProviderHttp http) {
         boolean production = environment.acceptsProfiles(Profiles.of("prod"));
         this.simulatorsEnabled = !production || demo;
         String card = cardGateway == null ? "" : cardGateway.trim().toUpperCase(Locale.ROOT);
@@ -55,10 +60,13 @@ public class PaymentGateways {
             card = simulatorsEnabled ? SIMULATOR : NONE;
         }
         if (!CARD_GATEWAYS.contains(card)) {
-            throw new IllegalStateException("nsure.payments.card-gateway must be NONE, SIMULATOR or MOCK, not \""
+            throw new IllegalStateException("nsure.payments.card-gateway must be NONE, SIMULATOR, MOCK or LIVE, not \""
                     + cardGateway + "\".");
         }
-        if (!simulatorsEnabled && !NONE.equals(card)) {
+        if (LIVE.equals(card) && (paymentsUrl == null || paymentsUrl.isBlank())) {
+            throw new IllegalStateException("nsure.payments.card-gateway=LIVE needs nsure.providers.payments.url.");
+        }
+        if (!simulatorsEnabled && !NONE.equals(card) && !LIVE.equals(card)) {
             throw new IllegalStateException("The prod profile cannot send card payments to the " + card
                     + " gateway: it confirms payments no provider received. Set NSURE_CARD_GATEWAY=NONE until a"
                     + " real card provider is connected, or NSURE_DEMO_PAYMENTS=true on a demonstration installation.");
@@ -70,17 +78,22 @@ public class PaymentGateways {
                     + " business.", card);
         }
         PaymentGateway manual = new InlineGateway(MANUAL, transactions);
-        if (simulatorsEnabled) {
-            this.byProvider = Map.of(MANUAL, manual, MOCK, new InlineGateway(MOCK, transactions),
-                    HostedCheckoutSimulator.PROVIDER, new HostedCheckoutSimulator(em, publicBaseUrl, tokenMinutes));
-        } else {
-            // Attempts a simulated rail started earlier (before the prod profile, or with demo payments): never paid.
-            this.byProvider = Map.of(MANUAL, manual, MOCK, new Unconfirmed(MOCK),
-                    HostedCheckoutSimulator.PROVIDER, new Unconfirmed(HostedCheckoutSimulator.PROVIDER));
+        PaymentGateway mock = simulatorsEnabled ? new InlineGateway(MOCK, transactions) : new Unconfirmed(MOCK);
+        PaymentGateway hosted = simulatorsEnabled
+                ? new HostedCheckoutSimulator(em, publicBaseUrl, tokenMinutes)
+                : new Unconfirmed(HostedCheckoutSimulator.PROVIDER);
+        java.util.Map<String, PaymentGateway> rails = new java.util.HashMap<>();
+        rails.put(MANUAL, manual);
+        rails.put(MOCK, mock);
+        rails.put(HostedCheckoutSimulator.PROVIDER, hosted);
+        if (paymentsUrl != null && !paymentsUrl.isBlank()) {
+            rails.put(LIVE, new HttpPaymentGateway(paymentsUrl, paymentsToken, http));
         }
+        this.byProvider = java.util.Map.copyOf(rails);
         this.cardProvider = switch (card) {
             case MOCK -> MOCK;
             case SIMULATOR -> HostedCheckoutSimulator.PROVIDER;
+            case LIVE -> LIVE;
             default -> null;
         };
     }
@@ -96,10 +109,16 @@ public class PaymentGateways {
             }
             return byProvider.get(cardProvider);
         }
-        if (!simulatorsEnabled) {
-            throw notAvailable(method);
+        if (!"Card".equalsIgnoreCase(method)) {
+            if (byProvider.containsKey(LIVE)) {
+                return byProvider.get(LIVE);
+            }
+            if (!simulatorsEnabled) {
+                throw notAvailable(method);
+            }
+            return byProvider.get(MOCK);
         }
-        return byProvider.get(MOCK);
+        throw notAvailable(method);
     }
 
     public PaymentGateway manual() {

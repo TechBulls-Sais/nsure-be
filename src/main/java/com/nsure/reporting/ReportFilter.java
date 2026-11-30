@@ -13,7 +13,13 @@ import java.util.Map;
  * business with no intermediary) and a group scheme. Stock measures (in force, open) are as at the time shown.
  * Each method returns a SQL condition with its parameters, written for both H2 and MySQL.
  */
-public record ReportFilter(LocalDate from, LocalDate to, String product, String intermediary, String scheme) {
+public record ReportFilter(LocalDate from, LocalDate to, String product, String intermediary, String scheme,
+        Long productVersion, String category) {
+
+    /** The original five dimensions; product version and scheme category (NS-SH13-002) not applied. */
+    public ReportFilter(LocalDate from, LocalDate to, String product, String intermediary, String scheme) {
+        this(from, to, product, intermediary, scheme, null, null);
+    }
 
     public static final String DIRECT = "DIRECT";
 
@@ -27,8 +33,15 @@ public record ReportFilter(LocalDate from, LocalDate to, String product, String 
         if (from != null && to != null && to.isBefore(from)) {
             throw new InvalidFieldException("to", "The period ends before it starts.");
         }
+        String version = blank(params.get("productVersion"));
+        Long productVersion;
+        try {
+            productVersion = version == null ? null : Long.valueOf(version);
+        } catch (NumberFormatException e) {
+            throw new InvalidFieldException("productVersion", "productVersion is the product version id.");
+        }
         return new ReportFilter(from, to, blank(params.get("product")), blank(params.get("intermediary")),
-                blank(params.get("scheme")));
+                blank(params.get("scheme")), productVersion, blank(params.get("category")));
     }
 
     public boolean hasPeriod() {
@@ -50,6 +63,12 @@ public record ReportFilter(LocalDate from, LocalDate to, String product, String 
         if (scheme != null) {
             out.add("Scheme " + scheme);
         }
+        if (productVersion != null) {
+            out.add("Product version " + productVersion);
+        }
+        if (category != null) {
+            out.add("Category " + category);
+        }
         return out;
     }
 
@@ -65,6 +84,11 @@ public record ReportFilter(LocalDate from, LocalDate to, String product, String 
     public Sql policies(String periodColumn) {
         StringBuilder w = new StringBuilder(" 1 = 1");
         List<Object> a = new ArrayList<>();
+        // NS-SH13-002: the product version the policy was sold under.
+        if (productVersion != null) {
+            w.append(" and p.product_version_id = ?");
+            a.add(productVersion);
+        }
         if (product != null) {
             w.append(" and p.product = ?");
             a.add(product);
@@ -128,6 +152,11 @@ public record ReportFilter(LocalDate from, LocalDate to, String product, String 
         if (scheme != null) {
             w.append(" and s.record_ref = ?");
             a.add(scheme);
+        }
+        // NS-SH13-002: the member's scheme category (benefit category code).
+        if (category != null) {
+            w.append(" and m.category_id in (select bc.id from grp_benefit_category bc where bc.code = ?)");
+            a.add(category);
         }
         period(w, a, periodColumn);
         return new Sql(w.toString(), a);

@@ -85,6 +85,7 @@ class PaymentGatewaysTest {
         if (profile != null) {
             environment.setActiveProfiles(profile);
         }
-        return new PaymentGateways(null, null, environment, demo, cardGateway, "http://localhost/api", 30);
+        return new PaymentGateways(null, null, environment, demo, cardGateway, "http://localhost/api", 30, "", "",
+                null);
     }
 }

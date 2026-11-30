@@ -1,8 +1,11 @@
 package com.nsure.controls;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.nsure.common.exception.NotFoundException;
 import com.nsure.integration.Events;
 import com.nsure.integration.Outbox;
 import com.nsure.security.domain.AppUser;
+import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.LinkedHashMap;
@@ -25,13 +28,17 @@ public class ControlService {
     private final OperationalControlHistoryRepository history;
     private final StaffAlertService alerts;
     private final Outbox outbox;
+    private final EntityManager em;
+    private final ProductStpPolicyRepository stpPolicies;
 
     public ControlService(OperationalControlRepository controls, OperationalControlHistoryRepository history,
-            StaffAlertService alerts, Outbox outbox) {
+            StaffAlertService alerts, Outbox outbox, EntityManager em, ProductStpPolicyRepository stpPolicies) {
         this.controls = controls;
         this.history = history;
         this.alerts = alerts;
         this.outbox = outbox;
+        this.em = em;
+        this.stpPolicies = stpPolicies;
     }
 
     @Transactional(readOnly = true)
@@ -142,5 +149,61 @@ public class ControlService {
 
     private static String plain(BigDecimal value) {
         return value == null ? "any" : value.stripTrailingZeros().toPlainString();
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Long, String> usernames() {
+        Map<Long, String> names = new LinkedHashMap<>();
+        for (Object[] row : em.createQuery("select u.id, u.username from AppUser u", Object[].class).getResultList()) {
+            names.put((Long) row[0], (String) row[1]);
+        }
+        return names;
+    }
+
+    @Transactional(readOnly = true)
+    public List<Object[]> products() {
+        return em.createQuery("select p.id, p.name from InsuranceProduct p order by p.name", Object[].class)
+                .getResultList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProductStpPolicy> stpPolicies() {
+        return stpPolicies.findAll();
+    }
+
+    /** Product-level STP override. The controller no longer writes the product table itself. */
+    @Transactional
+    public StpSave saveStpPolicy(Long productId, JsonNode body) {
+        Object[] product = em.createQuery("select p.id, p.name from InsuranceProduct p where p.id = :id", Object[].class)
+                .setParameter("id", productId)
+                .getResultStream()
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("Product not found"));
+        ProductStpPolicy policy = stpPolicies.findByProductId(productId).orElseGet(() -> new ProductStpPolicy(productId));
+        if (body.has("stpEnabled")) {
+            policy.setStpEnabled(body.get("stpEnabled").asBoolean());
+        }
+        if (body.has("stpCeiling")) {
+            BigDecimal ceiling = body.get("stpCeiling").isNull() ? null : body.get("stpCeiling").decimalValue();
+            if (ceiling != null && ceiling.signum() < 0) {
+                throw new IllegalArgumentException("The ceiling cannot be negative.");
+            }
+            policy.setStpCeiling(ceiling);
+        }
+        if (body.has("requiresVerifiedPayout")) {
+            policy.setRequiresVerifiedPayout(body.get("requiresVerifiedPayout").asBoolean());
+        }
+        if (body.has("maxClaimsPerPolicyPerYear")) {
+            Integer max = body.get("maxClaimsPerPolicyPerYear").isNull() ? null
+                    : body.get("maxClaimsPerPolicyPerYear").asInt();
+            if (max != null && max < 1) {
+                throw new IllegalArgumentException("The yearly claim limit must be at least 1, or empty for no limit.");
+            }
+            policy.setMaxClaimsPerPolicyPerYear(max);
+        }
+        return new StpSave(productId, (String) product[1], stpPolicies.save(policy));
+    }
+
+    public record StpSave(Long productId, String productName, ProductStpPolicy policy) {
     }
 }

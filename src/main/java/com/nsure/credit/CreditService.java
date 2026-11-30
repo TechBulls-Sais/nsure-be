@@ -940,9 +940,32 @@ public class CreditService {
             return;
         }
         l.status = CANCELLED;
+        // NS-IL05-006: a cancellation refunds the unearned single premium by the product's approved formula, the same
+        // one early settlement uses (at most one refund per loan; its lineage is the loan and policy).
+        LocalDate ended = endedOn == null || endedOn.isBlank() ? com.nsure.common.BusinessTime.today()
+                : LocalDate.parse(endedOn.length() > 10 ? endedOn.substring(0, 10) : endedOn);
+        CreditViews.SettlementPreview p = settlement(l, policy, productRule(), ended);
+        boolean refunded = em.createQuery("select count(r) from CreditRefund r where r.loanRef = :ref", Long.class)
+                .setParameter("ref", l.ref).getSingleResult() > 0;
+        if (PolicyWorkflow.CANCELLED.equals(policy.getStatus()) && !refunded && p.refund().signum() > 0) {
+            Refund r = new Refund();
+            r.ref = numbers.next("RFD-", 6, () -> 0);
+            r.loanRef = l.ref;
+            r.policyRef = l.policyRef;
+            r.borrowerName = l.borrowerName;
+            r.amount = p.refund();
+            r.formula = "Cancellation on " + ended + ": " + p.formula();
+            r.status = "DUE";
+            r.requestedBy = WorkflowHistory.SYSTEM;
+            r.createdAt = LocalDateTime.now();
+            em.persist(r);
+            traceRefund(l, p, WorkflowHistory.SYSTEM);
+        }
         Map<String, Object> data = base(l);
         data.put("reason", reason == null ? "OTHER" : reason);
         data.put("endedOn", endedOn);
+        data.put("refund", PolicyWorkflow.CANCELLED.equals(policy.getStatus()) && !refunded ? p.refund()
+                : Money.of(BigDecimal.ZERO));
         outbox.publish(Events.CREDIT_COVER_TERMINATED, l.ref, data, WorkflowHistory.SYSTEM, correlationId);
         audit.record(WorkflowHistory.SYSTEM, "Credit cover ended with its policy", "Loan", l.ref,
                 "Policy " + policyRef + " " + policy.getStatus() + " (" + data.get("reason") + ")");
@@ -1087,6 +1110,7 @@ public class CreditService {
             r.requestedBy = user.getUsername();
             r.createdAt = LocalDateTime.now();
             em.persist(r);
+            traceRefund(l, p, user.getUsername());
         }
         Map<String, Object> data = base(l);
         data.put("settledOn", date.toString());
@@ -1130,6 +1154,27 @@ public class CreditService {
         next.put("permanentDisability", old.permanentDisability);
         next.put("refinancedFrom", old.ref);
         return view(register(next, user), productRule());
+    }
+
+    /** NS-SH03-005: calculation traces. */
+    private com.nsure.portfolio.ProductControls controls;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void productControls(com.nsure.portfolio.ProductControls controls) {
+        this.controls = controls;
+    }
+
+    /** NS-SH03-005: a refund that is raised is traced with its inputs so it can be replayed. */
+    private void traceRefund(Loan l, CreditViews.SettlementPreview p, String actor) {
+        if (controls == null || l.singlePremium == null || p.refund().signum() <= 0) {
+            return;
+        }
+        Map<String, Object> in = new LinkedHashMap<>();
+        in.put("singlePremium", l.singlePremium.toPlainString());
+        in.put("remainingMonths", p.monthsRemaining());
+        in.put("termMonths", l.termMonths);
+        in.put("deductionPercent", productRule().refundDeductionPercent.toPlainString());
+        controls.trace("REFUND", l.ref, "REFUND", in, p.refund(), p.formula(), actor);
     }
 
     private CreditViews.SettlementPreview settlement(Loan l, InsurancePolicy policy, Rule rule, LocalDate date) {

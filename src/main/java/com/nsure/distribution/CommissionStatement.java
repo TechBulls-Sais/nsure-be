@@ -32,6 +32,10 @@ public class CommissionStatement {
     @Column(name = "record_ref", nullable = false, unique = true, length = 20)
     private String ref;
 
+    @jakarta.persistence.Version
+    @Column(name = "row_version", nullable = false)
+    private long rowVersion;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "intermediary_id", nullable = false)
     private Intermediary intermediary;

@@ -122,6 +122,17 @@ public class CommunicationController {
         return communications.setPreference(customerRef, body);
     }
 
+    /** NS-SH09B-002: {language}: the customer's preferred language for messages. */
+    @PutMapping("/preferences/{customerRef}/language")
+    public java.util.Map<String, Object> setLanguage(@PathVariable String customerRef, @RequestBody JsonNode body) {
+        return communications.setPreferredLanguage(customerRef, body);
+    }
+
+    @GetMapping("/preferences/{customerRef}/language")
+    public java.util.Map<String, Object> language(@PathVariable String customerRef) {
+        return java.util.Map.of("customerRef", customerRef, "language", communications.preferredLanguage(customerRef));
+    }
+
     // ── inbound correspondence and triage (Blueprint §5) ──
 
     @PutMapping("/preferences/{customerRef}/purposes")

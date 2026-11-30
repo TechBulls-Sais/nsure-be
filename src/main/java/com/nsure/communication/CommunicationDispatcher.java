@@ -1,5 +1,6 @@
 package com.nsure.communication;
 
+import com.nsure.integration.live.ProviderHttp;
 import jakarta.persistence.EntityManager;
 import java.util.List;
 import java.util.Locale;
@@ -39,20 +40,28 @@ public class CommunicationDispatcher {
     private final int maxAttempts;
     private final int baseSeconds;
     private final int maxSeconds;
+    private final ProviderHttp providers;
+    private final String messagingUrl;
+    private final String messagingToken;
 
     public CommunicationDispatcher(EntityManager em, PlatformTransactionManager transactions, MessageTrail trail,
-            DeliveryRules rules,
+            DeliveryRules rules, ProviderHttp providers,
             @Value("${nsure.communications.simulated-delivery-reports:true}") boolean simulatedReports,
             @Value("${nsure.communications.max-attempts:3}") int maxAttempts,
             @Value("${nsure.communications.retry-base-seconds:30}") int baseSeconds,
-            @Value("${nsure.communications.retry-max-seconds:900}") int maxSeconds) {
+            @Value("${nsure.communications.retry-max-seconds:900}") int maxSeconds,
+            @Value("${nsure.providers.messaging.url:}") String messagingUrl,
+            @Value("${nsure.providers.messaging.token:}") String messagingToken) {
         this.em = em;
         this.trail = trail;
         this.rules = rules;
+        this.providers = providers;
         this.simulatedReports = simulatedReports;
         this.maxAttempts = Math.max(1, maxAttempts);
         this.baseSeconds = Math.max(0, baseSeconds);
         this.maxSeconds = Math.max(this.baseSeconds, maxSeconds);
+        this.messagingUrl = messagingUrl;
+        this.messagingToken = messagingToken;
         this.tx = new TransactionTemplate(transactions);
         this.tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -97,7 +106,7 @@ public class CommunicationDispatcher {
             String error = null;
             boolean permanent = false;
             try {
-                providerId = SimulatedProvider.send(handover.channel(), handover.contact(), handover.attempt());
+                providerId = deliver(handover.channel(), handover.contact(), handover.attempt());
             } catch (SimulatedProvider.ProviderException ex) {
                 error = ex.getMessage();
                 permanent = ex.permanent;
@@ -214,6 +223,19 @@ public class CommunicationDispatcher {
             }
         }
         return delivered;
+    }
+
+    private String deliver(String channel, String contact, int attempt) {
+        if (messagingUrl == null || messagingUrl.isBlank()) {
+            return SimulatedProvider.send(channel, contact, attempt);
+        }
+        var answer = providers.post(messagingUrl, messagingToken, java.util.Map.of("channel", channel == null ? ""
+                : channel, "destination", contact == null ? "" : contact, "attempt", attempt));
+        String id = answer.path("providerMessageId").asText("");
+        if (id.isBlank()) {
+            throw new SimulatedProvider.ProviderException("The messaging provider did not accept the message", false);
+        }
+        return id;
     }
 
     /** Stands in for the Email and WhatsApp provider adapters until a real connector is configured. */

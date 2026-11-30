@@ -76,9 +76,10 @@ public class GroupCreditService {
     private final PartyRegister parties;
     private final ObjectMapper mapper;
     private final Map<String, String> defaults;
+    private final com.nsure.portfolio.ReferenceNumbers references;
 
     public GroupCreditService(EntityManager em, PlatformSecurityContext security, Outbox outbox, EvidenceChain audit,
-            PartyRegister parties, ObjectMapper mapper,
+            PartyRegister parties, ObjectMapper mapper, com.nsure.portfolio.ReferenceNumbers references,
             @Value("${nsure.group.credit.rate-per-mille:0.85}") String rate,
             @Value("${nsure.group.credit.premium-basis:SINGLE}") String basis,
             @Value("${nsure.group.credit.death-cap:750000}") String deathCap,
@@ -92,6 +93,7 @@ public class GroupCreditService {
         this.audit = audit;
         this.parties = parties;
         this.mapper = mapper;
+        this.references = references;
         this.defaults = Map.of("rate", rate, "basis", basis, "deathCap", deathCap, "ciCap", ciCap, "tdCap", tdCap,
                 "deduction", deduction, "staleDays", staleDays);
     }
@@ -256,8 +258,9 @@ public class GroupCreditService {
      * A lender's new-loan bordereau. Version 2.0 ({batchReference, schemaVersion "2.0", controlTotals {rowCount,
      * totalLoanAmount}, rows [{lenderLoanId, borrowerName, borrowerIdNumber, dateOfBirth, loanClass, loanAmount,
      * termMonths, disbursementDate, benefits}]}) is validated in full; a file whose control totals do not reconcile is
-     * rejected whole and kept. Version 1 (no schemaVersion: id, name, amount, term) is still accepted, without the
-     * eligibility data. A loan already on the scheme is never added twice, and a repeated file returns its first result.
+     * rejected whole and kept. Version 1 (no schemaVersion) uses the same eligibility rules: a row without the
+     * borrower's identity and date of birth is referred and is not put on cover. A loan already on the scheme is never
+     * added twice, and a repeated file returns its first result.
      */
     @Transactional
     public Map<String, Object> bordereau(String schemeRef, JsonNode body) {
@@ -475,7 +478,22 @@ public class GroupCreditService {
                 }
             }
         } else {
+            // NS-GL06-002: a legacy file is not put on cover until eligibility can be checked.
             l.disbursementDate = today;
+            String idNumber = row.path("borrowerIdNumber").asText("").replaceAll("\\s+", "").toUpperCase(Locale.ROOT);
+            String dobText = row.path("dateOfBirth").asText("").trim();
+            if (idNumber.isEmpty() || dobText.isEmpty()) {
+                refer.add("Borrower identity and date of birth are required before cover starts");
+            } else {
+                parties.identity(idNumber.matches("[0-9]+") ? PartyRegister.OMANG : PartyRegister.PASSPORT, idNumber);
+                l.borrowerIdNumber = idNumber;
+                l.dateOfBirth = date(row, "dateOfBirth");
+                int age = Period.between(l.dateOfBirth, l.disbursementDate).getYears();
+                if (age < terms.minAge || age > terms.maxAge) {
+                    throw new IllegalArgumentException("Borrower aged " + age + " at disbursement is outside the eligible ages "
+                            + terms.minAge + "-" + terms.maxAge + ".");
+                }
+            }
             l.benefits = "DEATH,DISABILITY";
         }
         l.startDate = l.disbursementDate;
@@ -492,9 +510,7 @@ public class GroupCreditService {
         l.balance = amount;
         l.balanceDate = l.disbursementDate;
         l.status = refer.isEmpty() ? "ACTIVE" : "REFERRED";
-        String note = refer.isEmpty() ? (V2.equals(version) ? null
-                : "Interface v1: borrower age and identity were not supplied, so eligibility was not checked.")
-                : String.join("; ", refer) + ".";
+        String note = refer.isEmpty() ? null : String.join("; ", refer) + ".";
         l.note = note == null || note.length() <= 300 ? note : note.substring(0, 297) + "...";
         l.premium = single(l.coverAmount, l.ratePerMille, term);
         em.persist(l);
@@ -1675,14 +1691,16 @@ public class GroupCreditService {
     }
 
     private String nextRef(String prefix, String jpql) {
-        int max = 0;
-        for (String ref : em.createQuery(jpql, String.class).getResultList()) {
-            String digits = ref.replaceAll("[^0-9]", "");
-            if (!digits.isEmpty()) {
-                max = Math.max(max, Integer.parseInt(digits));
+        return references.next(prefix, 5, () -> {
+            int max = 0;
+            for (String ref : em.createQuery(jpql, String.class).getResultList()) {
+                String digits = ref.replaceAll("[^0-9]", "");
+                if (!digits.isEmpty()) {
+                    max = Math.max(max, Integer.parseInt(digits));
+                }
             }
-        }
-        return prefix + String.format("%05d", max + 1);
+            return max;
+        });
     }
 
     private CreditLoan loanById(Long id) {

@@ -21,7 +21,8 @@ public class SubledgerEventHandler implements DomainEventHandler {
             // NS-SH08-002 / NS-SH07-005: cash from the reinsurer, and an approved write-off of a recovery.
             Events.RECOVERY_RECEIVED, Events.RECOVERY_WRITTEN_OFF,
             // NS-SH08-002: billed-basis receivables and liability-basis claims; seeded NOT_POSTED (cash basis).
-            Events.INVOICE_ISSUED, Events.RECEIPT_ALLOCATED, Events.CLAIM_APPROVED);
+            Events.INVOICE_ISSUED, Events.RECEIPT_ALLOCATED, Events.CLAIM_APPROVED,
+            Events.IFRS17_BEL_RECOGNISED, Events.IFRS17_RA_RECOGNISED, Events.IFRS17_CSM_RECOGNISED);
 
     private final Subledger subledger;
 

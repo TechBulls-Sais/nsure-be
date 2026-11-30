@@ -121,6 +121,12 @@ public final class UnderwritingRecords {
         /** The decision types the role may make, comma-separated; null is every type. */
         @Column(name = "decision_types", length = 200)
         String decisionTypes;
+        /** NS-IL02-004: the products the role may decide, comma-separated; null is every product. */
+        @Column(length = 500)
+        String products;
+        /** NS-IL02-004: the highest risk class the role may decide (STANDARD, RATED, HEAVILY_RATED); null is any. */
+        @Column(name = "max_risk_class", length = 20)
+        String maxRiskClass;
         @Column(name = "updated_by", length = 100)
         String updatedBy;
         @Column(name = "updated_at")
@@ -221,6 +227,9 @@ public final class UnderwritingRecords {
         /** The application's insured life (policy_life_cover id) the evidence is asked of, when known. */
         @Column(name = "life_id")
         Long lifeId;
+        /** NS-IL02-002: the benefit the evidence is asked for (e.g. Life cover, Critical illness); null is every benefit. */
+        @Column(length = 60)
+        String benefit;
         @Column(name = "reminder_count", nullable = false)
         int reminderCount;
         @Column(name = "last_reminded_at")
@@ -283,5 +292,11 @@ public final class UnderwritingRecords {
         BigDecimal sumAssured;
         @Column(name = "evidence_basis", length = 1000)
         String evidenceBasis;
+        /** NS-IL02-004: the risk class the decision put the case in. */
+        @Column(name = "risk_class", length = 20)
+        String riskClass;
+        /** NS-IL02-004: the approved override the decision used, when it was outside the decider's authority. */
+        @Column(name = "override_ref", length = 20)
+        String overrideRef;
     }
 }

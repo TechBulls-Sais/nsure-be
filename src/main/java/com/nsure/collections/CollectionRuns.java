@@ -90,6 +90,32 @@ public class CollectionRuns {
     @Transactional
     public CollectionsViews.MandateView addMandate(JsonNode body) {
         AppUser user = user("MANAGE_FINANCE");
+        if (paymentDetailVerification) {
+            // NS-SH01-005: replacing payment details is a sensitive change: it goes through a mandate change, proved by
+            // the policyholder with a one-time code and approved by someone else. A first mandate is set up directly.
+            String policyRef = required(body, "policyRef", 3, 20);
+            boolean hasActive = em.createQuery("select count(m) from CollectionMandate m where m.policyRef = :p"
+                    + " and m.status = 'ACTIVE'", Long.class).setParameter("p", policyRef).getSingleResult() > 0;
+            if (hasActive) {
+                throw new ConflictException("Policy " + policyRef + " already has an active mandate. Changing payment"
+                        + " details needs a verified, approved mandate change (POST /collections/mandate-changes).");
+            }
+        }
+        return view(createMandate(body, user.getUsername()));
+    }
+
+    /** NS-SH01-005: payment-detail changes need verification and a second approver ({@code true} by default). */
+    private boolean paymentDetailVerification = true;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void paymentDetailVerification(
+            @Value("${nsure.collections.payment-detail-verification:true}") boolean paymentDetailVerification) {
+        this.paymentDetailVerification = paymentDetailVerification;
+    }
+
+    /** Validates a mandate body and creates the mandate, replacing the policy's active one (kept as cancelled). */
+    @Transactional
+    public CollectionMandate createMandate(JsonNode body, String actor) {
         InsurancePolicy policy = policies.policy(required(body, "policyRef", 3, 20));
         if (Set.of(PolicyWorkflow.CANCELLED, PolicyWorkflow.LAPSED, PolicyWorkflow.TERMINATED, PolicyWorkflow.EXPIRED,
                 PolicyWorkflow.CLAIMED).contains(policy.getStatus())) {
@@ -125,8 +151,10 @@ public class CollectionRuns {
             throw new IllegalArgumentException("A debit order needs the debit day.");
         }
         String holder = optional(body, "accountHolder", 150);
-        CollectionMandate mandate = create(policy, channel, institution, account, holder, debitDay,
-                CollectionMandate.FROM_STAFF, user.getUsername());
+        return create(policy, channel, institution, account, holder, debitDay, CollectionMandate.FROM_STAFF, actor);
+    }
+
+    public CollectionsViews.MandateView mandateView(CollectionMandate mandate) {
         return view(mandate);
     }
 

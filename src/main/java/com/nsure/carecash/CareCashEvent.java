@@ -17,6 +17,9 @@ public class CareCashEvent {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     Long id;
+    @jakarta.persistence.Version
+    @Column(name = "row_version", nullable = false)
+    long rowVersion;
     @Column(name = "record_ref", nullable = false, length = 20)
     String ref;
     @Column(name = "policy_ref", nullable = false, length = 20)

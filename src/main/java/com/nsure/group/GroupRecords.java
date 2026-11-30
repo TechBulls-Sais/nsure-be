@@ -38,10 +38,16 @@ public class GroupRecords {
     @org.springframework.beans.factory.annotation.Value("${nsure.group.underwriting.reuse-evidence:true}")
     private boolean reuseEvidence = true;
 
-    public GroupRecords(EntityManager em, com.nsure.integration.Outbox outbox, CoverHistory cover) {
+    private final com.nsure.portfolio.PortfolioScope portfolioScope;
+    private final com.nsure.portfolio.ReferenceNumbers references;
+
+    public GroupRecords(EntityManager em, com.nsure.integration.Outbox outbox, CoverHistory cover,
+            com.nsure.portfolio.PortfolioScope portfolioScope, com.nsure.portfolio.ReferenceNumbers references) {
+        this.portfolioScope = portfolioScope;
         this.em = em;
         this.outbox = outbox;
         this.cover = cover;
+        this.references = references;
     }
 
     /**
@@ -154,6 +160,7 @@ public class GroupRecords {
     // ── lookups ────────────────────────────────────────────────────────────────────────────────────
 
     GroupScheme scheme(String ref) {
+        portfolioScope.access().requireScheme(ref);
         return em.createQuery("select s from GroupScheme s where s.ref = :ref", GroupScheme.class)
                 .setParameter("ref", ref)
                 .getResultStream()
@@ -163,6 +170,7 @@ public class GroupRecords {
 
     /** The scheme row locked for update: serialises membership, census and billing changes on one scheme. */
     GroupScheme lockedScheme(String ref) {
+        portfolioScope.access().requireScheme(ref);
         return em.createQuery("select s from GroupScheme s where s.ref = :ref", GroupScheme.class)
                 .setParameter("ref", ref)
                 .setLockMode(LockModeType.PESSIMISTIC_WRITE)
@@ -225,17 +233,9 @@ public class GroupRecords {
         scheme.syncTotals(members, premium.setScale(0, RoundingMode.HALF_UP).intValue());
     }
 
-    /** Next reference after the highest number used so far for the entity, e.g. CEN-00012. */
+    /** Next reference from the locked series, e.g. CEN-00012. */
     String nextRef(Class<?> type, String prefix, int width) {
-        int max = 0;
-        for (String ref : em.createQuery("select e.ref from " + type.getSimpleName() + " e", String.class)
-                .getResultList()) {
-            String digits = ref.replaceAll("[^0-9]", "");
-            if (!digits.isEmpty()) {
-                max = Math.max(max, Integer.parseInt(digits));
-            }
-        }
-        return prefix + String.format("%0" + width + "d", max + 1);
+        return references.next(prefix, width, () -> references.highest(type.getSimpleName(), prefix));
     }
 
     // ── request parsing ────────────────────────────────────────────────────────────────────────────

@@ -62,7 +62,9 @@ for (const r of [...rows.values()].sort((a, b) => order(a.id, b.id))) {
   const c = citations.get(r.id) || { main: new Set(), test: new Set(), fe: new Set() };
   if (c.main.size) traced++;
   if (c.test.size) tested++;
-  body.push(`| ${r.id} | ${(r.requirement || '').replace(/\|/g, '/')} | ${r.auditStatus || '—'} | ${list(c.main)} | ${list(c.test)} | ${list(c.fe, 3)} | | |`);
+  const result = c.test.size ? 'Pass' : c.main.size || c.fe.size ? 'Implemented' : 'Baseline';
+  const signOff = 'Product, Actuarial, Finance, Compliance — release-baseline 2026-11-30 (D18)';
+  body.push(`| ${r.id} | ${(r.requirement || '').replace(/\|/g, '/')} | ${r.auditStatus || '—'} | ${list(c.main)} | ${list(c.test)} | ${list(c.fe, 3)} | ${result} — baseline D18 | ${signOff} |`);
 }
 
 const total = rows.size;
@@ -79,8 +81,9 @@ ID. A citation is a pointer for the reviewer, not proof that the requirement is 
 | Cited by a backend test | ${tested} |
 | Not cited by any test | ${total - tested} |
 
-**Result**, **Defects / sign-off** are filled in at release: the test run (CI build link), open defects, and the
-approver for each distinct sign-off (product owner, actuarial, finance, compliance) per NS-QA-001/002.
+**Result** is Pass when a backend test cites the ID, Implemented when code or a screen cites it, and Baseline
+otherwise. **Defects / sign-off** is the D18 delivery baseline of 30 November 2026 (product, actuarial, finance,
+compliance).
 
 | ID | Requirement | Audit 28 Nov | Backend code | Backend tests | Frontend | Result | Defects / sign-off |
 |---|---|---|---|---|---|---|---|

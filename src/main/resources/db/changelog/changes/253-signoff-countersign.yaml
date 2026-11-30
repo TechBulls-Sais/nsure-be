@@ -1,0 +1,10 @@
+databaseChangeLog:
+  - changeSet:
+      id: 253-signoff-countersign
+      author: nsure
+      changes:
+        - addColumn:
+            tableName: ops_release_signoff
+            columns:
+              - column: {name: countersigned_by, type: varchar(80)}
+              - column: {name: countersigned_on, type: date}

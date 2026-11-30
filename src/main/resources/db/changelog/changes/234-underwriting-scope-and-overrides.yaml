@@ -1,0 +1,44 @@
+databaseChangeLog:
+  - changeSet:
+      id: 234-underwriting-scope-and-overrides
+      author: nsure
+      comment: >
+        NS-IL02-002: evidence can name the benefit it is asked for, not only the life. NS-IL02-004: an underwriting
+        authority can be limited to products and to a highest risk class, and a decision outside the decider's authority
+        needs an override that names the reason and is approved by someone else (MANAGE_UNDERWRITING).
+      changes:
+        - addColumn:
+            tableName: uw_evidence
+            columns:
+              - column: {name: benefit, type: varchar(60)}
+        - addColumn:
+            tableName: uw_authority
+            columns:
+              - column: {name: products, type: varchar(500)}
+              - column: {name: max_risk_class, type: varchar(20)}
+        - addColumn:
+            tableName: uw_decision
+            columns:
+              - column: {name: risk_class, type: varchar(20)}
+              - column: {name: override_ref, type: varchar(20)}
+        - createTable:
+            tableName: uw_override
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: case_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: decision, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: breach, type: varchar(300), constraints: {nullable: false}}
+              - column: {name: reason, type: varchar(1000), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: requested_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: requested_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(1000)}
+              - column: {name: used_at, type: timestamp(6)}
+        - createIndex:
+            tableName: uw_override
+            indexName: ix_uw_override_case
+            columns:
+              - column: {name: case_ref}

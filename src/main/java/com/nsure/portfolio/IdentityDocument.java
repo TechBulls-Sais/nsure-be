@@ -20,6 +20,10 @@ public class IdentityDocument {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @jakarta.persistence.Version
+    @Column(name = "row_version", nullable = false)
+    private long rowVersion;
+
     @Column(name = "customer_ref", nullable = false, length = 20)
     private String customerRef;
 

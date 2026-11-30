@@ -1,0 +1,101 @@
+databaseChangeLog:
+  - changeSet:
+      id: 246-investments-and-endowment
+      author: nsure
+      comment: >
+        FR-226..235 investment (unit-linked) administration: funds, approved unit prices, policy allocations and unit
+        transactions. FR-012 Endowment: a savings product with a maturity benefit, surrender and paid-up values,
+        administered by the existing contractual-benefit engine. All values are demo defaults pending D01-D18.
+      changes:
+        - createTable:
+            tableName: inv_fund
+            columns:
+              - column: {name: code, type: varchar(20), constraints: {primaryKey: true, nullable: false}}
+              - column: {name: name, type: varchar(120), constraints: {nullable: false}}
+              - column: {name: risk_class, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: allocation_charge_percent, type: "decimal(7,2)", constraints: {nullable: false}}
+              - column: {name: management_fee_percent, type: "decimal(7,2)", constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100)}
+              - column: {name: updated_at, type: timestamp(6)}
+        - createTable:
+            tableName: inv_unit_price
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: fund_code, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: price_date, type: date, constraints: {nullable: false}}
+              - column: {name: bid, type: "decimal(19,6)", constraints: {nullable: false}}
+              - column: {name: offer, type: "decimal(19,6)", constraints: {nullable: false}}
+              - column: {name: source, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: proposed_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: proposed_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: approved_by, type: varchar(100)}
+              - column: {name: approved_at, type: timestamp(6)}
+        - createTable:
+            tableName: inv_allocation
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: fund_code, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: percent, type: "decimal(7,2)", constraints: {nullable: false}}
+              - column: {name: instructed_by, type: varchar(150)}
+              - column: {name: updated_by, type: varchar(100)}
+              - column: {name: updated_at, type: timestamp(6)}
+        - createTable:
+            tableName: inv_transaction
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: fund_code, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: txn_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: units, type: "decimal(19,4)", constraints: {nullable: false}}
+              - column: {name: unit_price, type: "decimal(19,6)", constraints: {nullable: false}}
+              - column: {name: amount, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: trade_date, type: date, constraints: {nullable: false}}
+              - column: {name: source_ref, type: varchar(80)}
+              - column: {name: created_by, type: varchar(100)}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: inv_transaction
+            indexName: ix_inv_transaction_policy
+            columns:
+              - column: {name: policy_ref}
+        - sql:
+            sql: |
+              INSERT INTO inv_fund (code, name, risk_class, allocation_charge_percent, management_fee_percent, status, updated_by, updated_at) VALUES
+                ('MONEY', 'Nsure Money Market Fund (demo)', 'LOW', 0.00, 0.50, 'OPEN', 'system', CURRENT_TIMESTAMP),
+                ('BALANCED', 'Nsure Balanced Fund (demo)', 'MEDIUM', 2.00, 1.25, 'OPEN', 'system', CURRENT_TIMESTAMP),
+                ('EQUITY', 'Nsure Equity Fund (demo)', 'HIGH', 3.00, 1.75, 'OPEN', 'system', CURRENT_TIMESTAMP);
+              INSERT INTO inv_unit_price (fund_code, price_date, bid, offer, source, status, proposed_by, proposed_at, approved_by, approved_at) VALUES
+                ('MONEY', DATE '2026-01-01', 1.000000, 1.000000, 'MOCK_FEED', 'APPROVED', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP),
+                ('BALANCED', DATE '2026-01-01', 1.000000, 1.050000, 'MOCK_FEED', 'APPROVED', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP),
+                ('EQUITY', DATE '2026-01-01', 1.000000, 1.050000, 'MOCK_FEED', 'APPROVED', 'system', CURRENT_TIMESTAMP, 'system', CURRENT_TIMESTAMP);
+              INSERT INTO ins_product (name, icon, color, description, cover, premium, live_count, display_order,
+                                       product_type, waiting_period_days, grace_period_days, summary, tagline)
+              SELECT 'Endowment Plan', 'PiggyBank', 'blue',
+                     'Savings with life cover: a guaranteed sum at the end of the term, paid earlier on death.',
+                     'P 50,000 – P 200,000', 'From P 450.00', 0, 20, 'Endowment', 0, 30,
+                     'Save for a goal with life cover until it is reached (FR-012, demo terms).',
+                     'Save with the security of cover'
+              WHERE NOT EXISTS (SELECT 1 FROM ins_product WHERE name = 'Endowment Plan');
+              INSERT INTO ins_cover_tier (product_id, name, cover_amount, premium, premium_frequency, popular, benefits, display_order, active)
+              SELECT p.id, t.name, t.cover, t.premium, 'Monthly', t.popular, t.benefits, t.display_order, TRUE
+              FROM ins_product p
+              JOIN (
+                SELECT '10-year 50k' AS name, 50000 AS cover, 450 AS premium, FALSE AS popular, 'Maturity value P 50,000 after 10 years · death benefit P 50,000' AS benefits, 1 AS display_order UNION ALL
+                SELECT '10-year 100k', 100000, 890, TRUE, 'Maturity value P 100,000 after 10 years · death benefit P 100,000', 2 UNION ALL
+                SELECT '15-year 200k', 200000, 1150, FALSE, 'Maturity value P 200,000 after 15 years · death benefit P 200,000', 3
+              ) t ON 1 = 1
+              WHERE p.name = 'Endowment Plan'
+                AND NOT EXISTS (SELECT 1 FROM ins_cover_tier x WHERE x.product_id = p.id AND x.name = t.name);
+              INSERT INTO ins_product_version (product_name, version_no, effective_from, waiting_period_days,
+              grace_period_days, max_beneficiaries, wording_ref, change_reason, proposed_by, recorded_at,
+              approval_status, approved_by, approved_at)
+              SELECT 'Endowment Plan', 1, DATE '2026-01-01', 0, 30, 4, 'Endowment wording v1.0 (demo)', 'FR-012 Endowment launch (demo terms)', 'system',
+                     CURRENT_TIMESTAMP, 'APPROVED', 'system', CURRENT_TIMESTAMP
+              WHERE NOT EXISTS (SELECT 1 FROM ins_product_version WHERE product_name = 'Endowment Plan');
+              INSERT INTO prod_benefit_rule (product, benefit_type, interval_months, premium_multiple, percent, min_months, term_years, description, active, updated_by, updated_at) VALUES
+                ('Endowment Plan', 'MATURITY', NULL, NULL, NULL, NULL, 10, 'Demo default: the sum assured is paid when the 10-year term ends', TRUE, 'system', CURRENT_TIMESTAMP),
+                ('Endowment Plan', 'SURRENDER', NULL, NULL, 80.00, 24, NULL, 'Demo default: 80% of premiums paid after 2 years in force', TRUE, 'system', CURRENT_TIMESTAMP),
+                ('Endowment Plan', 'PAID_UP', NULL, NULL, NULL, 36, 10, 'Demo default: paid-up after 3 years, sum assured reduced pro rata over the 10-year term', TRUE, 'system', CURRENT_TIMESTAMP);

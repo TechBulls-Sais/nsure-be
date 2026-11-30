@@ -1,0 +1,49 @@
+databaseChangeLog:
+  - changeSet:
+      id: 235-servicing-corrections-and-rule-approval
+      author: nsure
+      comment: >
+        NS-IL03-006: an erroneous applied endorsement or a benefit paid in error is reversed by an approved corrective
+        event (requested by one person, approved by another), which restores the policy, reverses the billing and
+        posts a reversing subledger entry; the original record and its documents are kept. NS-IL03-005: contractual
+        benefit rule changes are approved by a second person before they take effect.
+      changes:
+        - createTable:
+            tableName: srv_correction
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: target_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: target_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: reason, type: varchar(1000), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: effect, type: varchar(1000)}
+              - column: {name: requested_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: requested_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(1000)}
+        - createIndex:
+            tableName: srv_correction
+            indexName: ix_srv_correction_target
+            columns:
+              - column: {name: target_type}
+              - column: {name: target_ref}
+        - createTable:
+            tableName: srv_benefit_rule_change
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: product, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: benefit_type, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: payload, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: requested_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: requested_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: decided_by, type: varchar(100)}
+              - column: {name: decided_at, type: timestamp(6)}
+              - column: {name: decision_note, type: varchar(1000)}
+        - sql:
+            sql: |
+              UPDATE prod_benefit_rule SET term_years = 15 WHERE benefit_type = 'PAID_UP' AND term_years IS NULL;

@@ -419,6 +419,10 @@ public class WorkQueueService {
                 continue;
             }
             for (Map<String, Object> r : jdbc.query(source.sql(), ROW)) {
+                // NS-SH10-001: the definition's entry criteria decide which items belong in this workflow's queue.
+                if (!WorkflowRules.meets(d.get("entryCriteria"), r)) {
+                    continue;
+                }
                 String ref = String.valueOf(r.get("ref"));
                 String key = source.workflow() + ":" + ref;
                 LocalDateTime opened = (LocalDateTime) r.get("opened");
@@ -452,6 +456,11 @@ public class WorkQueueService {
                 view.put("nextAction", source.nextAction().apply(r));
                 view.put("approval", APPROVALS.contains(source.workflow()));
                 view.put("steps", d.get("steps"));
+                // NS-SH10-001/003: who may act (roles), up to what amount, and the evidence the step needs.
+                view.put("roles", d.get("roles"));
+                view.put("authorityLimit", d.get("authorityLimit"));
+                view.put("requiredEvidence", WorkflowRules.list(d.get("requiredEvidence")));
+                view.put("amount", r.get("amount"));
                 items.add(new Item(key, source.workflow(), ref, source, source.actors().apply(r),
                         (String) r.get("maker"), view));
             }
@@ -489,8 +498,18 @@ public class WorkQueueService {
     }
 
     /** Holds a code the module's own action checks for this step, and did not make the change it approves. */
-    private static boolean canAct(AppUser user, Item item) {
+    private boolean canAct(AppUser user, Item item) {
         if (item.maker() != null && item.maker().equalsIgnoreCase(user.getUsername())) {
+            return false;
+        }
+        // NS-SH10-001: the definition's roles, when named, limit who may act on the step.
+        if (!WorkflowRules.inRoles(user, item.view().get("roles"))) {
+            return false;
+        }
+        // NS-SH10-003: amount authority for any workflow: above the step's limit, only a role whose own authority
+        // (wf_authority) covers the amount may act; the item escalates to them.
+        if (!WorkflowRules.withinAuthority(jdbc, user, item.workflow(), item.view().get("amount"),
+                item.view().get("authorityLimit"))) {
             return false;
         }
         for (String code : item.actors()) {

@@ -1,0 +1,76 @@
+databaseChangeLog:
+  - changeSet:
+      id: 236-insured-parties-and-dependant-rules
+      author: nsure
+      comment: >
+        NS-IL04-001: every insured life is a party record of its own (identity, date of birth and its evidence), and
+        each cover row names that party, so a person removed and added again is recognised by who they are, not by
+        name and date of birth. The main insured's party is the policyholder's customer record. NS-IL04-005: the
+        student, disabled-child, stillbirth and extended-family rules exist only where a product supplies them, with
+        the age limit, the evidence they need and the share of cover they give; a life continued under such a rule
+        records the extension until its end date.
+      changes:
+        - createTable:
+            tableName: ins_insured_party
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: party_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: full_name, type: varchar(150), constraints: {nullable: false}}
+              - column: {name: date_of_birth, type: date}
+              - column: {name: identity_type, type: varchar(20)}
+              - column: {name: identity_number, type: varchar(40)}
+              - column: {name: dob_evidence, type: varchar(150)}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: ins_insured_party
+            indexName: ix_ins_insured_party_identity
+            columns:
+              - column: {name: identity_number}
+        - addColumn:
+            tableName: ins_policy_life_cover
+            columns:
+              - column: {name: party_ref, type: varchar(20)}
+        - createTable:
+            tableName: prod_dependant_rule
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: product, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: rule_type, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: max_age, type: int}
+              - column: {name: cover_percent, type: "decimal(7,2)"}
+              - column: {name: evidence, type: varchar(300)}
+              - column: {name: relationships, type: varchar(300)}
+              - column: {name: description, type: varchar(500), constraints: {nullable: false}}
+              - column: {name: active, type: boolean, constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100)}
+              - column: {name: updated_at, type: timestamp(6)}
+        - addUniqueConstraint:
+            tableName: prod_dependant_rule
+            columnNames: product, rule_type
+            constraintName: uk_prod_dependant_rule
+        - createTable:
+            tableName: pol_life_extension
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: policy_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: life_id, type: bigint, constraints: {nullable: false}}
+              - column: {name: rule_type, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: valid_until, type: date, constraints: {nullable: false}}
+              - column: {name: evidence, type: varchar(300), constraints: {nullable: false}}
+              - column: {name: recorded_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - sql:
+            sql: |
+              INSERT INTO prod_dependant_rule (product, rule_type, max_age, cover_percent, evidence, relationships, description, active, updated_by, updated_at)
+              SELECT 'Family Funeral', 'STUDENT', 25, NULL, 'Proof of full-time study for the current year', NULL, 'Demo default: a child in full-time study stays covered to 25', TRUE, 'system', CURRENT_TIMESTAMP
+              WHERE EXISTS (SELECT 1 FROM ins_product WHERE name = 'Family Funeral');
+              INSERT INTO prod_dependant_rule (product, rule_type, max_age, cover_percent, evidence, relationships, description, active, updated_by, updated_at)
+              SELECT 'Family Funeral', 'DISABLED_CHILD', NULL, NULL, 'Medical report confirming permanent disability and dependency', NULL, 'Demo default: a permanently disabled dependent child stays covered without an age limit', TRUE, 'system', CURRENT_TIMESTAMP
+              WHERE EXISTS (SELECT 1 FROM ins_product WHERE name = 'Family Funeral');
+              INSERT INTO prod_dependant_rule (product, rule_type, max_age, cover_percent, evidence, relationships, description, active, updated_by, updated_at)
+              SELECT 'Family Funeral', 'STILLBIRTH', NULL, 50.00, 'Medical certificate of stillbirth after 26 weeks', NULL, 'Demo default: a stillbirth is covered at 50% of the child cover', TRUE, 'system', CURRENT_TIMESTAMP
+              WHERE EXISTS (SELECT 1 FROM ins_product WHERE name = 'Family Funeral');
+              INSERT INTO prod_dependant_rule (product, rule_type, max_age, cover_percent, evidence, relationships, description, active, updated_by, updated_at)
+              SELECT 'Family Funeral', 'EXTENDED_FAMILY', 75, NULL, NULL, 'Parents,Parents-In-Laws,Grand Parents,Sibling', 'Demo default: parents, in-laws, siblings and grandparents up to 75', TRUE, 'system', CURRENT_TIMESTAMP
+              WHERE EXISTS (SELECT 1 FROM ins_product WHERE name = 'Family Funeral');

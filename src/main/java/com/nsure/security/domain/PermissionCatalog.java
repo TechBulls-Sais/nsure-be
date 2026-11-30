@@ -145,6 +145,10 @@ public enum PermissionCatalog {
     MANAGE_PRIVACY_REQUEST(null),
     DECIDE_PRIVACY_REQUEST(null),
     MANAGE_FRAUD_REFERRAL(null),
+    // NS-SH02-003: the mandatory per-function sign-offs a product release needs before activation.
+    SIGN_OFF_FINANCE(null),
+    SIGN_OFF_LEGAL(null),
+    SIGN_OFF_COMMERCIAL(null),
     // NS-DAT-001 / NS-MIG-001: staged legacy loads and external identifier mapping.
     MIGRATE_DATA(null),
     READ_INTEGRATION(null),

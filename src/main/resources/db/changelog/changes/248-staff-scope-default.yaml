@@ -1,0 +1,16 @@
+databaseChangeLog:
+  - changeSet:
+      id: 248-staff-scope-default
+      author: nsure
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO sec_staff_scope (username, scope_kind, scope_ref, recorded_by, recorded_at)
+              SELECT u.username, 'ALL', 'ALL', 'system', CURRENT_TIMESTAMP
+              FROM app_user u
+              WHERE EXISTS (
+                  SELECT 1 FROM app_user_role ur
+                  JOIN app_role r ON r.id = ur.role_id
+                  WHERE ur.user_id = u.id AND r.desk_access = TRUE)
+              AND NOT EXISTS (
+                  SELECT 1 FROM sec_staff_scope s WHERE LOWER(s.username) = LOWER(u.username));

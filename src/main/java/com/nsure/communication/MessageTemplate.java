@@ -56,6 +56,18 @@ public class MessageTemplate {
     @Column(nullable = false, length = 2000)
     private String body;
 
+    /** NS-SH09B-002: the template's language (ISO 639-1, e.g. en, tn); en when not given. */
+    @Column(name = "template_language", length = 10)
+    private String language;
+
+    public String getLanguage() {
+        return language == null || language.isBlank() ? "en" : language;
+    }
+
+    public void setLanguage(String language) {
+        this.language = language;
+    }
+
     @Column(nullable = false, length = 20)
     private String status;
 

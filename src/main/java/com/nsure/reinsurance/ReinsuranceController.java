@@ -15,9 +15,18 @@ import org.springframework.web.bind.annotation.RestController;
 public class ReinsuranceController {
 
     private final ReinsuranceService reinsurance;
+    private final MemberCessions memberCessions;
 
-    public ReinsuranceController(ReinsuranceService reinsurance) {
+    public ReinsuranceController(ReinsuranceService reinsurance, MemberCessions memberCessions) {
         this.reinsurance = reinsurance;
+        this.memberCessions = memberCessions;
+    }
+
+    /** NS-SH07-003: cessions kept per member and benefit. */
+    @GetMapping("/member-cessions")
+    public java.util.List<java.util.Map<String, Object>> memberCessions(
+            @RequestParam(required = false) String schemeRef) {
+        return memberCessions.list(schemeRef);
     }
 
     @GetMapping("/treaties")

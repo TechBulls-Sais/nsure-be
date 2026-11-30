@@ -1,0 +1,27 @@
+databaseChangeLog:
+  - changeSet:
+      id: 237-group-claim-rehabilitation
+      author: nsure
+      comment: >
+        NS-GL02-004: rehabilitation and review requirements on disability and income-protection claims, each with a
+        due date and an outcome; a blocking requirement holds the claim's approval while it is open.
+      changes:
+        - createTable:
+            tableName: grp_claim_rehab
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: claim_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: requirement, type: varchar(300), constraints: {nullable: false}}
+              - column: {name: due_date, type: date, constraints: {nullable: false}}
+              - column: {name: blocking, type: boolean, constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: note, type: varchar(500)}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: closed_by, type: varchar(100)}
+              - column: {name: closed_at, type: timestamp(6)}
+        - createIndex:
+            tableName: grp_claim_rehab
+            indexName: ix_grp_claim_rehab_claim
+            columns:
+              - column: {name: claim_ref}

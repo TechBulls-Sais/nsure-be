@@ -26,6 +26,7 @@ import java.time.LocalDateTime;
 import java.time.Period;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -153,12 +154,13 @@ public class CareCashService {
         List<Life> insured = lives(p);
         List<Counters> lives = new ArrayList<>();
         for (Life life : insured) {
-            int opening = opening(p.getRef(), life.key(), false);
-            lives.add(new Counters(life.name(), consumedInYear(events, p, life.key(), today, rules)
-                    + opening(p.getRef(), life.key(), true), consumed(events, p, life.key()) + opening,
-                    (int) events.stream().filter(e -> live(e) && life.key().equals(key(p, e))
+            List<CareCashEvent> forPerson = personEvents(p, life.key());
+            int opening = openingPerson(p, life.key(), false);
+            lives.add(new Counters(life.name(), consumedInYear(forPerson, p, life.key(), today, rules)
+                    + openingPerson(p, life.key(), true), consumed(forPerson, p, life.key()) + opening,
+                    (int) forPerson.stream().filter(e -> live(e) && samePerson(p, life.key(), e)
                             && "MATERNITY".equals(e.eventType) && e.amount.signum() > 0).count(),
-                    life.key(), reserved(events, p, life.key()), opening));
+                    life.key(), reserved(forPerson, p, life.key()), opening));
         }
         Map<String, Object> shown = new LinkedHashMap<>();
         rules.rules().fields().forEachRemaining(f -> shown.put(f.getKey(), f.getValue().isNumber()
@@ -621,9 +623,10 @@ public class CareCashService {
             trace.add("Not payable: the policy was not in cover on " + admit + " (" + claims.policyStateOn(p, admit) + ").");
             return finish(e, trace);
         }
-        List<CareCashEvent> earlier = events(p.getRef());
+        List<CareCashEvent> earlier = personEvents(p, life.key());
+        List<CareCashEvent> onPolicy = events(p.getRef());
         CareCashEvent death = earlier.stream().filter(x -> live(x) && "ACCIDENTAL_DEATH".equals(x.eventType)
-                        && x.amount.signum() > 0 && life.key().equals(key(p, x)) && consuming(x)
+                        && x.amount.signum() > 0 && samePerson(p, life.key(), x) && consuming(x)
                         && x.admitDate.isBefore(admit))
                 .findFirst().orElse(null);
         if (death != null) {
@@ -673,7 +676,7 @@ public class CareCashService {
         if ("ACCIDENTAL_DEATH".equals(type)) {
             BigDecimal minimum = BigDecimal.valueOf(r.i("accidentalDeathMinDaily"));
             boolean already = earlier.stream().anyMatch(x -> live(x) && "ACCIDENTAL_DEATH".equals(x.eventType)
-                    && x.amount.signum() > 0 && life.key().equals(key(p, x)));
+                    && x.amount.signum() > 0 && samePerson(p, life.key(), x));
             if (!"ACCIDENT".equals(cause)) {
                 trace.add("Not payable: the accidental death benefit needs an accidental cause.");
             } else if (daily.compareTo(minimum) < 0) {
@@ -689,8 +692,8 @@ public class CareCashService {
                     // equivalent days, and pays only what those limits still allow.
                     int days = e.amount.divide(daily, 0, java.math.RoundingMode.CEILING).intValue();
                     int lifeLeft = r.i("lifetimeDayLimit") - consumed(earlier, p, life.key())
-                            - reserved(earlier, p, life.key()) - opening(p.getRef(), life.key(), false);
-                    int policyLeft = r.i("policyDayLimit") - consumed(earlier, p, null) - reserved(earlier, p, null)
+                            - reserved(earlier, p, life.key()) - openingPerson(p, life.key(), false);
+                    int policyLeft = r.i("policyDayLimit") - consumed(onPolicy, p, null) - reserved(onPolicy, p, null)
                             - openingPolicy(p.getRef());
                     int allowed = Math.max(0, Math.min(days, Math.min(lifeLeft, policyLeft)));
                     if (allowed == 0) {
@@ -714,7 +717,7 @@ public class CareCashService {
             return finish(e, trace);
         }
         // Same-day overlaps: maternity and an admission or day case for the same life and day are one stay.
-        CareCashEvent overlap = earlier.stream().filter(x -> live(x) && life.key().equals(key(p, x))
+        CareCashEvent overlap = earlier.stream().filter(x -> live(x) && samePerson(p, life.key(), x)
                         && overlaps(x, admit, discharge)
                         && ("MATERNITY".equals(type) != "MATERNITY".equals(x.eventType)
                                 || ("DAY_CASE".equals(type) && "ADMISSION".equals(x.eventType))))
@@ -726,7 +729,7 @@ public class CareCashService {
         }
         if ("MATERNITY".equals(type)) {
             long had = earlier.stream().filter(x -> live(x) && "MATERNITY".equals(x.eventType)
-                    && life.key().equals(key(p, x)) && x.amount.signum() > 0).count();
+                    && samePerson(p, life.key(), x) && x.amount.signum() > 0).count();
             if (had >= r.i("maternityMaxClaims")) {
                 trace.add("Not payable: " + life.name() + " has already had " + r.i("maternityMaxClaims")
                         + " maternity claims.");
@@ -746,13 +749,13 @@ public class CareCashService {
         // Opening (migrated) days of the current year count in the policy year that contains today.
         int remainingYear = r.i("yearDayLimit") - consumedInYear(earlier, p, life.key(), admit, r)
                 - reservedInYear(earlier, p, life.key(), admit, r) - (inCurrentYear(p, admit, r)
-                ? opening(p.getRef(), life.key(), true) : 0);
+                ? openingPerson(p, life.key(), true) : 0);
         int remainingNextYear = r.i("yearDayLimit") - consumedInYear(earlier, p, life.key(), nextYear, r)
                 - reservedInYear(earlier, p, life.key(), nextYear, r) - (inCurrentYear(p, nextYear, r)
-                ? opening(p.getRef(), life.key(), true) : 0);
+                ? openingPerson(p, life.key(), true) : 0);
         int remainingLife = r.i("lifetimeDayLimit") - consumed(earlier, p, life.key()) - reserved(earlier, p, life.key())
-                - opening(p.getRef(), life.key(), false);
-        int remainingPolicy = r.i("policyDayLimit") - consumed(earlier, p, null) - reserved(earlier, p, null)
+                - openingPerson(p, life.key(), false);
+        int remainingPolicy = r.i("policyDayLimit") - consumed(onPolicy, p, null) - reserved(onPolicy, p, null)
                 - openingPolicy(p.getRef());
         if ("DAY_CASE".equals(type)) {
             e.stayDays = 1;
@@ -785,7 +788,7 @@ public class CareCashService {
                 + " (admission day counted, discharge day not).");
         // A readmission soon after a discharge for the same life is the same event for the per-event limits.
         CareCashEvent linked = earlier.stream().filter(x -> live(x) && "ADMISSION".equals(x.eventType)
-                        && life.key().equals(key(p, x)) && x.dischargeDate != null && !x.dischargeDate.isAfter(admit)
+                        && samePerson(p, life.key(), x) && x.dischargeDate != null && !x.dischargeDate.isAfter(admit)
                         && ChronoUnit.DAYS.between(x.dischargeDate, admit) <= r.i("readmissionDays"))
                 .findFirst().orElse(null);
         int eventRemaining = r.i("eventDayLimit");
@@ -899,13 +902,13 @@ public class CareCashService {
     }
 
     private int consumed(List<CareCashEvent> events, InsurancePolicy p, String lifeKey) {
-        return events.stream().filter(CareCashService::consuming).filter(e -> lifeKey == null
-                || lifeKey.equals(key(p, e))).mapToInt(e -> e.paidDays).sum();
+        return events.stream().filter(CareCashService::consuming).filter(e -> samePerson(p, lifeKey, e))
+                .mapToInt(e -> e.paidDays).sum();
     }
 
     private int reserved(List<CareCashEvent> events, InsurancePolicy p, String lifeKey) {
-        return events.stream().filter(e -> ASSESSED.equals(e.status)).filter(e -> lifeKey == null
-                || lifeKey.equals(key(p, e))).mapToInt(e -> e.paidDays).sum();
+        return events.stream().filter(e -> ASSESSED.equals(e.status)).filter(e -> samePerson(p, lifeKey, e))
+                .mapToInt(e -> e.paidDays).sum();
     }
 
     private int consumedInYear(List<CareCashEvent> events, InsurancePolicy p, String lifeKey, LocalDate day,
@@ -925,7 +928,7 @@ public class CareCashService {
         LocalDate to = from.plusYears(1);
         int days = 0;
         for (CareCashEvent e : events) {
-            if (lifeKey != null && !lifeKey.equals(key(p, e))) {
+            if (!samePerson(p, lifeKey, e)) {
                 continue;
             }
             if (!e.admitDate.isBefore(from) && e.admitDate.isBefore(to)) {
@@ -993,18 +996,74 @@ public class CareCashService {
             if (l.getRelationship() != null && l.getRelationship().isSelfRelationship()) {
                 continue;
             }
-            lives.add(new Life("LIFE-" + l.getId(), l.getFullName(), l.getDateOfBirth(),
+            lives.add(new Life(l.getPartyRef() == null || l.getPartyRef().isBlank() ? "LIFE-" + l.getId()
+                    : "PERSON-" + l.getPartyRef(), l.getFullName(), l.getDateOfBirth(),
                     l.getWaitingPeriodStart() != null ? l.getWaitingPeriodStart() : l.getEffectiveFrom(),
                     l.getLifeStatus(), l.getLifeType() != null && l.getLifeType().toLowerCase(Locale.ROOT).contains("child")));
         }
         return lives;
     }
 
+    /** The person, not the cover row. A new enrolment of the same customer keeps the same day counter. */
     private String principalKey(InsurancePolicy p) {
-        return em.createQuery("select l.id from PolicyLifeCover l where l.policy = :p and"
-                        + " l.relationship.selfRelationship = true order by l.id", Long.class)
-                .setParameter("p", p).setMaxResults(1).getResultStream().findFirst()
-                .map(id -> "LIFE-" + id).orElse("PRINCIPAL");
+        String customer = p.getCustomerRef();
+        if (customer != null && !customer.isBlank()) {
+            return "PERSON-" + customer;
+        }
+        return "PRINCIPAL";
+    }
+
+    private Set<String> aliases(InsurancePolicy p, String lifeKey) {
+        Set<String> keys = new HashSet<>();
+        if (lifeKey != null) {
+            keys.add(lifeKey);
+        }
+        String customer = p.getCustomerRef();
+        if (lifeKey != null && customer != null && lifeKey.equals("PERSON-" + customer)) {
+            keys.add("PRINCIPAL");
+            em.createQuery("select l.id from PolicyLifeCover l where l.policy.customerRef = :c and"
+                            + " l.relationship.selfRelationship = true", Long.class)
+                    .setParameter("c", customer).getResultList()
+                    .forEach(id -> keys.add("LIFE-" + id));
+        }
+        return keys;
+    }
+
+    private boolean samePerson(InsurancePolicy p, String lifeKey, CareCashEvent e) {
+        if (lifeKey == null) {
+            return true;
+        }
+        return aliases(p, lifeKey).contains(key(p, e));
+    }
+
+    private List<String> careCashRefs(InsurancePolicy p) {
+        if (p.getCustomerRef() == null || p.getCustomerRef().isBlank()) {
+            return List.of(p.getRef());
+        }
+        List<String> refs = em.createQuery("select pol.ref from InsurancePolicy pol where pol.customerRef = :c"
+                        + " and pol.product = :product", String.class)
+                .setParameter("c", p.getCustomerRef()).setParameter("product", PRODUCT).getResultList();
+        return refs.isEmpty() ? List.of(p.getRef()) : refs;
+    }
+
+    /** Events for this person on every Care Cash policy they hold, including a cover row from before this key. */
+    private List<CareCashEvent> personEvents(InsurancePolicy p, String lifeKey) {
+        List<String> refs = careCashRefs(p);
+        return em.createQuery("select e from CareCashEvent e where e.policyRef in :refs order by e.id desc",
+                        CareCashEvent.class).setParameter("refs", refs).getResultList().stream()
+                .filter(e -> samePerson(p, lifeKey, e)).toList();
+    }
+
+    private int openingPerson(InsurancePolicy p, String lifeKey, boolean yearOnly) {
+        Set<String> keys = aliases(p, lifeKey);
+        List<String> refs = careCashRefs(p);
+        if (keys.isEmpty()) {
+            return 0;
+        }
+        Long n = em.createQuery("select coalesce(sum(" + (yearOnly ? "o.yearDays" : "o.lifetimeDays") + "), 0) from"
+                        + " CareCashOpeningDays o where o.policyRef in :refs and o.lifeKey in :keys", Long.class)
+                .setParameter("refs", refs).setParameter("keys", keys).getSingleResult();
+        return n == null ? 0 : n.intValue();
     }
 
     /** The insured life named (the main insured when none is named); anyone else is refused (section 07). */

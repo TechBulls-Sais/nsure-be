@@ -213,6 +213,13 @@ public final class Events {
     /** inboundId, channel, status (LINKED or TRIAGE), customerRef, caseRef. Never the sender or the text. */
     public static final String INBOUND_MESSAGE_RECEIVED = "InboundMessageReceived";
 
+    /** extractRef, amount. Best estimate of fulfilment cash flows from the labelled IFRS 17 formula. */
+    public static final String IFRS17_BEL_RECOGNISED = "Ifrs17BelRecognised";
+    /** extractRef, amount. Risk adjustment from the labelled IFRS 17 formula. */
+    public static final String IFRS17_RA_RECOGNISED = "Ifrs17RiskAdjustmentRecognised";
+    /** extractRef, amount. Contractual service margin from the labelled IFRS 17 formula. */
+    public static final String IFRS17_CSM_RECOGNISED = "Ifrs17CsmRecognised";
+
     private Events() {
     }
 }

@@ -33,6 +33,13 @@ public class GroupController {
 
     // ── renewal (GL05, NS-GL05-005/006, AT-GL05-03) ───────────────────────────────────────────────
 
+    private GroupRehabilitation rehabilitation;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void rehabilitationService(GroupRehabilitation rehabilitation) {
+        this.rehabilitation = rehabilitation;
+    }
+
     private SchemeRenewalService renewals;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -157,9 +164,35 @@ public class GroupController {
         return schemes.decideCategoryAmendment(ref, id, "approve".equals(verdict), body);
     }
 
+    /**
+     * NS-NFR-002: with {@code async=true} a large census is validated in the background: 202 at once with the
+     * operation whose status (and, when done, the batch) is at {@code Location}.
+     */
     @PostMapping("/schemes/{ref}/census-batches")
-    public GroupViews.CensusBatchView uploadCensus(@PathVariable String ref, @RequestBody JsonNode body) {
-        return census.upload(ref, body);
+    public org.springframework.http.ResponseEntity<?> uploadCensus(@PathVariable String ref, @RequestBody JsonNode body,
+            @org.springframework.web.bind.annotation.RequestParam(name = "async", defaultValue = "false") boolean async) {
+        if (!async) {
+            return org.springframework.http.ResponseEntity.ok(census.upload(ref, body));
+        }
+        com.nsure.security.domain.AppUser user = security.authenticatedUser();
+        user.validateHasPermissionTo("PROCESS_CENSUS");
+        com.nsure.integration.Operations.OperationView operation = operations.submit("CENSUS_UPLOAD", "PROCESS_CENSUS",
+                user, () -> {
+                    GroupViews.CensusBatchView batch = census.uploadAs(ref, body, user);
+                    return new com.nsure.integration.Operations.Outcome(batch.ref(), batch);
+                });
+        return org.springframework.http.ResponseEntity.accepted()
+                .location(java.net.URI.create(operation.statusUrl())).body(operation);
+    }
+
+    private com.nsure.integration.Operations operations;
+    private com.nsure.security.service.PlatformSecurityContext security;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void asyncSupport(com.nsure.integration.Operations operations,
+            com.nsure.security.service.PlatformSecurityContext security) {
+        this.operations = operations;
+        this.security = security;
     }
 
     @GetMapping("/census-batches/{ref}")
@@ -271,7 +304,41 @@ public class GroupController {
     /** {action APPROVE|DECLINE|PAY|REVIEW|CEASE, amount?, note, nextReviewDate?, paymentReference?} */
     @PostMapping("/claims/{ref}/decision")
     public GroupViews.ClaimView decideClaim(@PathVariable String ref, @RequestBody JsonNode body) {
+        if (body != null && "APPROVE".equalsIgnoreCase(body.path("action").asText())) {
+            rehabilitation.requireNoneBlocking(ref);
+        }
         return claims.decide(ref, body);
+    }
+
+    /** NS-GL02-004: rehabilitation and review requirements on a disability or income-protection claim. */
+    @GetMapping("/claims/{ref}/rehabilitation")
+    public List<java.util.Map<String, Object>> rehabilitation(@PathVariable String ref) {
+        return rehabilitation.requirements(ref);
+    }
+
+    /** {requirement, dueDate, blocking?} */
+    @PostMapping("/claims/{ref}/rehabilitation")
+    public java.util.Map<String, Object> addRehabilitation(@PathVariable String ref, @RequestBody JsonNode body) {
+        return rehabilitation.add(ref, body);
+    }
+
+    /** NS-SH05-006: the income-protection instalment calendar. */
+    @GetMapping("/claims/{ref}/instalments")
+    public java.util.List<java.util.Map<String, Object>> instalments(@PathVariable String ref) {
+        return claims.listInstalments(ref);
+    }
+
+    /** {paymentReference}: pays the next instalment that is already due. */
+    @PostMapping("/claims/{ref}/instalments/pay")
+    public java.util.Map<String, Object> payInstalment(@PathVariable String ref, @RequestBody JsonNode body) {
+        return claims.payInstalment(ref, body);
+    }
+
+    /** {status COMPLETED|WAIVED, note} */
+    @PostMapping("/claims/{ref}/rehabilitation/{id}/close")
+    public java.util.Map<String, Object> closeRehabilitation(@PathVariable String ref, @PathVariable long id,
+            @RequestBody JsonNode body) {
+        return rehabilitation.close(ref, id, body);
     }
 
     /** {memberKey, action RAISE|RESOLVE, note} */

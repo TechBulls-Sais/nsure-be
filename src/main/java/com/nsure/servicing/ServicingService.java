@@ -111,12 +111,21 @@ public class ServicingService {
     private final com.nsure.collections.BillingService billing;
     private final com.nsure.portfolio.LifeConsents consents;
     private final org.springframework.beans.factory.ObjectProvider<com.nsure.underwriting.UnderwritingService> underwriting;
+    /** NS-IL03-005: contractual benefits are assessed through the SH05 claims service's event-date cover check. */
+    private final org.springframework.beans.factory.ObjectProvider<com.nsure.portfolio.ClaimWorkflow> claims;
+    /** NS-IL03-005: benefit rule changes need a second person's approval ({@code nsure.servicing.benefit-rule-approval}). */
+    private final boolean benefitRuleApproval;
 
     public ServicingService(EntityManager em, PlatformSecurityContext security, Outbox outbox,
             ReferenceNumbers numbers, EvidenceChain audit, WorkflowHistory history, PolicyWorkflow workflow,
             RateTableService rates, ObjectMapper mapper, com.nsure.collections.BillingService billing,
             com.nsure.portfolio.LifeConsents consents,
-            org.springframework.beans.factory.ObjectProvider<com.nsure.underwriting.UnderwritingService> underwriting) {
+            org.springframework.beans.factory.ObjectProvider<com.nsure.underwriting.UnderwritingService> underwriting,
+            org.springframework.beans.factory.ObjectProvider<com.nsure.portfolio.ClaimWorkflow> claims,
+            @org.springframework.beans.factory.annotation.Value("${nsure.servicing.benefit-rule-approval:true}")
+            boolean benefitRuleApproval) {
+        this.claims = claims;
+        this.benefitRuleApproval = benefitRuleApproval;
         this.underwriting = underwriting;
         this.billing = billing;
         this.consents = consents;
@@ -888,14 +897,39 @@ public class ServicingService {
         return price.lines().get(price.lines().size() - 1);
     }
 
+    /** NS-IL04-001: insured lives as parties. */
+    private com.nsure.portfolio.InsuredParties insuredParties;
+    /** NS-IL04-005: the dependant rules the product supplies. */
+    private DependantRules dependantRules;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDependants(com.nsure.portfolio.InsuredParties insuredParties, DependantRules dependantRules) {
+        this.insuredParties = insuredParties;
+        this.dependantRules = dependantRules;
+    }
+
+    private void requireDependantRules(InsurancePolicy policy, RateTableService.PricedLife line, LocalDate effective) {
+        dependantRules.checkNewLife(policy.getProduct(), line.relationship().getRelationshipName(), line.dateOfBirth(),
+                effective);
+    }
+
     private void addLife(InsurancePolicy policy, JsonNode changes, PolicyLifeCover replacing, LocalDate effective,
             String actor) {
         RateTableService.PricedLife line = priceNewLife(policy, changes, replacing, effective);
-        // NS-IL04-004, AT-IL04-02: a person covered here before (same name and date of birth) continues their first
-        // cover row: claims and limits already used stay counted, whatever the continuity rule says.
+        requireDependantRules(policy, line, effective);
+        // NS-IL04-001: the person is known by their party (named, or found by identity number). Only a life with no
+        // party information falls back to the same name and date of birth.
+        String knownParty = optional(changes, "partyRef");
+        if (knownParty == null && optional(changes, "identityNumber") != null) {
+            knownParty = insuredParties.byIdentity(optional(changes, "identityNumber"));
+        }
+        final String party = knownParty;
+        // NS-IL04-004, AT-IL04-02: a person covered here before continues their first cover row: claims and limits
+        // already used stay counted, whatever the continuity rule says.
         List<PolicyLifeCover> earlier = lives(policy).stream()
-                .filter(l -> !l.isActiveLife() && l.getFullName().equalsIgnoreCase(line.fullName())
-                        && line.dateOfBirth().equals(l.getDateOfBirth()))
+                .filter(l -> !l.isActiveLife() && (party != null ? party.equals(l.getPartyRef())
+                        : l.getFullName().equalsIgnoreCase(line.fullName())
+                                && line.dateOfBirth().equals(l.getDateOfBirth())))
                 .toList();
         Long person = earlier.stream().map(PolicyLifeCover::getPersonId).min(Long::compareTo).orElse(null);
         // NS-IL04-003: whether their waiting period continues is the product's continuity rule (KEEP_EARLIEST keeps
@@ -912,6 +946,10 @@ public class ServicingService {
         if (changes.hasNonNull("dobEvidence")) {
             life.setDobEvidence(clip(changes.get("dobEvidence").asText(), 150));
         }
+        String earlierParty = earlier.stream().map(PolicyLifeCover::getPartyRef).filter(java.util.Objects::nonNull)
+                .findFirst().orElse(party);
+        insuredParties.link(life, policy.getCustomerRef(), earlierParty, optional(changes, "identityType"),
+                optional(changes, "identityNumber"), actor);
         em.persist(life);
         em.flush();
         Map<String, Object> data = new LinkedHashMap<>();
@@ -1061,6 +1099,18 @@ public class ServicingService {
             }
             raiseReview(policy, life, "AGE_CESSATION", life.getDateOfBirth().plusYears(rule.maxCoverAge), horizon,
                     "Reaches the cover cessation age of " + rule.maxCoverAge + ".", created, actor);
+            // NS-IL04-005: a student or disability extension ends on its date unless renewed with new evidence.
+            for (Map<String, Object> ext : dependantRules.extensions(life.getId())) {
+                Object until = ext.get("valid_until");
+                LocalDate end = until instanceof java.sql.Date d ? d.toLocalDate()
+                        : until instanceof LocalDate d2 ? d2 : until == null ? null : LocalDate.parse(until.toString());
+                if (end != null && end.getYear() < 9999) {
+                    raiseReview(policy, life, "EXTENSION_END", end, horizon, "The " + String.valueOf(ext.get("rule_type"))
+                            .toLowerCase(Locale.ROOT).replace('_', ' ') + " extension ends: renew it with new evidence"
+                            + " or cease cover.", created, actor);
+                }
+                break;
+            }
         }
         return new ServicingViews.RunResult(created.size(), created);
     }
@@ -1113,6 +1163,17 @@ public class ServicingService {
         String note = required(body, "note", 400);
         if (!Set.of("CONTINUE", "CEASE").contains(outcome)) {
             throw new IllegalArgumentException("Choose the outcome: continue cover or cease it.");
+        }
+        if ("CONTINUE".equals(outcome) && Set.of("CHILD_AGE_LIMIT", "EXTENSION_END").contains(r.reviewType)) {
+            // NS-IL04-005: a child continues past the age limit only on a student or disability rule the product
+            // supplies, with its evidence; the extension's end raises its own review.
+            InsurancePolicy policy = workflow.policy(r.policyRef);
+            PolicyLifeCover life = em.find(PolicyLifeCover.class, r.lifeId);
+            LocalDate until = dependantRules.recordExtension(r.policyRef, policy.getProduct(), r.lifeId,
+                    life == null ? null : life.getDateOfBirth(), optional(body, "basis"), optional(body, "evidence"),
+                    user.getUsername());
+            note = note + " Continued as " + optional(body, "basis").toLowerCase(Locale.ROOT).replace('_', ' ')
+                    + (until.getYear() == 9999 ? "" : " until " + until) + ".";
         }
         if ("CEASE".equals(outcome)) {
             InsurancePolicy policy = workflow.policy(r.policyRef);
@@ -1198,6 +1259,23 @@ public class ServicingService {
         b.decidedAt = LocalDateTime.now();
         b.decisionNote = note;
         boolean approve = body.path("approve").asBoolean(false);
+        if (approve) {
+            // NS-IL03-005: the benefit is assessed like any benefit event (SH05): the cover must have been in force on
+            // the date the benefit fell due, as the claims service decides it.
+            InsurancePolicy policy = workflow.policy(b.policyRef);
+            com.nsure.portfolio.ClaimWorkflow assessor = claims.getIfAvailable();
+            if (assessor != null && b.dueDate != null) {
+                // A maturity or return of premium falls due as the term ends: the cover must have run to that day.
+                LocalDate on = Set.of(MATURITY, RETURN_OF_PREMIUM).contains(b.benefitType) ? b.dueDate.minusDays(1)
+                        : b.dueDate;
+                if (!SURRENDER.equals(b.benefitType) && !assessor.coverInForceOnDate(policy, on)) {
+                    throw new IllegalArgumentException(ref + " cannot be approved: on " + on + " the policy was "
+                            + assessor.policyStateOn(policy, on) + ", not in cover.");
+                }
+                b.basis = clip(b.basis + " Assessed (SH05): policy " + assessor.policyStateOn(policy, on) + " on " + on
+                        + ".", 1000);
+            }
+        }
         b.status = approve ? APPROVED : DECLINED;
         if (approve && SURRENDER.equals(b.benefitType)) {
             // The contract ends when its surrender is approved; the value is then paid like any other benefit.
@@ -1284,7 +1362,12 @@ public class ServicingService {
                     + " months in force; this policy has " + months + ".");
         }
         String reason = required(body, "reason", 300);
-        int termMonths = (rule.termYears == null ? 15 : rule.termYears) * 12;
+        // NS-IL03-005: the paid-up value is worked out over the product's own term, never an invented one.
+        if (rule.termYears == null || rule.termYears < 1) {
+            throw new IllegalArgumentException(policy.getProduct() + "'s paid-up rule has no term, so a paid-up value"
+                    + " cannot be worked out.");
+        }
+        int termMonths = rule.termYears * 12;
         BigDecimal reduced = policy.getAmount().multiply(BigDecimal.valueOf(Math.min(months, termMonths)))
                 .divide(BigDecimal.valueOf(termMonths), 2, RoundingMode.HALF_UP);
         BigDecimal before = policy.getAmount();
@@ -1487,6 +1570,48 @@ public class ServicingService {
     @Transactional
     public ServicingViews.BenefitRuleView saveBenefitRule(JsonNode body) {
         AppUser user = user("MANAGE_BENEFIT_RULE");
+        if (benefitRuleApproval) {
+            // NS-IL03-005: the change is checked now and held; it takes effect when someone else approves it.
+            BenefitRule proposed = new BenefitRule();
+            validateBenefitRule(body, proposed);
+            Number count = (Number) em.createNativeQuery("select count(*) from srv_benefit_rule_change").getSingleResult();
+            String ref = String.format("BRC-%05d", count.intValue() + 1);
+            em.createNativeQuery("insert into srv_benefit_rule_change (record_ref, product, benefit_type, payload, status,"
+                            + " requested_by, requested_at) values (?, ?, ?, ?, 'REQUESTED', ?, ?)")
+                    .setParameter(1, ref).setParameter(2, proposed.product).setParameter(3, proposed.benefitType)
+                    .setParameter(4, body.toString()).setParameter(5, user.getUsername())
+                    .setParameter(6, LocalDateTime.now()).executeUpdate();
+            audit.record(user.getUsername(), "Benefit rule change requested", "Product", proposed.product,
+                    ref + " " + proposed.benefitType);
+            proposed.updatedBy = user.getUsername();
+            proposed.updatedAt = LocalDateTime.now();
+            ServicingViews.BenefitRuleView v = ruleView(proposed);
+            return new ServicingViews.BenefitRuleView(v.id(), v.product(), v.benefitType(), v.intervalMonths(),
+                    v.premiumMultiple(), v.percent(), v.minMonths(), v.termYears(), v.description(), v.active(),
+                    v.updatedBy(), v.updatedAt(), ref);
+        }
+        return applyBenefitRule(body, user.getUsername());
+    }
+
+    /** Applies a benefit rule change (directly, or once approved); {@code actor} is who made it take effect. */
+    @Transactional
+    public ServicingViews.BenefitRuleView applyBenefitRule(JsonNode body, String actor) {
+        String product = required(body, "product", 60);
+        String type0 = required(body, "benefitType", 30).toUpperCase(Locale.ROOT);
+        BenefitRule r = em.createQuery("select r from BenefitRule r where r.product = :p and r.benefitType = :t",
+                BenefitRule.class).setParameter("p", product).setParameter("t", type0).getResultStream().findFirst()
+                .orElseGet(BenefitRule::new);
+        validateBenefitRule(body, r);
+        r.updatedBy = actor;
+        r.updatedAt = LocalDateTime.now();
+        em.persist(r);
+        em.flush();
+        audit.record(actor, "Benefit rule saved", "Product", product, type0 + (r.active ? "" : " (inactive)"));
+        return ruleView(r);
+    }
+
+    /** Checks a benefit rule body and copies it onto {@code r} (which may be a transient copy). */
+    private void validateBenefitRule(JsonNode body, BenefitRule r) {
         String product = required(body, "product", 60);
         String type = required(body, "benefitType", 30).toUpperCase(Locale.ROOT);
         if (!BENEFIT_TYPES.contains(type)) {
@@ -1497,9 +1622,6 @@ public class ServicingService {
                 .setParameter("name", product).getSingleResult() == 0) {
             throw new IllegalArgumentException(product + " is not a product.");
         }
-        BenefitRule r = em.createQuery("select r from BenefitRule r where r.product = :p and r.benefitType = :t",
-                BenefitRule.class).setParameter("p", product).setParameter("t", type).getResultStream().findFirst()
-                .orElseGet(BenefitRule::new);
         r.product = product;
         r.benefitType = type;
         r.intervalMonths = integer(body, "intervalMonths");
@@ -1518,12 +1640,91 @@ public class ServicingService {
         if (SURRENDER.equals(type) && (r.percent == null || r.percent.signum() <= 0)) {
             throw new IllegalArgumentException("A surrender rule needs the percent of premiums paid that is returned.");
         }
-        r.updatedBy = user.getUsername();
-        r.updatedAt = LocalDateTime.now();
-        em.persist(r);
-        em.flush();
-        audit.record(user.getUsername(), "Benefit rule saved", "Product", product, type + (r.active ? "" : " (inactive)"));
-        return ruleView(r);
+        // NS-IL03-005: a paid-up value needs the product's own term; there is no invented default.
+        if (PAID_UP.equals(type) && (r.termYears == null || r.termYears < 1)) {
+            throw new IllegalArgumentException("A paid-up rule needs termYears (the premium-paying term the paid-up"
+                    + " value is worked out over).");
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> benefitRuleChanges() {
+        user("READ_SERVICING");
+        return jdbcRows("select record_ref, product, benefit_type, payload, status, requested_by, requested_at,"
+                + " decided_by, decided_at, decision_note from srv_benefit_rule_change order by id desc");
+    }
+
+    /** {approve, note}: a second person approves (and applies) or rejects a benefit rule change. */
+    @Transactional
+    public Map<String, Object> decideBenefitRuleChange(String ref, JsonNode body) {
+        AppUser user = user("MANAGE_BENEFIT_RULE");
+        List<Map<String, Object>> rows = jdbcRows("select record_ref, product, benefit_type, payload, status,"
+                + " requested_by, requested_at, decided_by, decided_at, decision_note from srv_benefit_rule_change"
+                + " where record_ref = ?", ref);
+        if (rows.isEmpty()) {
+            throw new NotFoundException("Benefit rule change " + ref + " not found");
+        }
+        Map<String, Object> row = rows.get(0);
+        if (!"REQUESTED".equals(row.get("status"))) {
+            throw new ConflictException(ref + " is already " + String.valueOf(row.get("status")).toLowerCase(Locale.ROOT)
+                    + ".");
+        }
+        if (user.getUsername().equalsIgnoreCase(String.valueOf(row.get("requestedBy")))) {
+            throw new NoAuthorizationException("You asked for " + ref + ", so someone else must approve it.");
+        }
+        String note = required(body, "note", 1000);
+        boolean approve = body.path("approve").asBoolean(false);
+        if (approve) {
+            try {
+                applyBenefitRule(mapper.readTree(String.valueOf(row.get("payload"))), user.getUsername());
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                throw new IllegalStateException("Stored rule change " + ref + " is unreadable", e);
+            }
+        }
+        em.createNativeQuery("update srv_benefit_rule_change set status = ?, decided_by = ?, decided_at = ?,"
+                        + " decision_note = ? where record_ref = ?")
+                .setParameter(1, approve ? "APPROVED" : "REJECTED").setParameter(2, user.getUsername())
+                .setParameter(3, LocalDateTime.now()).setParameter(4, note).setParameter(5, ref).executeUpdate();
+        audit.record(user.getUsername(), "Benefit rule change " + (approve ? "approved" : "rejected"), "Product",
+                String.valueOf(row.get("product")), ref + ": " + note);
+        return jdbcRows("select record_ref, product, benefit_type, payload, status, requested_by, requested_at,"
+                + " decided_by, decided_at, decision_note from srv_benefit_rule_change where record_ref = ?", ref).get(0);
+    }
+
+    /** Native rows as camelCase maps (record_ref is "ref"). */
+    private List<Map<String, Object>> jdbcRows(String sql, Object... params) {
+        String[] cols = sql.substring(sql.indexOf("select") + 6, sql.indexOf(" from ")).split(",");
+        jakarta.persistence.Query query = em.createNativeQuery(sql);
+        for (int i = 0; i < params.length; i++) {
+            query.setParameter(i + 1, params[i]);
+        }
+        List<?> raw = query.getResultList();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object o : raw) {
+            Object[] values = o instanceof Object[] a ? a : new Object[] {o};
+            Map<String, Object> m = new LinkedHashMap<>();
+            for (int i = 0; i < cols.length && i < values.length; i++) {
+                String c = cols[i].trim();
+                m.put("record_ref".equals(c) ? "ref" : camel(c), values[i] instanceof java.sql.Timestamp t
+                        ? t.toLocalDateTime() : values[i]);
+            }
+            out.add(m);
+        }
+        return out;
+    }
+
+    private static String camel(String snake) {
+        StringBuilder b = new StringBuilder();
+        boolean up = false;
+        for (char ch : snake.toCharArray()) {
+            if (ch == '_') {
+                up = true;
+            } else {
+                b.append(up ? Character.toUpperCase(ch) : ch);
+                up = false;
+            }
+        }
+        return b.toString();
     }
 
     @Transactional(readOnly = true)
@@ -1808,7 +2009,7 @@ public class ServicingService {
 
     private ServicingViews.BenefitRuleView ruleView(BenefitRule r) {
         return new ServicingViews.BenefitRuleView(r.id, r.product, r.benefitType, r.intervalMonths, r.premiumMultiple,
-                r.percent, r.minMonths, r.termYears, r.description, r.active, r.updatedBy, r.updatedAt);
+                r.percent, r.minMonths, r.termYears, r.description, r.active, r.updatedBy, r.updatedAt, null);
     }
 
     private ServicingViews.ServicingRuleView servicingRuleView(ServicingRule r) {

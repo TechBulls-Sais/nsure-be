@@ -26,11 +26,23 @@ nsure:
   # NS-GL02-002: most group tests predate second-person category approval; CategoryAmendmentApprovalTest switches it on.
   group:
     category-amendment-approval: false
+  # NS-IL03-005: most tests predate second-person benefit rule approval; GapClosureApiTest switches it on.
+  servicing:
+    benefit-rule-approval: false
+  # NS-SH01-005: most tests replace mandates directly; GapClosureApiTest switches the verified change flow on.
+  collections:
+    payment-detail-verification: false
+  # NS-SH02-003: most release tests predate the Finance/Legal/Commercial sign-offs; GapClosureApiTest switches them on.
+  product:
+    release-signoffs: false
   # Most tests predate the mandatory §10 command contracts; ApiContractsTest switches them on.
   api:
     require-expected-version: false
   documents:
     dir: target/test-documents
+    scanner: MOCK
+    ocr: MOCK
+    sign: MOCK
   # Tests run the outbox dispatcher explicitly (POST /integration/outbox/dispatch), never on the timer.
   integration:
     dispatch-delay-ms: 3600000
@@ -47,6 +59,21 @@ nsure:
   payments:
     card-gateway: MOCK
     sweep-cron: "-"
+  # The dev installation calls the embedded providers. Tests keep the built-in mocks.
+  otp:
+    sender: MOCK
+  finance:
+    gl: SIMULATOR
+  providers:
+    payments.url: ""
+    messaging.url: ""
+    malware.url: ""
+    kyc.url: ""
+    gl.url: ""
+    reinsurer.url: ""
+    ocr.url: ""
+    sign.url: ""
+    monitoring.url: ""
 # Tests load this file in place of the main one, so the operations metrics endpoint is listed here as well.
 management:
   endpoints:

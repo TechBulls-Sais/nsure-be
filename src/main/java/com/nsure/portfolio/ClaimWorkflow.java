@@ -139,10 +139,14 @@ public class ClaimWorkflow {
         this.fraudReferrals = fraudReferrals;
     }
 
+    private final PortfolioScope portfolioScope;
+
     public ClaimWorkflow(EntityManager em, ControlService controls, FourEyesControl fourEyes,
             PolicyWorkflow policies, WorkflowHistory history, Outbox outbox,
             ApprovalAuthorityService approvalLimits, ProductStpPolicyRepository stpPolicies,
-            ReferenceNumbers references, ClaimFinancials financials, PayoutService payouts) {
+            ReferenceNumbers references, ClaimFinancials financials, PayoutService payouts,
+            PortfolioScope portfolioScope) {
+        this.portfolioScope = portfolioScope;
         this.payouts = payouts;
         this.references = references;
         this.financials = financials;
@@ -157,6 +161,14 @@ public class ClaimWorkflow {
     }
 
     /** Actions a person may take from `state`, ignoring who is acting. */
+    /** NS-IL04-005: the product's stillbirth rule. */
+    private com.nsure.servicing.DependantRules dependantRules;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDependantRules(com.nsure.servicing.DependantRules dependantRules) {
+        this.dependantRules = dependantRules;
+    }
+
     public static List<String> allowedActions(String state) {
         return LIFECYCLE.personActionsFrom(state);
     }
@@ -272,6 +284,39 @@ public class ClaimWorkflow {
         claim.setEventDate(event.toString());
         claim.setDescription(description);
         claim.setClaimType(input.claimType() == null || input.claimType().isBlank() ? "Death benefit" : input.claimType().trim());
+        // NS-IL04-005: a stillbirth is a claimable event only where the product supplies the rule, at its share of
+        // the cover claimed.
+        if (dependantRules != null && claim.getClaimType().toLowerCase(Locale.ROOT).contains("stillbirth")) {
+            java.math.BigDecimal share = dependantRules.stillbirthShare(policy.getProduct());
+            claim.setAmount(com.nsure.common.Money.of(claim.getAmount().multiply(share)
+                    .divide(java.math.BigDecimal.valueOf(100), 10, java.math.RoundingMode.HALF_UP)));
+        }
+        // NS-SH05-005: the product's per-event monetary limit for this claim type caps what one event can pay.
+        // Section 06 double accidental benefit: an "Accidental …" claim uses the base type's limit and its multiplier.
+        boolean accidental = claim.getClaimType().toLowerCase(Locale.ROOT).startsWith("accidental");
+        String baseType = accidental ? claim.getClaimType().replaceFirst("(?i)^accidental\\s*", "")
+                : claim.getClaimType();
+        List<?> limits = em.createNativeQuery("select max_per_event, accident_multiplier from prod_claim_limit where"
+                        + " product = ? and (lower(claim_type) = lower(?) or claim_type = '*') and active = ? order by"
+                        + " case when claim_type = '*' then 1 else 0 end")
+                .setParameter(1, policy.getProduct()).setParameter(2, baseType).setParameter(3, true)
+                .getResultList();
+        if (!limits.isEmpty() && claim.getAmount() != null) {
+            Object[] limit = (Object[]) limits.get(0);
+            BigDecimal perEvent = limit[0] == null ? null : new BigDecimal(limit[0].toString());
+            BigDecimal multiplier = limit[1] == null ? null : new BigDecimal(limit[1].toString());
+            BigDecimal amount = claim.getAmount();
+            if (perEvent != null && amount.compareTo(perEvent) > 0) {
+                amount = perEvent;
+            }
+            if (accidental && multiplier != null && multiplier.compareTo(BigDecimal.ONE) > 0) {
+                amount = amount.multiply(multiplier);
+                if (perEvent != null) {
+                    amount = amount.min(perEvent.multiply(multiplier));
+                }
+            }
+            claim.setAmount(com.nsure.common.Money.of(amount));
+        }
         payeeFromBeneficiary(claim, policy);
         em.persist(claim);
         history.record(WorkflowHistory.CLAIM, claim.getRef(), claim.getCustomerName(),
@@ -1152,11 +1197,13 @@ public class ClaimWorkflow {
     }
 
     InsuranceClaim claim(String ref) {
-        return em.createQuery("select c from InsuranceClaim c where c.ref = :ref", InsuranceClaim.class)
+        InsuranceClaim claim = em.createQuery("select c from InsuranceClaim c where c.ref = :ref", InsuranceClaim.class)
                 .setParameter("ref", ref)
                 .getResultStream()
                 .findFirst()
                 .orElseThrow(() -> new NotFoundException("Claim " + ref + " not found"));
+        portfolioScope.access().requireClaim(claim);
+        return claim;
     }
 
     /** The guard order of the demo server's state machine: known action, legal from here, then permission. */

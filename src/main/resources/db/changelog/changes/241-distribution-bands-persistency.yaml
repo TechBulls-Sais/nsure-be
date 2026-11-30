@@ -1,0 +1,49 @@
+databaseChangeLog:
+  - changeSet:
+      id: 241-distribution-bands-persistency
+      author: nsure
+      comment: >
+        NS-SH06-002 intermediary levels and commission bands (level, premium basis, duration, agreement version);
+        FR-099 persistency commission rules; NS-SH06-006 bank confirmations of paid commission batches.
+      changes:
+        - addColumn:
+            tableName: dist_intermediary
+            columns:
+              - column: {name: commission_level, type: varchar(20)}
+        - createTable:
+            tableName: dist_commission_band
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: product, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: intermediary_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: intermediary_level, type: varchar(20)}
+              - column: {name: premium_basis, type: varchar(20)}
+              - column: {name: from_month, type: int}
+              - column: {name: to_month, type: int}
+              - column: {name: agreement_version, type: int}
+              - column: {name: rate_percent, type: "decimal(5,2)", constraints: {nullable: false}}
+              - column: {name: effective_from, type: date, constraints: {nullable: false}}
+              - column: {name: effective_to, type: date}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+        - createTable:
+            tableName: dist_persistency_rule
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: product, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: intermediary_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: months_in_force, type: int, constraints: {nullable: false}}
+              - column: {name: min_persistency_percent, type: "decimal(5,2)", constraints: {nullable: false}}
+              - column: {name: bonus_percent, type: "decimal(5,2)", constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100)}
+              - column: {name: updated_at, type: timestamp(6)}
+        - createTable:
+            tableName: dist_bank_confirmation
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: batch_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: bank_reference, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: amount, type: "decimal(15,2)", constraints: {nullable: false}}
+              - column: {name: value_date, type: date, constraints: {nullable: false}}
+              - column: {name: recorded_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}

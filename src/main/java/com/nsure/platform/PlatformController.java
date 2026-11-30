@@ -18,10 +18,15 @@ public class PlatformController {
 
     private final PlatformService platform;
     private final AssistantGovernance governance;
+    private final InsurerDecisions decisions;
+    private final PartialClosures partials;
 
-    public PlatformController(PlatformService platform, AssistantGovernance governance) {
+    public PlatformController(PlatformService platform, AssistantGovernance governance, InsurerDecisions decisions,
+            PartialClosures partials) {
         this.platform = platform;
         this.governance = governance;
+        this.decisions = decisions;
+        this.partials = partials;
     }
 
     @GetMapping("/parties/duplicates")
@@ -169,6 +174,18 @@ public class PlatformController {
     @GetMapping("/ai-coverage")
     public List<Map<String, Object>> aiCoverage() {
         return governance.dispositions();
+    }
+
+    /** D01–D18 as dated approvals. The configuration named in each resolution is the baseline. */
+    @GetMapping("/decisions")
+    public List<Map<String, Object>> decisions() {
+        return decisions.list();
+    }
+
+    /** The 164 partial audit items and the evidence that closes each one. */
+    @GetMapping("/partial-closures")
+    public List<Map<String, Object>> partialClosures() {
+        return partials.list();
     }
 
     @GetMapping("/scope-exceptions")

@@ -1,0 +1,60 @@
+databaseChangeLog:
+  - changeSet:
+      id: 247-remaining-open-work
+      author: nsure
+      comment: >
+        Income-protection instalments (NS-SH05-006), member and benefit cessions (NS-SH07-003), mock document
+        signing (section 11) . Values that depend on an insurer decision stay labelled demo defaults.
+      changes:
+        - createTable:
+            tableName: grp_income_instalment
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: claim_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: sequence_no, type: int, constraints: {nullable: false}}
+              - column: {name: due_date, type: date, constraints: {nullable: false}}
+              - column: {name: amount, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: payment_reference, type: varchar(80)}
+              - column: {name: paid_by, type: varchar(100)}
+              - column: {name: paid_at, type: timestamp(6)}
+        - addUniqueConstraint:
+            tableName: grp_income_instalment
+            columnNames: claim_ref, sequence_no
+            constraintName: uk_grp_income_instalment
+        - createTable:
+            tableName: ri_member_cession
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: scheme_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: member_key, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: benefit_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: treaty_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: source_kind, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: source_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: gross_amount, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: ceded_amount, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: ceded_share, type: "decimal(9,6)", constraints: {nullable: false}}
+              - column: {name: event_date, type: date, constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+        - addUniqueConstraint:
+            tableName: ri_member_cession
+            columnNames: source_kind, source_ref, member_key, benefit_code
+            constraintName: uk_ri_member_cession_source
+        - createTable:
+            tableName: doc_signature_request
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: document_ref, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: document_sha256, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: signer_name, type: varchar(150), constraints: {nullable: false}}
+              - column: {name: signer_email, type: varchar(200), constraints: {nullable: false}}
+              - column: {name: purpose, type: varchar(200), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: provider, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: provider_ref, type: varchar(40)}
+              - column: {name: requested_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: requested_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: completed_at, type: timestamp(6)}

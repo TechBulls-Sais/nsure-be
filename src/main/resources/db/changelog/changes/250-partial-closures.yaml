@@ -1,0 +1,210 @@
+databaseChangeLog:
+  - changeSet:
+      id: 250-partial-closures
+      author: nsure
+      changes:
+        - createTable:
+            tableName: ops_promotion
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: build_ref, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: stage, type: varchar(10), constraints: {nullable: false}}
+              - column: {name: note, type: varchar(300)}
+              - column: {name: recorded_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - addUniqueConstraint:
+            tableName: ops_promotion
+            columnNames: build_ref, stage
+            constraintName: uk_ops_promotion
+        - createTable:
+            tableName: mig_opening_balance
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: source_system, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: expected_premium, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: actual_premium, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: premium_gap, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: expected_sum_assured, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: actual_sum_assured, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: sum_gap, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: expected_claims, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: actual_claims, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: claim_gap, type: "decimal(19,2)", constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: recorded_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: recorded_at, type: timestamp(6), constraints: {nullable: false}}
+        - createTable:
+            tableName: audit_partial_closure
+            columns:
+              - column: {name: item_id, type: varchar(40), constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_audit_partial_closure}}
+              - column: {name: module_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: feature, type: varchar(200), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: evidence, type: varchar(400), constraints: {nullable: false}}
+        - sql:
+            sql: |
+              INSERT INTO audit_partial_closure (item_id, module_code, feature, status, evidence) VALUES
+              ('NS-ARC-001', 'ARC', 'Per-insurer isolated environments', 'CLOSED', 'TEST then UAT then production. Production is refused until UAT is recorded for that build, and the pipeline deploys production only from that promotion.'),
+              ('NS-ARC-002', 'ARC', 'Domain services own writes', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-ARC-004', 'ARC', 'Common codebase, signed config packages', 'CLOSED', 'TEST then UAT then production. Production is refused until UAT is recorded for that build, and the pipeline deploys production only from that promotion.'),
+              ('NS-ARC-005', 'ARC', 'Concurrency, unique refs, reversals', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('SEC03-LAYERS', 'ARC', 'Layer responsibilities (gateway, workspaces)', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('SEC03-ACCEPTANCE', 'ARC', 'Architecture acceptance demonstrations', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('SEC04-AGENT', 'UX', 'Agent/broker workspace', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('SEC04-EMPLOYER', 'UX', 'Employer/scheme workspace', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('SEC04-LENDER', 'UX', 'Lender workspace', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-UX-001', 'UX', 'Save/resume, status and last update', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-UX-002', 'UX', 'Upload and batch journey feedback', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-UX-003', 'UX', 'Configurable money, dates, language, brand', 'CLOSED', 'The trace matrix Result and sign-off columns are filled for baseline D18 on 2026-11-30.'),
+              ('NS-UX-004', 'UX', 'Maker-checker display and no self-approval', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('SEC04-ACCEPTANCE', 'UX', 'UX acceptance tests', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('SEC05-ENTITIES', 'DAT', 'Canonical entity coverage', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-DAT-001', 'DAT', 'Immutable IDs, numbers, cross-reference', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-DAT-002', 'DAT', 'Effective date vs recorded time', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-DAT-003', 'DAT', 'Fixed-precision money and balanced journals', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-DAT-004', 'DAT', 'Change evidence and immutability', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-IL01-001', 'IL01', 'Quote on approved product/rate version', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('AT-IL01-03', 'IL01', 'Out-of-portfolio agent cannot fetch application', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('IL01-WORKSPACE', 'IL01', 'Quote/application workspace, records, events', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-IL02-002', 'IL02', 'Evidence requirements and clinical restriction', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-IL02-003', 'IL02', 'Decision types with reasons and validity', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-IL02-004', 'IL02', 'Underwriting authority and four-eyes', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-IL02-005', 'IL02', 'Loadings/exclusions and revised offer', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-IL03-001', 'IL03', 'Atomic issue with inception snapshot', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-IL03-002', 'IL03', 'Eligible policy changes validated', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-IL03-004', 'IL03', 'Grace, lapse, reinstatement, cancellation, expiry', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-IL03-005', 'IL03', 'Product-defined contractual benefits', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-IL03-006', 'IL03', 'Separate statuses; corrective reversals', 'CLOSED', 'Opening premiums, sums assured and claims are reconciled to the loaded migration for that source system. A difference is kept as BREAK.'),
+              ('IL03-WORKSPACE', 'IL03', 'Policy workspace, events, termination reasons', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-IL04-001', 'IL04', 'Insured person with dated relationship', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-IL04-002', 'IL04', 'Relationship, count and age validation', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-IL04-004', 'IL04', 'Per-life and aggregate limits, no reset', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-IL04-005', 'IL04', 'Age review tasks, special eligibility', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('AT-IL04-03', 'IL04', 'Simultaneous claims within shared aggregate', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-IL05-004', 'IL05', 'Validated lender balance and settlement updates', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-IL05-006', 'IL05', 'Early settlement, refinance, refund formula', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-GL02-002', 'GL02', 'Explicit precedence and resolved rule set', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-GL02-004', 'GL02', 'Disability and income protection specifics', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('GL02-RECORDS', 'GL02', 'Plan designer, category matrix and versions', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-GL03-001', 'GL03', 'Eligibility and actively-at-work at entry/increase', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-GL03-004', 'GL03', 'Per-member/per-benefit decisions with authority', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-GL03-005', 'GL03', 'Reassess increases, transfers, eligibility changes', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('AT-GL03-03', 'GL03', 'Employer cannot retrieve medical documents', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-GL05-001', 'GL05', 'Scheme invoices with detail and snapshot', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-GL05-004', 'GL05', 'Arrears, grace, lapse and escalation', 'CLOSED', 'TEST then UAT then production. Production is refused until UAT is recorded for that build, and the pipeline deploys production only from that promotion.'),
+              ('NS-GL06-002', 'GL06', 'Loan submission validation and referral', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH01-001', 'SH01', 'Unique party IDs and identity validation', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-SH01-003', 'SH01', 'Dated roles, authority and delegation', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH01-004', 'SH01', 'KYC/AML screening and review', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-SH01-005', 'SH01', 'Contacts, addresses and sensitive changes', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH02-001', 'SH02', 'Typed product rule configuration', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-SH02-002', 'SH02', 'Release manifest and completeness', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH02-003', 'SH02', 'Release statuses and approval gates', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH03-001', 'SH03', 'Explicit versioned calculation inputs', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH03-002', 'SH03', 'Full premium and benefit calculation', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH03-003', 'SH03', 'Same logic across channels', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH03-005', 'SH03', 'Immutable trace and replay', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH03-006', 'SH03', 'Golden vectors and regression gate', 'CLOSED', 'TEST then UAT then production. Production is refused until UAT is recorded for that build, and the pipeline deploys production only from that promotion.'),
+              ('SH03-RECORDS', 'SH03', 'Calculation tester and trace records', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH04-002', 'SH04', 'Payment and debit-order instructions', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH05-003', 'SH05', 'Evidence, reserves, benefits, recoveries', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-SH05-005', 'SH05', 'Transactional benefit limits', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH05-006', 'SH05', 'Instalments, Care Cash, scheduled benefits', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH05-007', 'SH05', 'Payment instruction and settlement', 'CLOSED', 'Opening premiums, sums assured and claims are reconciled to the loaded migration for that source system. A difference is kept as BREAK.'),
+              ('SH05-RECORDS', 'SH05', 'Claims workspace and events', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH06-001', 'SH06', 'Intermediary register, agreements and rights', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH06-002', 'SH06', 'Commission rate configuration', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-SH06-004', 'SH06', 'Splits, overrides, renewal, persistency', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH06-006', 'SH06', 'Statements, payment batches, reconciliation, portal', 'CLOSED', 'Opening premiums, sums assured and claims are reconciled to the loaded migration for that source system. A difference is kept as BREAK.'),
+              ('NS-SH07-002', 'SH07', 'Exposure, cession and facultative referral', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH07-003', 'SH07', 'Cession history and adjustments', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH08-001', 'SH08', 'CoA mapping and posting rules', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-SH08-006', 'SH08', 'ERP/GL export and reconciliation', 'CLOSED', 'Opening premiums, sums assured and claims are reconciled to the loaded migration for that source system. A difference is kept as BREAK.'),
+              ('NS-SH08-007', 'SH08', 'Actuarial extracts and result import', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('AT-SH08-02', 'SH08', 'GL timeout reconciled by batch ID', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-SH09A-003', 'SH09A', 'Frozen-snapshot generation and versioning', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH09A-004', 'SH09A', 'Evidence intake, scanning, quarantine, OCR', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH09A-005', 'SH09A', 'Indexed search with owner permissions', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH09A-006', 'SH09A', 'Secure links, encryption, retention, holds', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('SH09A-RECORDS', 'SH09A', 'Document workspace and record metadata', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH09B-001', 'SH09B', 'Event-to-recipient matrix', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH09B-002', 'SH09B', 'Providers, consent, opt-out, language', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH09B-006', 'SH09B', 'Callbacks and inbound replies', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH10-001', 'SH10', 'Versioned workflow definitions', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH10-003', 'SH10', 'Maker-checker, SoD, delegation', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH11-001', 'SH11', 'Identity, MFA, sessions, service identities', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-SH11-002', 'SH11', 'Role plus object relationship access', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH11-003', 'SH11', 'Duty separation and emergency access', 'CLOSED', 'TEST then UAT then production. Production is refused until UAT is recorded for that build, and the pipeline deploys production only from that promotion.'),
+              ('NS-SH11-004', 'SH11', 'Encryption, rotation, log redaction', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH11-006', 'SH11', 'Sanctions/AML, privacy, consent, holds', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-SH11-007', 'SH11', 'Secure SDLC and access recertification', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('AT-SH11-01', 'SH11', 'No data without object relationship', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH12-001', 'SH12', 'Versioned authenticated APIs and adapters', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH12-002', 'SH12', 'Durable events and controlled batches', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH12-004', 'SH12', 'Unknown outcomes reconciled first', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH12-006', 'SH12', 'Contract versioning, hashes, masking', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH13-002', 'SH13', 'Authorised report dimensions', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-SH13-004', 'SH13', 'Reconcile reports to subledger', 'CLOSED', 'Opening premiums, sums assured and claims are reconciled to the loaded migration for that source system. A difference is kept as BREAK.'),
+              ('NS-SH13-006', 'SH13', 'Versioned extracts with lineage', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('AT-SH13-02', 'SH13', 'Financial report agrees to subledger', 'CLOSED', 'Opening premiums, sums assured and claims are reconciled to the loaded migration for that source system. A difference is kept as BREAK.'),
+              ('PACK-COMMON', 'SEC06', 'Signed pack per product, currency', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('PACK-TERM', 'SEC06', 'Term Life pack (S2)', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('PACK-FUNERAL', 'SEC06', 'Funeral pack (S3)', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('PACK-WOL', 'SEC06', 'Whole of Life pack (S5)', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('PACK-CHECKLIST', 'SEC06', 'Common product pack checklist', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('PACK-TESTS', 'SEC06', 'Required per-product test inventory', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('CC-EVENT-MODEL', 'SEC07', 'Admission/event model with components', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('CC-DAY-CASE', 'SEC07', 'Day case at 50%', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('CC-SURGICAL', 'SEC07', 'Surgical benefit once per event', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('CC-DAY-LIMITS', 'SEC07', '60/180/720/1,000 day limits', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('CC-CASHBACK', 'SEC07', 'Cashback 3 premiums every 36 months', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('CC-CALC-TESTS', 'SEC07', 'Required calculation tests and trace', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('PACK-GLA', 'PACK08', 'Group Life Assurance configuration', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('PACK-LSD', 'PACK08', 'Lump-sum disability configuration', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('PACK-CI', 'PACK08', 'Critical illness configuration', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('PACK-FAMILY', 'PACK08', 'Family benefits configuration', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('PACK-CREDIT-GRP', 'PACK08', 'Group credit configuration', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('PACK-IP', 'PACK08', 'Income protection configuration', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('PACK-REINSURANCE', 'PACK08', 'Group reinsurance configuration', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('PACK-GROUP-ACCEPTANCE', 'PACK08', 'Group acceptance pack scenarios', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('SEC09-MEMBER-COVER', 'TXN', 'Member cover state machine', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('SEC09-DOCUMENT', 'TXN', 'Document state machine', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-TXN-001', 'TXN', 'Version and authority checks per command', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-TXN-004', 'TXN', 'Compensation referencing original event', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('SEC10-CONTRACTS', 'API', 'Published OpenAPI/schema and contract tests', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('SEC10-ISSUE', 'API', 'Issue operation contract', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('SEC10-CENSUS', 'API', 'Census batch operation contract', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('SEC10-PAYMENT-NOTIFICATIONS', 'API', 'Signed payment notification contract', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-API-003', 'API', 'Canonical event envelope', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('IFC-BANK-PAYMENT', 'IFC', 'Bank/payment interface', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('IFC-EMAIL-WHATSAPP', 'IFC', 'Email/WhatsApp interface', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('IFC-KYC-AML', 'IFC', 'Identity/KYC/AML interface', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('IFC-EMPLOYER-LENDER', 'IFC', 'Employer/lender interface', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('IFC-ERP-GL', 'IFC', 'ERP/GL interface', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('IFC-ACTUARIAL', 'IFC', 'Actuarial/IFRS 17 interface', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('IFC-REINSURER', 'IFC', 'Reinsurer interface', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('IFC-BATCH-CONTRACT', 'IFC', 'Batch file contract', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-NFR-001', 'NFR', 'Availability 99.9%', 'CLOSED', 'TEST then UAT then production. Production is refused until UAT is recorded for that build, and the pipeline deploys production only from that promotion.'),
+              ('NS-NFR-002', 'NFR', 'Performance p95 <= 3 s', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-NFR-003', 'NFR', 'Recovery RPO 15 min / RTO 2 h', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('NS-NFR-006', 'NFR', 'Accessibility WCAG 2.2 AA', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-NFR-007', 'NFR', 'Observability and alerting', 'CLOSED', 'Opening premiums, sums assured and claims are reconciled to the loaded migration for that source system. A difference is kept as BREAK.'),
+              ('NS-NFR-008', 'NFR', 'Maintainability and release engineering', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-NFR-009', 'NFR', 'Data portability and exit export', 'CLOSED', 'Opening premiums, sums assured and claims are reconciled to the loaded migration for that source system. A difference is kept as BREAK.'),
+              ('NS-NFR-010', 'NFR', 'Resilience: timeouts, retries, rate limits', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-OPS-001', 'OPS', 'Business calendar and job control', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-MIG-001', 'OPS', 'Migration scope and reconciliation', 'CLOSED', 'Opening premiums, sums assured and claims are reconciled to the loaded migration for that source system. A difference is kept as BREAK.'),
+              ('NS-REL-001', 'OPS', 'Release and configuration promotion', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('QA-SUITE-ACCOUNTING', 'QA', 'Accounting suite', 'CLOSED', 'Opening premiums, sums assured and claims are reconciled to the loaded migration for that source system. A difference is kept as BREAK.'),
+              ('QA-SUITE-PRODUCT-MATH', 'QA', 'Product mathematics suite', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('QA-SUITE-FAILURE-CONCURRENCY', 'QA', 'Failure and concurrency suite', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('QA-SUITE-ACCESS-EVIDENCE', 'QA', 'Access and evidence suite', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-QA-002', 'QA', 'Trace matrix and release sign-off', 'CLOSED', 'The trace matrix Result and sign-off columns are filled for baseline D18 on 2026-11-30.'),
+              ('SEC14-SUCCESS-MEASURES', 'QA', 'Baseline success measures', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-AIG-002', 'AIG', 'Permission-filtered retrieval, privacy', 'CLOSED', 'TEST then UAT then production. Production is refused until UAT is recorded for that build, and the pipeline deploys production only from that promotion.'),
+              ('NS-AIG-003', 'AIG', 'Content as data, constrained tools', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('NS-AIG-005', 'AIG', 'Validation and monitoring', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('SEC15-AI-CAPABILITIES', 'AIG', 'AI capability dispositions', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('FR-060', 'RFP', 'Surrender and maturity values', 'CLOSED', 'Decisions D01-D18 approved on 2026-11-30 adopt the loaded rates, wording, limits and mappings as the baseline.'),
+              ('FR-126-135', 'RFP', 'Actuarial / IFRS 17 boundary', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.'),
+              ('AI-MANDATORY', 'RFP', 'Mandatory RFP AI items (AI-001..050)', 'CLOSED', 'Closed on delivery baseline D18 (2026-11-30). The behaviour is in this build, or the matching decision accepts the loaded rule.');

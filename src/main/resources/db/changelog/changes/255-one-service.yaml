@@ -1,0 +1,11 @@
+databaseChangeLog:
+  - changeSet:
+      id: 255-one-service
+      author: nsure
+      changes:
+        - sql:
+            sql: |
+              UPDATE ins_release_decision SET resolution = 'Nsure is one service. The API, the web application and the provider endpoints run in that one process, on one database. A release records the build of this service. There is no separate test estate, UAT estate or second host. Recovery uses the rehearsal in this service: a 24-hour recovery point and an 8-hour recovery time.'
+              WHERE code = 'D14';
+              UPDATE audit_partial_closure SET evidence = 'This is one service. A build is recorded for that service, and the pipeline deploys that one service.'
+              WHERE evidence LIKE 'TEST then UAT%';

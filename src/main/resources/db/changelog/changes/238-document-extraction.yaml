@@ -1,0 +1,31 @@
+databaseChangeLog:
+  - changeSet:
+      id: 238-document-extraction
+      author: nsure
+      comment: >
+        FR-157, NS-SH09A-004 and section 15: OCR and typed field extraction, with source spans and confidence per field,
+        low confidence routed to review, and the values a person verified (and corrected) kept beside the machine's.
+      changes:
+        - createTable:
+            tableName: doc_extraction
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: record_ref, type: varchar(20), constraints: {nullable: false, unique: true}}
+              - column: {name: document_type, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: owner_ref, type: varchar(30)}
+              - column: {name: file_name, type: varchar(200), constraints: {nullable: false}}
+              - column: {name: content_type, type: varchar(100)}
+              - column: {name: engine, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: method, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: content_sha256, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: text_excerpt, type: varchar(2000)}
+              - column: {name: overall_confidence, type: "decimal(5,3)", constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: fields_json, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: verified_fields_json, type: varchar(4000)}
+              - column: {name: corrected_fields, type: varchar(500)}
+              - column: {name: verification_note, type: varchar(500)}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+              - column: {name: verified_by, type: varchar(100)}
+              - column: {name: verified_at, type: timestamp(6)}

@@ -125,7 +125,7 @@ public class PolicyDocumentService {
         PortfolioViews.CoverView view = portfolio.policyView(policy);
         byte[] pdf = PolicySchedulePdf.render(view, customer, productOf(policy),
                 policies.terms(policy), policies.months(policy),
-                staff.getUsername() + " · PREVIEW, NOT ISSUED", wording(policy.getProduct()),
+                staff.getUsername() + " · PREVIEW, NOT ISSUED", withUnderwritingTerms(policy, wording(policy.getProduct())),
                 scheduleStatement(policy, view).text());
         return new ClaimDocumentService.StoredFile(policy.getRef() + "-schedule-PREVIEW.pdf", "application/pdf",
                 pdf.length, new org.springframework.core.io.ByteArrayResource(pdf));
@@ -314,7 +314,7 @@ public class PolicyDocumentService {
         PortfolioViews.CoverView view = portfolio.policyView(policy);
         ProductVersion terms = policies.terms(policy);
         int months = policies.months(policy);
-        List<PolicySchedulePdf.Clause> wording = wording(policy.getProduct());
+        List<PolicySchedulePdf.Clause> wording = withUnderwritingTerms(policy, wording(policy.getProduct()));
         DocumentTemplates.PublishedStatement statement = scheduleStatement(policy, view);
         String wordingVersions = String.join(", ", wording.stream().map(c -> c.ref() + " v" + c.version()).toList());
         String bound = wordingVersions;
@@ -375,6 +375,21 @@ public class PolicyDocumentService {
      * The approved, effective wording clauses for the product in the insurer's jurisdiction and language, in reference
      * order (NS-SH09A-001).
      */
+    /**
+     * NS-IL02-005: the underwriting terms (loading and exclusions) accepted for this policy are part of its wording
+     * package, so the schedule and its data snapshot carry them as a clause, not only a free-text field.
+     */
+    private static List<PolicySchedulePdf.Clause> withUnderwritingTerms(InsurancePolicy policy,
+            List<PolicySchedulePdf.Clause> wording) {
+        if (policy.getUwTerms() == null || policy.getUwTerms().isBlank()) {
+            return wording;
+        }
+        List<PolicySchedulePdf.Clause> all = new java.util.ArrayList<>(wording);
+        all.add(new PolicySchedulePdf.Clause("UW-" + policy.getRef(), 1, "SPECIAL_TERMS",
+                "Special terms from underwriting", policy.getUwTerms()));
+        return all;
+    }
+
     private List<PolicySchedulePdf.Clause> wording(String product) {
         java.util.Locale locale = java.util.Locale.forLanguageTag(insurerLocale == null ? "en-BW" : insurerLocale);
         String language = locale.getLanguage().isBlank() ? "en" : locale.getLanguage();

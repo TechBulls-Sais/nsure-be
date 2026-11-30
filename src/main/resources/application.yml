@@ -8,7 +8,7 @@ spring:
   profiles:
     # A run with no profile chosen is "dev". Shared environments choose "prod" (application-prod.yml). The fixed
     # one-time code 123456 is accepted only in the dev or demo profile, and never when prod is active (OneTimeCodes).
-    default: dev
+    default: dev,embedded
   datasource:
     url: ${NSURE_DB_URL:jdbc:mysql://127.0.0.1:3306/nsure?sslMode=REQUIRED&serverTimezone=UTC&characterEncoding=UTF-8}
     username: ${NSURE_DB_USER:nsure}
@@ -58,6 +58,10 @@ nsure:
   integration:
     # Simulated banks and wallets answer payment status queries (NS-SH04-004); off in shared environments.
     provider-simulator: true
+    # NS-SH12-002: outbound partner webhooks are POSTed here, signed; by default the built-in mock partner receiver.
+    webhook-url: ${NSURE_WEBHOOK_URL:http://localhost:${server.port}/public/mock-partner/webhooks}
+    # NS-SH12-002: AES-256-GCM key for encrypted batch files (base64, 32 bytes) from the secret store; demo key here.
+    batch-file-key: ${NSURE_BATCH_FILE_KEY:REVNTy1PTkxZLWJhdGNoLWZpbGUta2V5LTMyYnl0ZXM=}
   # The insurer this installation belongs to. Bound to the database on first start (deployment_identity) and
   # checked on every start and before every migration, so this backend can never run against another insurer's data.
   insurer:
@@ -99,8 +103,21 @@ nsure:
   credit:
     require-file-controls: ${NSURE_CREDIT_REQUIRE_FILE_CONTROLS:false}
   # Where claim and policy documents are kept, one folder per reference (data/ is git-ignored).
+  # NS-SH11-001: MOCK delivers one-time codes into the mock provider outbox (int_mock_message) outside dev/demo, standing
+  # in for the insurer's SMS/e-mail provider; NONE refuses code-based steps until a provider is connected.
+  otp:
+    sender: ${NSURE_OTP_SENDER:MOCK}
+  # NS-SH11-001: MOCK enables the stand-in identity provider (never in the prod profile) for federated staff sign-in.
+  idp:
+    mode: ${NSURE_IDP_MODE:MOCK}
+    client-secret: ${NSURE_IDP_CLIENT_SECRET:DEMO-ONLY-mock-idp-client-secret}
   documents:
     dir: ${NSURE_DOCUMENTS_DIR:data/documents}
+    # NS-SH09A-004: MOCK is the built-in dummy malware engine (signatures and file-structure checks) that stands in for
+    # the vendor scanner until one is contracted; NONE leaves every upload for manual release.
+    scanner: ${NSURE_DOCUMENT_SCANNER:MOCK}
+    # FR-157 / §15: MOCK is the built-in dummy OCR/extraction engine; replace with the selected vendor adapter (D12/D15).
+    ocr: ${NSURE_DOCUMENT_OCR:MOCK}
     # NS-SH09A-006 / NS-SH11-004: AES-256-GCM encryption at rest. Keys are id:base64(32 bytes), comma separated, from
     # the insurer's secret store; keep retired keys listed until /ops/documents/re-encrypt has moved every file.
     # Empty (local demo) stores plain files.

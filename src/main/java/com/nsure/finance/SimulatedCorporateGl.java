@@ -4,6 +4,7 @@ import com.nsure.payment.PaymentGateways;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.util.Locale;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Component;
  * batch whose debits and credits differ is always rejected. Off under the prod profile unless demo payments are on.
  */
 @Component
+@ConditionalOnProperty(name = "nsure.finance.gl", havingValue = "SIMULATOR", matchIfMissing = true)
 public class SimulatedCorporateGl implements CorporateGl {
 
     private final EntityManager em;

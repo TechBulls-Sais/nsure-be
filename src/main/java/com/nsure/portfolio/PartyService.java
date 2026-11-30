@@ -73,12 +73,14 @@ public class PartyService {
     private final OneTimeCodes codes;
     private final double nameSimilarity;
     private final int reviewYears;
+    private final ReferenceNumbers references;
     /** Screening during a KYC decision is kept even when the decision is then refused (a hit or a provider error). */
     private final org.springframework.transaction.support.TransactionTemplate separately;
 
     public PartyService(EntityManager em, JdbcTemplate jdbc, PlatformSecurityContext security, EvidenceChain audit,
             Outbox outbox, PartyRegister parties, WorkflowHistory history, OneTimeCodes codes,
             org.springframework.transaction.PlatformTransactionManager transactions,
+            ReferenceNumbers references,
             @Value("${nsure.party.match.name-similarity:0.9}") double nameSimilarity,
             @Value("${nsure.kyc.review-years:5}") int reviewYears) {
         this.separately = new org.springframework.transaction.support.TransactionTemplate(transactions);
@@ -94,6 +96,7 @@ public class PartyService {
         this.codes = codes;
         this.nameSimilarity = nameSimilarity;
         this.reviewYears = reviewYears;
+        this.references = references;
     }
 
     // ── duplicates (NS-SH01-002, AT-SH01-01) ─────────────────────────────────────────────────────────
@@ -1099,13 +1102,10 @@ public class PartyService {
     }
 
     private String nextRef(String prefix, String table) {
-        Integer n = jdbc.queryForObject("select count(*) from " + table, Integer.class);
-        int next = (n == null ? 0 : n) + 1;
-        String ref;
-        do {
-            ref = String.format("%s%04d", prefix, next++);
-        } while (jdbc.queryForObject("select count(*) from " + table + " where record_ref = ?", Integer.class, ref) > 0);
-        return ref;
+        return references.next(prefix, 4, () -> {
+            Integer n = jdbc.queryForObject("select count(*) from " + table, Integer.class);
+            return n == null ? 0 : n;
+        });
     }
 
     private CustomerAccount customer(String ref) {

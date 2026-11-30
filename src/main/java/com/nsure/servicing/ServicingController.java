@@ -18,7 +18,16 @@ public class ServicingController {
 
     private final ServicingService servicing;
 
-    public ServicingController(ServicingService servicing) {
+    private final ServicingCorrections corrections;
+
+    private final DependantRules dependantRules;
+    private final com.nsure.portfolio.InsuredParties insuredParties;
+
+    public ServicingController(ServicingService servicing, ServicingCorrections corrections,
+            DependantRules dependantRules, com.nsure.portfolio.InsuredParties insuredParties) {
+        this.dependantRules = dependantRules;
+        this.insuredParties = insuredParties;
+        this.corrections = corrections;
         this.servicing = servicing;
     }
 
@@ -140,6 +149,51 @@ public class ServicingController {
     @PutMapping("/benefit-rules")
     public ServicingViews.BenefitRuleView saveBenefitRule(@RequestBody JsonNode body) {
         return servicing.saveBenefitRule(body);
+    }
+
+    /** NS-IL03-005: benefit rule changes waiting for (or given) a second person's approval. */
+    @GetMapping("/benefit-rule-changes")
+    public List<java.util.Map<String, Object>> benefitRuleChanges() {
+        return servicing.benefitRuleChanges();
+    }
+
+    @PostMapping("/benefit-rule-changes/{ref}/decision")
+    public java.util.Map<String, Object> decideBenefitRuleChange(@PathVariable String ref, @RequestBody JsonNode body) {
+        return servicing.decideBenefitRuleChange(ref, body);
+    }
+
+    /** NS-IL04-005: the dependant rules (student, disabled child, stillbirth, extended family) a product supplies. */
+    @GetMapping("/dependant-rules")
+    public List<DependantRules.Rule> dependantRules(@RequestParam(required = false) String product) {
+        return dependantRules.rules(product);
+    }
+
+    @PutMapping("/dependant-rules")
+    public DependantRules.Rule saveDependantRule(@RequestBody JsonNode body) {
+        return dependantRules.save(body);
+    }
+
+    /** NS-IL04-001: an insured party and every cover row (dated relationship) that names it. */
+    @GetMapping("/insured-parties/{partyRef}")
+    public java.util.Map<String, Object> insuredParty(@PathVariable String partyRef) {
+        return insuredParties.party(partyRef);
+    }
+
+    /** NS-IL03-006: corrective events for an applied endorsement or a paid benefit. */
+    @GetMapping("/corrections")
+    public List<java.util.Map<String, Object>> corrections(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String policyRef) {
+        return corrections.corrections(policyRef);
+    }
+
+    @PostMapping("/corrections")
+    public java.util.Map<String, Object> requestCorrection(@RequestBody JsonNode body) {
+        return corrections.request(body);
+    }
+
+    @PostMapping("/corrections/{ref}/decision")
+    public java.util.Map<String, Object> decideCorrection(@PathVariable String ref, @RequestBody JsonNode body) {
+        return corrections.decide(ref, body);
     }
 
     /** {status GRANTED|WITHDRAWN, evidence}: an insured life's consent to share their medical evidence. */

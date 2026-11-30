@@ -1,0 +1,38 @@
+databaseChangeLog:
+  - changeSet:
+      id: 251-ifrs17-subledger
+      author: nsure
+      comment: IFRS 17 valuation posts BEL, risk adjustment and CSM to the subledger.
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO fin_account (code, name, account_type, display_order)
+              SELECT '2400', 'Insurance contract liability - best estimate', 'LIABILITY', 16
+              WHERE NOT EXISTS (SELECT 1 FROM fin_account WHERE code = '2400');
+              INSERT INTO fin_account (code, name, account_type, display_order)
+              SELECT '2410', 'Insurance contract liability - risk adjustment', 'LIABILITY', 17
+              WHERE NOT EXISTS (SELECT 1 FROM fin_account WHERE code = '2410');
+              INSERT INTO fin_account (code, name, account_type, display_order)
+              SELECT '2420', 'Insurance contract liability - contractual service margin', 'LIABILITY', 18
+              WHERE NOT EXISTS (SELECT 1 FROM fin_account WHERE code = '2420');
+              INSERT INTO fin_account (code, name, account_type, display_order)
+              SELECT '5600', 'Insurance service expense - fulfilment cash flows', 'EXPENSE', 19
+              WHERE NOT EXISTS (SELECT 1 FROM fin_account WHERE code = '5600');
+              INSERT INTO fin_account (code, name, account_type, display_order)
+              SELECT '5610', 'Insurance service expense - risk adjustment', 'EXPENSE', 20
+              WHERE NOT EXISTS (SELECT 1 FROM fin_account WHERE code = '5610');
+              INSERT INTO fin_account (code, name, account_type, display_order)
+              SELECT '5620', 'Insurance finance expense - contractual service margin', 'EXPENSE', 21
+              WHERE NOT EXISTS (SELECT 1 FROM fin_account WHERE code = '5620');
+              INSERT INTO fin_posting_rule (event_type, debit_account, credit_account, amount_field, business_domain,
+                description, status, version, updated_by, updated_at, effective_from, approval_status, approved_by,
+                approved_at, cost_centre, failure_mode, change_reason)
+              SELECT seed.e, seed.dr, seed.cr, 'amount', 'SHARED', seed.d, 'ACTIVE', 1, 'system', CURRENT_TIMESTAMP,
+                     DATE '2000-01-01', 'APPROVED', 'system', CURRENT_TIMESTAMP, 'CC-ACT', 'CONTINUE',
+                     'Labelled IFRS 17 formula posts to the subledger'
+              FROM (
+                SELECT 'Ifrs17BelRecognised' e, '5600' dr, '2400' cr, 'Best estimate liability recognised' d UNION ALL
+                SELECT 'Ifrs17RiskAdjustmentRecognised', '5610', '2410', 'Risk adjustment recognised' UNION ALL
+                SELECT 'Ifrs17CsmRecognised', '5620', '2420', 'Contractual service margin recognised'
+              ) seed
+              WHERE NOT EXISTS (SELECT 1 FROM fin_posting_rule x WHERE x.event_type = seed.e);

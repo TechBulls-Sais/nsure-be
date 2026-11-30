@@ -29,16 +29,22 @@ public class SimulatedOutboundFeeds {
 
     @Bean
     DomainEventHandler partnerWebhookFeed(JdbcTemplate jdbc,
-            @Value("${nsure.integration.webhook-signing-secret:local-partner-webhook-secret}") String secret) {
-        return new Feed(jdbc, secret, PARTNER_WEBHOOKS, "PARTNER_WEBHOOKS", Set.of(Events.POLICY_ISSUED,
+            @Value("${nsure.integration.webhook-signing-secret:local-partner-webhook-secret}") String secret,
+            @Value("${nsure.integration.webhook-url:}") String url) {
+        Feed feed = new Feed(jdbc, secret, PARTNER_WEBHOOKS, "PARTNER_WEBHOOKS", Set.of(Events.POLICY_ISSUED,
                 Events.COVER_LAPSED, Events.POLICY_REINSTATED, Events.POLICY_TERMINATED, Events.MEMBER_COVER_AUTHORISED,
                 Events.CLAIM_PAYMENT_SETTLED));
+        feed.url = url == null || url.isBlank() ? null : url.trim();
+        return feed;
     }
 
     @Bean
     DomainEventHandler reinsurerBordereauFeed(JdbcTemplate jdbc,
-            @Value("${nsure.integration.webhook-signing-secret:local-partner-webhook-secret}") String secret) {
-        return new Feed(jdbc, secret, REINSURER_FEED, "REINSURER", Set.of(Events.BORDEREAU_SUBMITTED));
+            @Value("${nsure.integration.webhook-signing-secret:local-partner-webhook-secret}") String secret,
+            @Value("${nsure.providers.reinsurer.url:}") String url) {
+        Feed feed = new Feed(jdbc, secret, REINSURER_FEED, "REINSURER", Set.of(Events.BORDEREAU_SUBMITTED));
+        feed.url = url == null || url.isBlank() ? null : url.trim();
+        return feed;
     }
 
     /** One simulated outbound transmission per event, idempotent on the event id. */
@@ -49,6 +55,10 @@ public class SimulatedOutboundFeeds {
         private final String name;
         private final String interfaceCode;
         private final Set<String> types;
+        /** NS-SH12-002: where webhooks are POSTed; null keeps the simulated transmission record only. */
+        String url;
+        private static final java.net.http.HttpClient HTTP = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(java.time.Duration.ofSeconds(5)).build();
 
         Feed(JdbcTemplate jdbc, String secret, String name, String interfaceCode, Set<String> types) {
             this.jdbc = jdbc;
@@ -78,6 +88,26 @@ public class SimulatedOutboundFeeds {
             String envelope = "{\"eventId\":\"" + event.eventId() + "\",\"eventType\":\"" + event.eventType()
                     + "\",\"aggregateRef\":\"" + event.aggregateRef() + "\",\"occurredAt\":\"" + event.occurredAt()
                     + "\",\"data\":" + event.data() + "}";
+            if (url != null) {
+                // NS-SH12-002: a real HTTP delivery, signed, to the configured endpoint (the mock partner receiver
+                // until partners are connected). A failure throws, so the outbox retries it with back-off.
+                try {
+                    java.net.http.HttpResponse<String> response = HTTP.send(java.net.http.HttpRequest.newBuilder(
+                                    java.net.URI.create(url)).timeout(java.time.Duration.ofSeconds(10))
+                            .header("Content-Type", "application/json").header("X-Nsure-Signature", "sha256="
+                                    + hmac(envelope)).header("X-Nsure-Event-Id", event.eventId())
+                            .POST(java.net.http.HttpRequest.BodyPublishers.ofString(envelope)).build(),
+                            java.net.http.HttpResponse.BodyHandlers.ofString());
+                    if (response.statusCode() / 100 != 2) {
+                        throw new IllegalStateException("Webhook endpoint answered " + response.statusCode());
+                    }
+                } catch (java.io.IOException e) {
+                    throw new IllegalStateException("Webhook delivery failed: " + e.getMessage(), e);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Webhook delivery interrupted", e);
+                }
+            }
             jdbc.update("insert into int_outbound_message (interface_code, handler_name, event_id, event_type,"
                     + " aggregate_ref, payload_hash, signature, ack_ref, transmitted_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     interfaceCode, name, event.eventId(), event.eventType(), event.aggregateRef(), sha256(envelope),

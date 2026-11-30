@@ -1,0 +1,135 @@
+databaseChangeLog:
+  - changeSet:
+      id: 240-product-controls
+      author: nsure
+      comment: >
+        NS-SH02-001 typed settings catalogue with an owner per setting; NS-SH02-002 versioned calculation formulas as
+        release manifest components; NS-SH02-003 mandatory Finance, Legal and Commercial sign-offs before activation;
+        NS-SH03-002 discount, fee and tax price components; NS-SH03-005 persisted calculation traces for replay;
+        NS-SH05-005 per-event claim limits by product and claim type, with an accident multiplier (section 06 double
+        accidental benefit). Values seeded here are demo defaults pending insurer decisions D01-D18.
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO app_permission (permission_group, code, entity_name, action_name, can_maker_checker, function_name)
+              SELECT seed.g, seed.c, seed.e, seed.a, FALSE, seed.f FROM (
+                SELECT 'product' g, 'SIGN_OFF_FINANCE' c, 'PRODUCT_RELEASE' e, 'SIGN_OFF' a, 'Finance sign-off of a product release' f UNION ALL
+                SELECT 'product', 'SIGN_OFF_LEGAL', 'PRODUCT_RELEASE', 'SIGN_OFF', 'Legal sign-off of a product release' UNION ALL
+                SELECT 'product', 'SIGN_OFF_COMMERCIAL', 'PRODUCT_RELEASE', 'SIGN_OFF', 'Commercial sign-off of a product release'
+              ) seed WHERE NOT EXISTS (SELECT 1 FROM app_permission x WHERE x.code = seed.c);
+              INSERT INTO app_role_permission (role_id, permission_id)
+              SELECT r.id, p.id FROM app_role r JOIN app_permission p
+                ON p.code IN ('SIGN_OFF_FINANCE', 'SIGN_OFF_LEGAL', 'SIGN_OFF_COMMERCIAL')
+              WHERE r.name = 'Super Admin'
+                AND NOT EXISTS (SELECT 1 FROM app_role_permission x WHERE x.role_id = r.id AND x.permission_id = p.id);
+        - createTable:
+            tableName: prod_release_signoff
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: config_ref, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: version_no, type: int, constraints: {nullable: false}}
+              - column: {name: function_code, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: manifest_checksum, type: varchar(64)}
+              - column: {name: note, type: varchar(500)}
+              - column: {name: signed_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: signed_at, type: timestamp(6), constraints: {nullable: false}}
+        - createTable:
+            tableName: prod_formula_version
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: formula_code, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: version_no, type: int, constraints: {nullable: false}}
+              - column: {name: expression, type: varchar(1000), constraints: {nullable: false}}
+              - column: {name: checksum, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: approved_by, type: varchar(100)}
+              - column: {name: approved_at, type: timestamp(6)}
+        - addUniqueConstraint:
+            tableName: prod_formula_version
+            columnNames: formula_code, version_no
+            constraintName: uk_prod_formula_version
+        - createTable:
+            tableName: prod_claim_limit
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: product, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: claim_type, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: max_per_event, type: "decimal(19,2)"}
+              - column: {name: accident_multiplier, type: "decimal(7,2)"}
+              - column: {name: description, type: varchar(300)}
+              - column: {name: active, type: boolean, constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100)}
+              - column: {name: updated_at, type: timestamp(6)}
+        - createTable:
+            tableName: prod_price_component
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: product, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: component_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: name, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: basis, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: component_value, type: "decimal(19,4)", constraints: {nullable: false}}
+              - column: {name: channel, type: varchar(30)}
+              - column: {name: effective_from, type: date, constraints: {nullable: false}}
+              - column: {name: effective_to, type: date}
+              - column: {name: active, type: boolean, constraints: {nullable: false}}
+              - column: {name: updated_by, type: varchar(100)}
+              - column: {name: updated_at, type: timestamp(6)}
+        - createTable:
+            tableName: calc_trace
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: trace_ref, type: varchar(24), constraints: {nullable: false, unique: true}}
+              - column: {name: calc_type, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: subject_ref, type: varchar(30)}
+              - column: {name: formula_code, type: varchar(40)}
+              - column: {name: formula_version, type: int}
+              - column: {name: inputs_json, type: varchar(4000), constraints: {nullable: false}}
+              - column: {name: result, type: "decimal(19,2)"}
+              - column: {name: trace_text, type: varchar(2000)}
+              - column: {name: input_hash, type: varchar(64), constraints: {nullable: false}}
+              - column: {name: created_by, type: varchar(100)}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+        - createIndex:
+            tableName: calc_trace
+            indexName: ix_calc_trace_subject
+            columns:
+              - column: {name: subject_ref}
+        - createTable:
+            tableName: prod_setting_catalogue
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: setting_key, type: varchar(60), constraints: {nullable: false, unique: true}}
+              - column: {name: label, type: varchar(120), constraints: {nullable: false}}
+              - column: {name: value_type, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: unit, type: varchar(20)}
+              - column: {name: min_value, type: "decimal(19,2)"}
+              - column: {name: max_value, type: "decimal(19,2)"}
+              - column: {name: owner_function, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: source_column, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: description, type: varchar(500)}
+        - sql:
+            sql: |
+              INSERT INTO prod_setting_catalogue (setting_key, label, value_type, unit, min_value, max_value, owner_function, source_column, description) VALUES
+                ('ENTRY_AGE_MIN', 'Minimum entry age', 'INTEGER', 'years', 0, 99, 'ACTUARIAL', 'ins_product.min_entry_age', 'Youngest age a main insured may join'),
+                ('ENTRY_AGE_MAX', 'Maximum entry age', 'INTEGER', 'years', 0, 99, 'ACTUARIAL', 'ins_product.max_entry_age', 'Oldest age a main insured may join'),
+                ('COVER_AMOUNT', 'Cover amount per plan', 'MONEY', 'currency', 0, NULL, 'PRODUCT', 'ins_cover_tier.cover_amount', 'Sum assured of each plan tier'),
+                ('PREMIUM', 'Premium per plan', 'MONEY', 'currency', 0, NULL, 'ACTUARIAL', 'ins_cover_tier.premium', 'Flat premium of a plan without a rate table'),
+                ('GRACE_DAYS', 'Grace period', 'INTEGER', 'days', 0, 90, 'PRODUCT', 'ins_product_version.grace_period_days', 'Days after the due date cover continues unpaid'),
+                ('WAITING_DAYS', 'Waiting period', 'INTEGER', 'days', 0, 730, 'PRODUCT', 'ins_product_version.waiting_period_days', 'Days from cover start before non-accidental claims are covered'),
+                ('MAX_PER_EVENT', 'Per-event claim limit', 'MONEY', 'currency', 0, NULL, 'CLAIMS', 'prod_claim_limit.max_per_event', 'Most one claim event pays for a claim type'),
+                ('PRICE_COMPONENT', 'Discounts, fees and taxes', 'DECIMAL', 'percent/amount', NULL, NULL, 'FINANCE', 'prod_price_component.component_value', 'Components added to or taken off the risk premium'),
+                ('COMMISSION_RATE', 'Commission rates', 'DECIMAL', 'percent', 0, 100, 'DISTRIBUTION', 'dist_commission_rule.initial_rate_percent', 'Initial and renewal commission per intermediary type');
+              INSERT INTO prod_formula_version (formula_code, version_no, expression, checksum, status, created_by, approved_by, approved_at) VALUES
+                ('PREMIUM', 1, 'sum(rate per life x cover multiple) or flat tier premium; then price components (discount, fee, tax) in that order', 'seed-premium-v1', 'APPROVED', 'system', 'system', CURRENT_TIMESTAMP),
+                ('LOADING', 1, 'base premium x (1 + loading percent / 100), rounded once at the end', 'seed-loading-v1', 'APPROVED', 'system', 'system', CURRENT_TIMESTAMP),
+                ('PRORATION', 1, '(new premium - old premium) x days remaining in the paid period / days in the period', 'seed-proration-v1', 'APPROVED', 'system', 'system', CURRENT_TIMESTAMP),
+                ('REFUND', 1, 'single premium x unearned months / term months x (100 - deduction percent) / 100', 'seed-refund-v1', 'APPROVED', 'system', 'system', CURRENT_TIMESTAMP),
+                ('CLAIM_LIMIT', 1, 'min(sum assured on the event date, per-event limit) x accident multiplier for an accidental event, capped at the limit x multiplier', 'seed-claim-limit-v1', 'APPROVED', 'system', 'system', CURRENT_TIMESTAMP);
+              INSERT INTO prod_claim_limit (product, claim_type, max_per_event, accident_multiplier, description, active, updated_by, updated_at)
+              SELECT 'Family Funeral', 'Funeral benefit', 50000.00, 2.00, 'Demo default (section 06): funeral benefit at most 50,000 per event; an accidental death pays double (double accidental benefit) up to 100,000 including the optional life cover', TRUE, 'system', CURRENT_TIMESTAMP
+              WHERE EXISTS (SELECT 1 FROM ins_product WHERE name = 'Family Funeral');
+              INSERT INTO prod_claim_limit (product, claim_type, max_per_event, accident_multiplier, description, active, updated_by, updated_at)
+              SELECT 'Family Funeral', 'Optional life cover', 250000.00, NULL, 'Demo default (section 06): optional life cover rider up to 250,000', TRUE, 'system', CURRENT_TIMESTAMP
+              WHERE EXISTS (SELECT 1 FROM ins_product WHERE name = 'Family Funeral');

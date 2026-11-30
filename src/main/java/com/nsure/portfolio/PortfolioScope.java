@@ -16,13 +16,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * NS-SH11-002: a staff user with portfolio rows sees only those customers, policies, products, intermediaries or
- * schemes. A user with no rows, and a super administrator, see the whole book. Customers are never matched by name.
+ * NS-SH11-002: staff see nothing until a portfolio row is recorded. A row of kind ALL is the whole book. Any
+ * narrower row (customer, policy, product, intermediary, scheme) replaces ALL. A super administrator sees the book.
+ * Customers are never matched by name.
  */
 @Service
 public class PortfolioScope {
 
-    static final Set<String> KINDS = Set.of("CUSTOMER", "POLICY", "PRODUCT", "INTERMEDIARY", "SCHEME");
+    static final Set<String> KINDS = Set.of("CUSTOMER", "POLICY", "PRODUCT", "INTERMEDIARY", "SCHEME", "ALL");
 
     private final EntityManager em;
     private final JdbcTemplate jdbc;
@@ -50,21 +51,31 @@ public class PortfolioScope {
                 "select scope_kind, scope_ref from sec_staff_scope where lower(username) = ?",
                 user.getUsername().toLowerCase(Locale.ROOT));
         if (rows.isEmpty()) {
-            return Access.open();
+            return Access.closed();
         }
         Access access = new Access();
+        boolean wholeBook = false;
         for (Map<String, Object> row : rows) {
             String kind = String.valueOf(col(row, "scope_kind"));
             String ref = String.valueOf(col(row, "scope_ref"));
             switch (kind) {
+                case "ALL" -> wholeBook = true;
                 case "CUSTOMER" -> access.customers.add(ref);
                 case "POLICY" -> access.policies.add(ref);
                 case "PRODUCT" -> access.products.add(ref);
                 case "INTERMEDIARY" -> access.policies.addAll(assigned(ref));
-                case "SCHEME" -> access.customers.addAll(members(ref));
+                case "SCHEME" -> {
+                    access.schemes.add(ref);
+                    access.customers.addAll(members(ref));
+                }
                 default -> {
                 }
             }
+        }
+        boolean narrowed = !access.customers.isEmpty() || !access.policies.isEmpty() || !access.products.isEmpty()
+                || !access.schemes.isEmpty();
+        if (!narrowed) {
+            return wholeBook ? Access.open() : Access.closed();
         }
         if (!access.policies.isEmpty()) {
             for (Object[] pair : em.createQuery(
@@ -188,11 +199,16 @@ public class PortfolioScope {
         private final java.util.HashSet<String> customers = new java.util.HashSet<>();
         private final java.util.HashSet<String> policies = new java.util.HashSet<>();
         private final java.util.HashSet<String> products = new java.util.HashSet<>();
+        private final java.util.HashSet<String> schemes = new java.util.HashSet<>();
 
         static Access open() {
             Access access = new Access();
             access.open = true;
             return access;
+        }
+
+        static Access closed() {
+            return new Access();
         }
 
         public boolean allowsPolicy(InsurancePolicy policy) {
@@ -211,6 +227,29 @@ public class PortfolioScope {
 
         public boolean allowsApplication(InsuranceApplication application) {
             return open || customers.contains(application.getCustomerRef()) || products.contains(application.getProduct());
+        }
+
+        public boolean allowsScheme(String ref) {
+            return open || schemes.contains(ref);
+        }
+
+        /** Detail, export and group reads use the same book as the lists. An out-of-book record is not found. */
+        public void requirePolicy(InsurancePolicy policy) {
+            if (!allowsPolicy(policy)) {
+                throw new NotFoundException("Policy " + policy.getRef() + " not found");
+            }
+        }
+
+        public void requireClaim(InsuranceClaim claim) {
+            if (!allowsClaim(claim)) {
+                throw new NotFoundException("Claim " + claim.getRef() + " not found");
+            }
+        }
+
+        public void requireScheme(String ref) {
+            if (!allowsScheme(ref)) {
+                throw new NotFoundException("Scheme " + ref + " not found");
+            }
         }
     }
 }

@@ -74,7 +74,9 @@ public final class UnderwritingViews {
             String note,
             Long lifeId,
             int reminderCount,
-            LocalDateTime lastRemindedAt) {
+            LocalDateTime lastRemindedAt,
+            // NS-IL02-002: the benefit the evidence is asked for; null is every benefit.
+            String benefit) {
     }
 
     public record DecisionView(
@@ -92,7 +94,16 @@ public final class UnderwritingViews {
             String lifeRef,
             String benefit,
             BigDecimal sumAssured,
-            String evidenceBasis) {
+            String evidenceBasis,
+            // NS-IL02-004: the risk class decided and the override it used, if any.
+            String riskClass,
+            String overrideRef) {
+    }
+
+    /** NS-IL02-004: a decision outside the decider's authority, its reason, and who approved it. */
+    public record OverrideView(Long id, String ref, String caseRef, String decision, String breach, String reason,
+            String status, String requestedBy, LocalDateTime requestedAt, String decidedBy, LocalDateTime decidedAt,
+            String decisionNote, LocalDateTime usedAt) {
     }
 
     /** One other contract the customer holds, counted in the aggregate exposure. */
@@ -141,7 +152,8 @@ public final class UnderwritingViews {
     }
 
     public record AuthorityView(Long roleId, String role, BigDecimal maxSumAssured, String updatedBy,
-            LocalDateTime updatedAt, BigDecimal maxLoadingPercent, List<String> decisionTypes) {
+            LocalDateTime updatedAt, BigDecimal maxLoadingPercent, List<String> decisionTypes, List<String> products,
+            String maxRiskClass) {
     }
 
     public record Summary(long referred, long evidencePending, long offersPending, long acceptedToday,

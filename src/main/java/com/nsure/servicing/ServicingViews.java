@@ -121,7 +121,9 @@ public final class ServicingViews {
             String description,
             boolean active,
             String updatedBy,
-            LocalDateTime updatedAt) {
+            LocalDateTime updatedAt,
+            // NS-IL03-005: set when the change waits for a second person's approval and is not yet in force.
+            String pendingChangeRef) {
     }
 
     public record ServicingRuleView(

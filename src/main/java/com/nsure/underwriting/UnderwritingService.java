@@ -95,7 +95,12 @@ public class UnderwritingService {
      * What the signed-in user may decide (NS-IL02-004): the largest aggregate exposure and loading, and the decision
      * types. A null limit or type set means not limited.
      */
-    record Mandate(BigDecimal maxSumAssured, BigDecimal maxLoadingPercent, Set<String> decisionTypes) {
+    record Mandate(BigDecimal maxSumAssured, BigDecimal maxLoadingPercent, Set<String> decisionTypes,
+            Set<String> products, String maxRiskClass) {
+        Mandate(BigDecimal maxSumAssured, BigDecimal maxLoadingPercent, Set<String> decisionTypes) {
+            this(maxSumAssured, maxLoadingPercent, decisionTypes, null, null);
+        }
+
         boolean covers(BigDecimal exposure) {
             return maxSumAssured == null || exposure.compareTo(maxSumAssured) <= 0;
         }
@@ -103,6 +108,33 @@ public class UnderwritingService {
         boolean allows(String decision) {
             return decisionTypes == null || decisionTypes.contains(decision);
         }
+
+        /** NS-IL02-004: authority by product. */
+        boolean coversProduct(String product) {
+            return products == null || (product != null && products.stream().anyMatch(p -> p.equalsIgnoreCase(product)));
+        }
+
+        /** NS-IL02-004: authority by risk class. */
+        boolean coversRisk(String riskClass) {
+            return maxRiskClass == null || RISK_CLASSES.indexOf(riskClass) <= RISK_CLASSES.indexOf(maxRiskClass);
+        }
+    }
+
+    /** NS-IL02-004: risk classes in ascending order of risk. */
+    static final List<String> RISK_CLASSES = List.of("STANDARD", "RATED", "HEAVILY_RATED", "DECLINED");
+
+    /** The risk class a decision puts the case in: the loading and exclusion it carries, or a decline. */
+    static String riskClassOf(String decision, BigDecimal loading, String exclusion) {
+        if (DECLINE.equals(decision)) {
+            return "DECLINED";
+        }
+        if (loading != null && loading.compareTo(HUNDRED) > 0) {
+            return "HEAVILY_RATED";
+        }
+        if ((loading != null && loading.signum() > 0) || (exclusion != null && !exclusion.isBlank())) {
+            return "RATED";
+        }
+        return "STANDARD";
     }
 
     /** The terms an issued policy takes from underwriting; {@code premium} is null when the applied premium stands. */
@@ -311,14 +343,15 @@ public class UnderwritingService {
                         e.dueDate, EV_REQUESTED.equals(e.status) && e.dueDate.isBefore(today), e.requestedBy,
                         e.requestedAt, e.resolvedBy, e.resolvedAt,
                         // NS-IL02-002, AT-IL02-03: the request is visible, the clinical detail is not.
-                        e.restricted && !clinical ? null : e.note, e.lifeId, e.reminderCount, e.lastRemindedAt))
+                        e.restricted && !clinical ? null : e.note, e.lifeId, e.reminderCount, e.lastRemindedAt,
+                        e.benefit))
                 .toList();
         List<UnderwritingViews.DecisionView> decisions = em.createQuery(
                         "select d from UwDecision d where d.caseRef = :ref order by d.sequenceNo", Decision.class)
                 .setParameter("ref", c.ref).getResultList().stream()
                 .map(d -> new UnderwritingViews.DecisionView(d.sequenceNo, d.decision, d.loadingPercent, d.exclusion,
                         d.postponeUntil, d.reason, d.offerVersion, d.offerPremium, d.decidedBy, d.decidedAt,
-                        d.lifeRef, d.benefit, d.sumAssured, d.evidenceBasis))
+                        d.lifeRef, d.benefit, d.sumAssured, d.evidenceBasis, d.riskClass, d.overrideRef))
                 .toList();
         List<UnderwritingViews.ExposureLine> exposure = c.customerRef == null ? List.of()
                 : em.createQuery("select p from InsurancePolicy p where p.customerRef = :ref order by p.id desc",
@@ -368,6 +401,9 @@ public class UnderwritingService {
         Evidence row = requestEvidenceRow(c, life == null ? c.customerName : clip(life, 150), requirement,
                 body.path("restricted").asBoolean(false), due, user.getUsername());
         row.lifeId = insured == null ? null : insured.getId();
+        // NS-IL02-002: evidence per life and per benefit (a critical-illness report is not needed for life cover).
+        String benefit = optional(body, "benefit");
+        row.benefit = benefit == null ? null : clip(benefit, 60);
         c.status = EVIDENCE_PENDING;
         c.updatedAt = LocalDateTime.now();
         return detail(c, user);
@@ -459,14 +495,24 @@ public class UnderwritingService {
         c.aggregateExposure = exposureOf(app.getCustomerRef()).add(c.sumAssured);
         // AT-IL02-01: authority is measured on the aggregate exposure (all cover in force plus this application).
         Mandate mandate = mandateOf(user);
+        // NS-IL02-004: every way the decision is outside the decider's authority; an approved override covers them.
+        List<String> breaches = new ArrayList<>();
         if (!mandate.covers(c.aggregateExposure)) {
-            throw new NoAuthorizationException("The total cover of " + Money.text(c.aggregateExposure)
+            breaches.add("The total cover of " + Money.text(c.aggregateExposure)
                     + " (aggregate exposure) is above your underwriting authority of "
                     + Money.text(mandate.maxSumAssured()) + ". Refer the case to a senior underwriter.");
         }
         if (!mandate.allows(decision)) {
-            throw new NoAuthorizationException("Your underwriting authority does not include "
+            breaches.add("Your underwriting authority does not include "
                     + decision.replace('_', ' ').toLowerCase(Locale.ROOT) + ". Refer the case to a senior underwriter.");
+        }
+        if (!mandate.coversProduct(c.product)) {
+            breaches.add("Your underwriting authority does not cover " + c.product
+                    + ". Refer the case to an underwriter for that product.");
+        }
+        if (!breaches.isEmpty() && approvedOverride(c.ref, decision) == null) {
+            throw new NoAuthorizationException(String.join(" ", breaches)
+                    + " Or ask for an override with the reason, approved by someone else.");
         }
         boolean accepting = ACCEPT_STANDARD.equals(decision) || ACCEPT_WITH_TERMS.equals(decision);
         if (accepting && outstanding(c.ref) > 0) {
@@ -494,7 +540,7 @@ public class UnderwritingService {
                             + rules.versionLabel + ".");
                 }
                 if (mandate.maxLoadingPercent() != null && loading.compareTo(mandate.maxLoadingPercent()) > 0) {
-                    throw new NoAuthorizationException("A loading of " + loading.stripTrailingZeros().toPlainString()
+                    breaches.add("A loading of " + loading.stripTrailingZeros().toPlainString()
                             + "% is above your authority of " + mandate.maxLoadingPercent().stripTrailingZeros()
                             .toPlainString() + "%. Refer the case to a senior underwriter.");
                 }
@@ -514,6 +560,20 @@ public class UnderwritingService {
             postponeUntil = LocalDate.parse(until);
             if (!postponeUntil.isAfter(com.nsure.common.BusinessTime.today())) {
                 throw new IllegalArgumentException("The postponement date must be in the future.");
+            }
+        }
+        String riskClass = riskClassOf(decision, loading, exclusion);
+        if (!mandate.coversRisk(riskClass)) {
+            breaches.add("A " + riskClass.replace('_', ' ').toLowerCase(Locale.ROOT) + " decision is above your"
+                    + " underwriting authority (" + mandate.maxRiskClass().replace('_', ' ').toLowerCase(Locale.ROOT)
+                    + "). Refer the case to a senior underwriter.");
+        }
+        String overrideRef = null;
+        if (!breaches.isEmpty()) {
+            overrideRef = approvedOverride(c.ref, decision);
+            if (overrideRef == null) {
+                throw new NoAuthorizationException(String.join(" ", breaches)
+                        + " Or ask for an override with the reason, approved by someone else.");
             }
         }
 
@@ -547,8 +607,15 @@ public class UnderwritingService {
                 c.status = OFFERED;
                 c.offerVersion = c.offerVersion + 1;
                 c.offerStatus = OFFER_PENDING;
+                // NS-IL02-005: the loaded premium comes from the rating service, with its trace.
                 c.offerPremium = loading == null ? c.appliedPremium
-                        : c.appliedPremium.multiply(HUNDRED.add(loading)).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+                        : com.nsure.rating.Loadings.apply(c.appliedPremium, loading).premium();
+                if (loading != null && controls != null) {
+                    // NS-SH03-005: the loaded premium is traced so it can be replayed.
+                    com.nsure.rating.Loadings.Loaded l = com.nsure.rating.Loadings.apply(c.appliedPremium, loading);
+                    controls.trace("LOADING", c.ref, "LOADING", Map.of("basePremium", c.appliedPremium.toPlainString(),
+                            "loadingPercent", loading.toPlainString()), l.premium(), l.trace(), user.getUsername());
+                }
                 app.setStatus("Offered");
             }
             case POSTPONE -> {
@@ -567,7 +634,14 @@ public class UnderwritingService {
         if (lifeRef != null && lifeRef.length() > 20) {
             throw new IllegalArgumentException("lifeRef is too long.");
         }
-        addDecision(c, now, lifeRef, benefit);
+        Decision recorded = addDecision(c, now, lifeRef, benefit);
+        recorded.riskClass = riskClass;
+        recorded.overrideRef = overrideRef;
+        if (overrideRef != null) {
+            em.createNativeQuery("update uw_override set used_at = ? where record_ref = ?")
+                    .setParameter(1, now).setParameter(2, overrideRef).executeUpdate();
+            audit.record(user.getUsername(), "Underwriting override used", "UnderwritingCase", c.ref, overrideRef);
+        }
         // The timeline names the decision, not its clinical reasons (those stay on the underwriting case).
         logApplication(app, "Underwriting decision", before, decision.replace('_', ' ').toLowerCase(Locale.ROOT)
                 + (ACCEPT_WITH_TERMS.equals(decision) ? ", offer v" + c.offerVersion : "") + " (" + c.ref + ")",
@@ -1235,7 +1309,11 @@ public class UnderwritingService {
                     return new UnderwritingViews.AuthorityView(role.getId(), role.getName(),
                             a == null ? null : a.maxSumAssured, a == null ? null : a.updatedBy,
                             a == null ? null : a.updatedAt, a == null ? null : a.maxLoadingPercent,
-                            a == null || a.decisionTypes == null ? null : codes(a.decisionTypes));
+                            a == null || a.decisionTypes == null ? null : codes(a.decisionTypes),
+                            a == null || a.products == null ? null
+                                    : java.util.Arrays.stream(a.products.split(",")).map(String::trim)
+                                            .filter(p -> !p.isEmpty()).toList(),
+                            a == null ? null : a.maxRiskClass);
                 })
                 .toList();
     }
@@ -1279,6 +1357,27 @@ public class UnderwritingService {
                         + " DECLINE.");
             }
             a.decisionTypes = types.isEmpty() || types.containsAll(DECISION_TYPES) ? null : String.join(",", types);
+            // NS-IL02-004: authority by product and by risk class (blank is not limited).
+            List<String> products = new ArrayList<>();
+            if (body.has("products") && body.get("products").isArray()) {
+                body.get("products").forEach(p -> {
+                    if (!p.asText().isBlank()) {
+                        products.add(p.asText().trim());
+                    }
+                });
+            } else if (optional(body, "products") != null) {
+                for (String p : optional(body, "products").split(",")) {
+                    if (!p.isBlank()) {
+                        products.add(p.trim());
+                    }
+                }
+            }
+            a.products = products.isEmpty() ? null : clip(String.join(",", products), 500);
+            String risk = optional(body, "maxRiskClass");
+            if (risk != null && !RISK_CLASSES.contains(risk.toUpperCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("maxRiskClass must be one of " + String.join(", ", RISK_CLASSES) + ".");
+            }
+            a.maxRiskClass = risk == null ? null : risk.toUpperCase(Locale.ROOT);
             a.updatedBy = user.getUsername();
             a.updatedAt = LocalDateTime.now();
             em.persist(a);
@@ -1300,7 +1399,7 @@ public class UnderwritingService {
         addDecision(c, now, null, null);
     }
 
-    private void addDecision(Case c, LocalDateTime now, String lifeRef, String benefit) {
+    private Decision addDecision(Case c, LocalDateTime now, String lifeRef, String benefit) {
         Integer last = em.createQuery("select max(d.sequenceNo) from UwDecision d where d.caseRef = :ref",
                 Integer.class).setParameter("ref", c.ref).getSingleResult();
         Decision d = new Decision();
@@ -1327,7 +1426,121 @@ public class UnderwritingService {
                 .map(e -> "#" + e.id + " " + e.requirement + ": " + e.status)
                 .toList();
         d.evidenceBasis = basis.isEmpty() ? "No evidence requested" : clip(String.join("; ", basis), 1000);
+        d.riskClass = riskClassOf(c.decision, c.loadingPercent, c.exclusion);
         em.persist(d);
+        return d;
+    }
+
+    /** NS-SH03-005: calculation traces. */
+    private com.nsure.portfolio.ProductControls controls;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void productControls(com.nsure.portfolio.ProductControls controls) {
+        this.controls = controls;
+    }
+
+    // ── overrides (NS-IL02-004) ───────────────────────────────────────────────────────────────────
+
+    /** The approved, unused override for this case and decision, if any. */
+    private String approvedOverride(String caseRef, String decision) {
+        List<?> rows = em.createNativeQuery("select record_ref from uw_override where case_ref = ? and decision = ?"
+                        + " and status = 'APPROVED' and used_at is null order by id desc")
+                .setParameter(1, caseRef).setParameter(2, decision).getResultList();
+        return rows.isEmpty() ? null : String.valueOf(rows.get(0));
+    }
+
+    /** {decision, breach, reason}: asks for a decision outside the requester's authority; someone else approves it. */
+    @Transactional
+    public UnderwritingViews.OverrideView requestOverride(String ref, JsonNode body) {
+        AppUser user = user("UNDERWRITE_APPLICATION");
+        Case c = find(ref);
+        requireOpen(c);
+        String decision = required(body, "decision", 30).toUpperCase(Locale.ROOT);
+        if (!DECISION_TYPES.contains(decision)) {
+            throw new IllegalArgumentException("decision must be ACCEPT_STANDARD, ACCEPT_WITH_TERMS, POSTPONE or DECLINE.");
+        }
+        String breach = required(body, "breach", 300);
+        String reason = required(body, "reason", 1000);
+        if (reason.length() < 15) {
+            throw new IllegalArgumentException("Give the reason for the override (at least 15 characters).");
+        }
+        Number open = (Number) em.createNativeQuery("select count(*) from uw_override where case_ref = ?"
+                + " and status = 'REQUESTED'").setParameter(1, c.ref).getSingleResult();
+        if (open.intValue() > 0) {
+            throw new ConflictException(ref + " already has an override waiting for approval.");
+        }
+        Number count = (Number) em.createNativeQuery("select count(*) from uw_override").getSingleResult();
+        String overrideRef = String.format("UWO-%05d", count.intValue() + 1);
+        em.createNativeQuery("insert into uw_override (record_ref, case_ref, decision, breach, reason, status,"
+                        + " requested_by, requested_at) values (?, ?, ?, ?, ?, 'REQUESTED', ?, ?)")
+                .setParameter(1, overrideRef).setParameter(2, c.ref).setParameter(3, decision)
+                .setParameter(4, breach).setParameter(5, reason).setParameter(6, user.getUsername())
+                .setParameter(7, LocalDateTime.now()).executeUpdate();
+        audit.record(user.getUsername(), "Underwriting override requested", "UnderwritingCase", c.ref,
+                overrideRef + " " + decision + ": " + breach);
+        return override(overrideRef);
+    }
+
+    @Transactional(readOnly = true)
+    public List<UnderwritingViews.OverrideView> overrides(String caseRef) {
+        user("READ_UNDERWRITING");
+        List<?> refs = caseRef == null || caseRef.isBlank()
+                ? em.createNativeQuery("select record_ref from uw_override order by id desc").getResultList()
+                : em.createNativeQuery("select record_ref from uw_override where case_ref = ? order by id desc")
+                        .setParameter(1, caseRef).getResultList();
+        return refs.stream().map(r -> override(String.valueOf(r))).toList();
+    }
+
+    /** {approve true|false, note}: a senior underwriter (not the requester) approves or rejects the override. */
+    @Transactional
+    public UnderwritingViews.OverrideView decideOverride(String overrideRef, JsonNode body) {
+        AppUser user = user("MANAGE_UNDERWRITING");
+        UnderwritingViews.OverrideView o = override(overrideRef);
+        if (!"REQUESTED".equals(o.status())) {
+            throw new ConflictException(overrideRef + " is already " + o.status().toLowerCase(Locale.ROOT) + ".");
+        }
+        if (user.getUsername().equalsIgnoreCase(o.requestedBy())) {
+            throw new NoAuthorizationException("You asked for " + overrideRef + ", so someone else must approve it.");
+        }
+        String note = required(body, "note", 1000);
+        if (note.length() < 5) {
+            throw new IllegalArgumentException("Say why the override is approved or rejected.");
+        }
+        boolean approve = body.path("approve").asBoolean(false);
+        em.createNativeQuery("update uw_override set status = ?, decided_by = ?, decided_at = ?, decision_note = ?"
+                        + " where record_ref = ?")
+                .setParameter(1, approve ? "APPROVED" : "REJECTED").setParameter(2, user.getUsername())
+                .setParameter(3, LocalDateTime.now()).setParameter(4, note).setParameter(5, overrideRef)
+                .executeUpdate();
+        audit.record(user.getUsername(), "Underwriting override " + (approve ? "approved" : "rejected"),
+                "UnderwritingCase", o.caseRef(), overrideRef + ": " + note);
+        return override(overrideRef);
+    }
+
+    private UnderwritingViews.OverrideView override(String overrideRef) {
+        List<?> rows = em.createNativeQuery("select id, record_ref, case_ref, decision, breach, reason, status,"
+                        + " requested_by, requested_at, decided_by, decided_at, decision_note, used_at from uw_override"
+                        + " where record_ref = ?").setParameter(1, overrideRef).getResultList();
+        if (rows.isEmpty()) {
+            throw new NotFoundException("Override " + overrideRef + " not found");
+        }
+        Object[] r = (Object[]) rows.get(0);
+        return new UnderwritingViews.OverrideView(((Number) r[0]).longValue(), (String) r[1], (String) r[2],
+                (String) r[3], (String) r[4], (String) r[5], (String) r[6], (String) r[7], dateTime(r[8]),
+                (String) r[9], dateTime(r[10]), (String) r[11], dateTime(r[12]));
+    }
+
+    private static LocalDateTime dateTime(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof LocalDateTime t) {
+            return t;
+        }
+        if (v instanceof java.sql.Timestamp t) {
+            return t.toLocalDateTime();
+        }
+        return LocalDateTime.parse(v.toString().replace(' ', 'T'));
     }
 
     private void publishDecided(Case c, String actor) {
@@ -1409,6 +1622,10 @@ public class UnderwritingService {
         boolean sumUnlimited = false;
         boolean loadingUnlimited = false;
         boolean typesUnlimited = false;
+        boolean productsUnlimited = false;
+        boolean riskUnlimited = false;
+        Set<String> products = new java.util.HashSet<>();
+        String risk = null;
         for (Role role : user.getRoles()) {
             if (role.isDisabled() || role.getPermissions().stream()
                     .noneMatch(p -> "UNDERWRITE_APPLICATION".equals(p.getCode()))) {
@@ -1417,8 +1634,22 @@ public class UnderwritingService {
             anyRole = true;
             Authority a = rows.get(role.getId());
             if (a == null) {
-                sumUnlimited = loadingUnlimited = typesUnlimited = true;
+                sumUnlimited = loadingUnlimited = typesUnlimited = productsUnlimited = riskUnlimited = true;
                 continue;
+            }
+            if (a.products == null || a.products.isBlank()) {
+                productsUnlimited = true;
+            } else {
+                for (String p : a.products.split(",")) {
+                    if (!p.isBlank()) {
+                        products.add(p.trim());
+                    }
+                }
+            }
+            if (a.maxRiskClass == null) {
+                riskUnlimited = true;
+            } else if (risk == null || RISK_CLASSES.indexOf(a.maxRiskClass) > RISK_CLASSES.indexOf(risk)) {
+                risk = a.maxRiskClass;
             }
             sum = sum == null || a.maxSumAssured.compareTo(sum) > 0 ? a.maxSumAssured : sum;
             if (a.maxLoadingPercent == null) {
@@ -1436,7 +1667,8 @@ public class UnderwritingService {
             // Super users holding the code through no underwriting role row are not limited (as before).
             return new Mandate(null, null, null);
         }
-        return new Mandate(sumUnlimited ? null : sum, loadingUnlimited ? null : loading, typesUnlimited ? null : types);
+        return new Mandate(sumUnlimited ? null : sum, loadingUnlimited ? null : loading, typesUnlimited ? null : types,
+                productsUnlimited ? null : products, riskUnlimited ? null : risk);
     }
 
     /**

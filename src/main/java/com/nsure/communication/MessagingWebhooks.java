@@ -52,6 +52,18 @@ public class MessagingWebhooks {
     private final EvidenceChain audit;
     private final byte[] secret;
 
+    /** NS-SH09B-006: inbound attachments. */
+    private com.nsure.portfolio.InboundAttachments attachments;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void inboundAttachments(com.nsure.portfolio.InboundAttachments attachments) {
+        this.attachments = attachments;
+    }
+
+    public com.nsure.portfolio.InboundAttachments attachments() {
+        return attachments;
+    }
+
     public MessagingWebhooks(EntityManager em, CommunicationService communications, ServiceDeskService serviceDesk,
             PlatformSecurityContext security, ObjectMapper mapper, Outbox outbox, EvidenceChain audit,
             @Value("${nsure.messaging.webhook-secret:}") String secret,
@@ -121,8 +133,12 @@ public class MessagingWebhooks {
         }
         em.persist(message);
         em.flush();
+        // NS-SH09B-006: attachments are scanned; only clean ones are stored.
+        List<java.util.Map<String, Object>> attached = attachments == null ? List.of()
+                : attachments.store(message.getId(), body.get("attachments"));
         // SH09B: references only, never the sender or the text (NS-API-003).
         java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("attachments", attached.size());
         data.put("inboundId", message.getId());
         data.put("channel", channel);
         data.put("status", message.getStatus());

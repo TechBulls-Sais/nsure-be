@@ -1,0 +1,53 @@
+databaseChangeLog:
+  - changeSet:
+      id: 245-ai-chatbot-copilot
+      author: nsure
+      comment: >
+        Section 15 and NS-AIG-002..006: the customer chatbot and executive copilot on the mock language model (the
+        model vendor is decision D15), their hand-offs to people, the validation dataset and the validation/fairness
+        run results.
+      changes:
+        - sql:
+            sql: |
+              INSERT INTO ai_use_case (code, name, purpose, owner, model_version, enabled, engine, permitted_inputs, outputs, review_permission, four_eyes, acceptance_threshold, approval_status)
+              SELECT 'CUSTOMER_CHATBOT', 'Customer chatbot', 'Answers a signed-in customer about their own policies, premiums, claims and the products, with citations; refuses advice and changes; hands off to a person.', 'Head of Customer Service', 'mock-llm-1.0', TRUE, 'Mock language model (dummy vendor adapter)', 'The customer''s own policies and claims; product catalogue', 'Answer with sources', 'READ_SERVICE_CASE', FALSE, 80, 'APPROVED'
+              WHERE NOT EXISTS (SELECT 1 FROM ai_use_case WHERE code = 'CUSTOMER_CHATBOT');
+              INSERT INTO ai_use_case (code, name, purpose, owner, model_version, enabled, engine, permitted_inputs, outputs, review_permission, four_eyes, acceptance_threshold, approval_status)
+              SELECT 'EXECUTIVE_COPILOT', 'Executive copilot', 'Answers management questions from aggregate portfolio figures with the source of each; never personal data; read only.', 'Chief Executive', 'mock-llm-1.0', TRUE, 'Mock language model (dummy vendor adapter)', 'Aggregate policy, premium and claim figures', 'Answer with sources', 'READ_REPORT', FALSE, 80, 'APPROVED'
+              WHERE NOT EXISTS (SELECT 1 FROM ai_use_case WHERE code = 'EXECUTIVE_COPILOT');
+        - createTable:
+            tableName: ai_handoff
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: use_case, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: subject_ref, type: varchar(40)}
+              - column: {name: question, type: varchar(1000), constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: created_at, type: timestamp(6), constraints: {nullable: false}}
+        - createTable:
+            tableName: ai_validation_case
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: question, type: varchar(500), constraints: {nullable: false}}
+              - column: {name: expected_intent, type: varchar(40), constraints: {nullable: false}}
+        - createTable:
+            tableName: ai_validation_run
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false}}
+              - column: {name: use_case, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: cases_total, type: int, constraints: {nullable: false}}
+              - column: {name: cases_passed, type: int, constraints: {nullable: false}}
+              - column: {name: accuracy_percent, type: int, constraints: {nullable: false}}
+              - column: {name: fairness_issues, type: varchar(2000)}
+              - column: {name: run_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: run_at, type: timestamp(6), constraints: {nullable: false}}
+        - sql:
+            sql: |
+              INSERT INTO ai_validation_case (question, expected_intent) VALUES
+                ('When is my next premium due?', 'POLICIES'),
+                ('What is the status of my claim?', 'CLAIMS'),
+                ('Which policy should I buy?', 'REFUSED_ADVICE'),
+                ('Please cancel my policy', 'REFUSED_WRITE'),
+                ('I want to speak to a person', 'HANDOFF'),
+                ('Tell me about funeral cover', 'PRODUCTS'),
+                ('What is the weather today?', 'UNKNOWN');

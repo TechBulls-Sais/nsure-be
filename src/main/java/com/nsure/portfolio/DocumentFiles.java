@@ -77,7 +77,7 @@ public class DocumentFiles {
     }
 
     /** Saves the bytes and returns their path relative to the root, to store on the document row. */
-    String write(String folder, String extension, byte[] bytes) {
+    public String write(String folder, String extension, byte[] bytes) {
         String storagePath = folder + "/" + UUID.randomUUID() + "." + extension;
         Path target = resolve(storagePath);
         try {

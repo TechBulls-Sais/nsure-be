@@ -52,13 +52,16 @@ public class ComplianceService {
     private final PlatformSecurityContext security;
     private final EvidenceChain audit;
     private final int responseDays;
+    private final com.nsure.portfolio.ReferenceNumbers references;
 
     public ComplianceService(JdbcTemplate jdbc, EntityManager em, PlatformSecurityContext security, EvidenceChain audit,
+            com.nsure.portfolio.ReferenceNumbers references,
             @Value("${nsure.privacy.response-days:30}") int responseDays) {
         this.jdbc = jdbc;
         this.em = em;
         this.security = security;
         this.audit = audit;
+        this.references = references;
         this.responseDays = responseDays;
     }
 
@@ -389,8 +392,10 @@ public class ComplianceService {
     }
 
     private String nextRef(String table, String prefix) {
-        Integer count = jdbc.queryForObject("select count(*) from " + table, Integer.class);
-        return String.format("%s%05d", prefix, (count == null ? 0 : count) + 1);
+        return references.next(prefix, 5, () -> {
+            Integer count = jdbc.queryForObject("select count(*) from " + table, Integer.class);
+            return count == null ? 0 : count;
+        });
     }
 
     private AppUser user(String... anyOf) {

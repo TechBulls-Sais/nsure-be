@@ -43,6 +43,13 @@ public class BatchGateway {
     private final CensusService census;
     private final ObjectMapper mapper;
 
+    private IntegrationExtras extras;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void integrationExtras(IntegrationExtras extras) {
+        this.extras = extras;
+    }
+
     public BatchGateway(JdbcTemplate jdbc, PlatformSecurityContext security, CensusService census, ObjectMapper mapper) {
         this.jdbc = jdbc;
         this.security = security;
@@ -66,7 +73,11 @@ public class BatchGateway {
         if (manifest.isMissingNode() || !manifest.isObject()) {
             throw new InvalidFieldException("manifest", "A census batch needs its manifest.");
         }
-        String csv = text(body, "csv") == null ? "" : body.get("csv").asText().replace("\r\n", "\n").strip();
+        // NS-SH12-002: a file sent encrypted (AES-256-GCM under the partner file key) is decrypted and authenticated
+        // before anything else; one that fails is refused whole.
+        String raw = text(body, "encryptedCsv") != null && extras != null ? extras.decrypt(text(body, "encryptedCsv"))
+                : text(body, "csv") == null ? null : body.get("csv").asText();
+        String csv = raw == null ? "" : raw.replace("\r\n", "\n").strip();
         List<String> lines = csv.isEmpty() ? List.of() : csv.lines().filter(l -> !l.isBlank()).toList();
         int count = Math.max(0, lines.size() - 1);
         String checksum = sha256(csv);
