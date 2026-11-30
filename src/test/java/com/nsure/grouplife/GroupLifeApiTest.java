@@ -91,7 +91,8 @@ class GroupLifeApiTest {
                 .andExpect(status().isOk());
 
         // AT-GL06-01/02: a repeated loan is not added twice; one above the cap is referred with the limit shown.
-        String file = "{\"batchReference\":\"BDX-1\",\"rows\":[{\"lenderLoanId\":\"A1\",\"borrowerName\":\"Thabo M\",\"loanAmount\":200000,\"termMonths\":24},"
+        String file = "{\"batchReference\":\"BDX-1\",\"rows\":[{\"lenderLoanId\":\"A1\",\"borrowerName\":\"Thabo M\","
+                + "\"borrowerIdNumber\":\"123456789\",\"dateOfBirth\":\"1990-01-01\",\"loanAmount\":200000,\"termMonths\":24},"
                 + "{\"lenderLoanId\":\"A2\",\"borrowerName\":\"Lesego K\",\"loanAmount\":900000,\"termMonths\":36}]}";
         mockMvc.perform(json(post("/group-life/schemes/" + scheme + "/credit-loans"), "admin", file))
                 .andExpect(jsonPath("$.accepted").value(1))

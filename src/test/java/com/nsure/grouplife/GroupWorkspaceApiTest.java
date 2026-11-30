@@ -136,7 +136,8 @@ class GroupWorkspaceApiTest {
                 .andExpect(status().isOk());
         com.nsure.testsupport.GroupSchemeSetup.activate(mockMvc, scheme);
         mockMvc.perform(json(post("/group-life/schemes/" + scheme + "/credit-loans"), "admin",
-                        "{\"batchReference\":\"BH-1\",\"rows\":[{\"lenderLoanId\":\"H1\",\"borrowerName\":\"A\",\"loanAmount\":100000,\"termMonths\":12},"
+                        "{\"batchReference\":\"BH-1\",\"rows\":[{\"lenderLoanId\":\"H1\",\"borrowerName\":\"A\","
+                                + "\"borrowerIdNumber\":\"123456789\",\"dateOfBirth\":\"1990-01-01\",\"loanAmount\":100000,\"termMonths\":12},"
                                 + "{\"lenderLoanId\":\"H2\",\"borrowerName\":\"B\",\"loanAmount\":400000,\"termMonths\":12}]}"))
                 .andExpect(status().isOk());
         mockMvc.perform(json(post("/group-life/schemes/" + scheme + "/credit-loans"), "admin",
