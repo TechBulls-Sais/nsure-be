@@ -192,12 +192,18 @@ class GroupAcceptancePackTest {
         List<Integer> ids = JsonPath.read(schemeDetail(scheme), "$.members[?(@.memberKey == 'A1')].id");
         int memberId = ids.get(0);
 
-        mockMvc.perform(json(post("/group/schemes/" + scheme + "/invoices"), "admin", "{\"period\":\"2026-10\"}"))
-                .andExpect(status().isOk());
-        mockMvc.perform(json(post("/group/members/" + memberId + "/suspend-for-arrears"), "secadmin",
-                        "{\"reason\":\"Still in grace\"}"))
-                .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.message").value(containsString("grace period")));
+        // Last month's invoice has ended but is still inside the 30-day grace period, whatever today's date is.
+        // On the 31st no month qualifies (last month ended 31 days ago), so this one check waits for another day.
+        if (LocalDate.now().getDayOfMonth() <= 30) {
+            String lastMonth = java.time.YearMonth.now().minusMonths(1).toString();
+            mockMvc.perform(json(post("/group/schemes/" + scheme + "/invoices"), "admin",
+                            "{\"period\":\"" + lastMonth + "\"}"))
+                    .andExpect(status().isOk());
+            mockMvc.perform(json(post("/group/members/" + memberId + "/suspend-for-arrears"), "secadmin",
+                            "{\"reason\":\"Still in grace\"}"))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.message").value(containsString("grace period")));
+        }
 
         String heldScheme = scheme();
         ok(post("/group/schemes/" + heldScheme + "/categories"), category("STAFF", "FIXED", null, "100000", "500000", null));
