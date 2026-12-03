@@ -1,0 +1,57 @@
+databaseChangeLog:
+  # NS-SH03-001 / D02: the rating factors an insurer approves per product (age basis, gender, tobacco use and
+  # occupation class), the occupation list that gives the class, and each customer's rating details.
+  # The tables start empty: a product without an approved rating basis is priced exactly as before
+  # (rate table by age last birthday, no other factor). Each installation loads its insurer's approved basis as data.
+  - changeSet:
+      id: 256-rating-factors
+      author: nsure
+      changes:
+        - createTable:
+            tableName: ins_rating_basis
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_ins_rating_basis}}
+              - column: {name: product, type: varchar(60), constraints: {nullable: false}}
+              - column: {name: version_label, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: age_basis, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: effective_from, type: date, constraints: {nullable: false}}
+              - column: {name: status, type: varchar(20), constraints: {nullable: false}}
+              - column: {name: note, type: varchar(500)}
+              - column: {name: created_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: approved_by, type: varchar(100)}
+              - column: {name: approved_at, type: timestamp(6)}
+        - addUniqueConstraint:
+            tableName: ins_rating_basis
+            columnNames: product, version_label
+            constraintName: uk_ins_rating_basis_version
+        - createTable:
+            tableName: ins_rating_factor
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_ins_rating_factor}}
+              - column: {name: basis_id, type: bigint, constraints: {nullable: false, foreignKeyName: fk_ins_rating_factor_basis, references: ins_rating_basis(id)}}
+              - column: {name: factor, type: varchar(30), constraints: {nullable: false}}
+              - column: {name: factor_value, type: varchar(40), constraints: {nullable: false}}
+              - column: {name: label, type: varchar(80), constraints: {nullable: false}}
+              - column: {name: multiplier, type: "decimal(7,4)", constraints: {nullable: false}}
+              - column: {name: display_order, type: int, constraints: {nullable: false}}
+        - addUniqueConstraint:
+            tableName: ins_rating_factor
+            columnNames: basis_id, factor, factor_value
+            constraintName: uk_ins_rating_factor_value
+        - createTable:
+            tableName: ins_occupation_class
+            columns:
+              - column: {name: id, type: bigint, autoIncrement: true, constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_ins_occupation_class}}
+              - column: {name: occupation, type: varchar(100), constraints: {nullable: false, unique: true, uniqueConstraintName: uk_ins_occupation_name}}
+              - column: {name: occupation_class, type: int, constraints: {nullable: false}}
+              - column: {name: description, type: varchar(200)}
+              - column: {name: active, type: boolean, defaultValueBoolean: true, constraints: {nullable: false}}
+        - createTable:
+            tableName: ins_rating_profile
+            columns:
+              - column: {name: customer_ref, type: varchar(20), constraints: {primaryKey: true, nullable: false, primaryKeyName: pk_ins_rating_profile}}
+              - column: {name: gender, type: varchar(10)}
+              - column: {name: tobacco_user, type: boolean}
+              - column: {name: occupation, type: varchar(100)}
+              - column: {name: updated_by, type: varchar(100), constraints: {nullable: false}}
+              - column: {name: updated_at, type: timestamp(6), constraints: {nullable: false}}

@@ -40,6 +40,8 @@ public class RateVersionService {
             "product_code,plan,life_type,age_from,age_to,cover_amount,monthly_premium";
 
     private final RateTableService rates;
+    @org.springframework.beans.factory.annotation.Autowired
+    private RatingBasisService ratingBasis;
     private final ControlService controls;
     private final PlatformSecurityContext security;
     private final EntityManager em;
@@ -224,7 +226,9 @@ public class RateVersionService {
             List<LocalDate> birth = policy.getCustomerRef() == null ? List.of() : em.createQuery(
                             "select c.dateOfBirth from CustomerAccount c where c.ref = :ref", LocalDate.class)
                     .setParameter("ref", policy.getCustomerRef()).getResultList();
-            lives.add(new RateTableService.LifeToPrice(self, policy.getCustomerName(), birth.isEmpty() ? null : birth.get(0)));
+            // D02: the main insured is projected on the rating details on record, as a quote would price them.
+            lives.add(new RateTableService.LifeToPrice(self, policy.getCustomerName(), birth.isEmpty() ? null : birth.get(0),
+                    ratingBasis == null ? null : ratingBasis.profile(policy.getCustomerRef())));
             for (PolicyLifeCover life : em.createQuery("select l from PolicyLifeCover l where l.policy = :policy",
                     PolicyLifeCover.class).setParameter("policy", policy).getResultList()) {
                 if (!self.equalsIgnoreCase(life.getLifeType())) {

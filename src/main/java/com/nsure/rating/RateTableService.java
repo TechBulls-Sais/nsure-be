@@ -37,9 +37,12 @@ public class RateTableService {
     private static final int MAX_ERRORS = 12;
 
     private final EntityManager em;
+    /** D02: the approved rating basis (age basis and factors) of each product. */
+    private final RatingBasisService ratingBasis;
 
-    public RateTableService(EntityManager em) {
+    public RateTableService(EntityManager em, RatingBasisService ratingBasis) {
         this.em = em;
+        this.ratingBasis = ratingBasis;
     }
 
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
@@ -47,30 +50,50 @@ public class RateTableService {
 
     /**
      * NS-SH03-001: the age basis the tier's active product configuration states (its {@code ageBasis} rule), the same
-     * one entry-age eligibility uses; LAST_BIRTHDAY when the product states none. Rate bands are read on this basis.
+     * one entry-age eligibility uses; else the age basis of the product's approved rating basis (D02) in force on
+     * {@code day}; LAST_BIRTHDAY when neither states one. Rate bands are read on this basis.
      */
     @Transactional(readOnly = true)
-    public String ageBasis(CoverTier tier) {
+    public String ageBasis(CoverTier tier, LocalDate day) {
         if (tier == null || tier.getId() == null) {
             return "LAST_BIRTHDAY";
         }
+        String configured = configuredAgeBasis(tier);
+        if (configured != null) {
+            return configured;
+        }
+        return ratingBasis.basisFor(tier.getProduct().getName(), day).map(RatingBasisService.Basis::ageBasis)
+                .filter(AGE_BASES::contains).orElse("LAST_BIRTHDAY");
+    }
+
+    @Transactional(readOnly = true)
+    public String ageBasis(CoverTier tier) {
+        return ageBasis(tier, com.nsure.common.BusinessTime.today());
+    }
+
+    private String configuredAgeBasis(CoverTier tier) {
         List<String> rules = em.createQuery("select c.rules from ProductConfiguration c where c.publishedTierId = :id"
                         + " and c.status = :active order by c.id desc", String.class)
                 .setParameter("id", tier.getId()).setParameter("active", "Active").setMaxResults(1).getResultList();
         if (rules.isEmpty() || rules.get(0) == null || rules.get(0).isBlank()) {
-            return "LAST_BIRTHDAY";
+            return null;
         }
         try {
             String basis = JSON.readTree(rules.get(0)).path("ageBasis").asText("").trim().toUpperCase(Locale.ROOT);
-            return AGE_BASES.contains(basis) ? basis : "LAST_BIRTHDAY";
+            return AGE_BASES.contains(basis) ? basis : null;
         } catch (com.fasterxml.jackson.core.JsonProcessingException unreadable) {
-            return "LAST_BIRTHDAY";
+            return null;
         }
     }
 
     /** The label a quote states for the basis, e.g. AGE_LAST_BIRTHDAY. */
     public String ageBasisLabel(CoverTier tier) {
         return "AGE_" + ageBasis(tier);
+    }
+
+    /** D02: the product's approved rating basis in force on {@code day}, if it has one. */
+    public Optional<RatingBasisService.Basis> ratingBasis(CoverTier tier, LocalDate day) {
+        return tier == null ? Optional.empty() : ratingBasis.basisFor(tier.getProduct().getName(), day);
     }
 
     @Transactional(readOnly = true)
@@ -212,7 +235,11 @@ public class RateTableService {
         Map<String, LifeAssuredRule> rules = new LinkedHashMap<>();
         rules(tier).forEach(rule -> rules.put(rule.getRelationship().getRelationshipName(), rule));
         List<RateTableItem> rows = items(version.get());
-        String basis = ageBasis(tier);
+        String basis = ageBasis(tier, today);
+        // D02: gender, tobacco use and occupation class multiply the main insured's band rate when the product's
+        // approved rating basis prices them; other lives are priced on the band alone.
+        Optional<RatingBasisService.Basis> factors = ratingBasis.basisFor(tier.getProduct().getName(), today)
+                .filter(RatingBasisService.Basis::hasFactors);
         List<String> errors = new ArrayList<>();
         Map<String, Integer> counts = new LinkedHashMap<>();
         List<PricedLife> lines = new ArrayList<>();
@@ -255,8 +282,21 @@ public class RateTableService {
                 errors.add("No premium available for " + relationship + " aged " + age + " on the " + plan + " plan.");
                 continue;
             }
+            BigDecimal band = row.get().getMonthlyPremium();
+            BigDecimal premium = band;
+            String rating = null;
+            if (factors.isPresent() && rule.getRelationship().isSelfRelationship()) {
+                try {
+                    RatingBasisService.Applied applied = ratingBasis.apply(factors.get(), life.profile(), band);
+                    premium = applied.premium();
+                    rating = applied.text();
+                } catch (IllegalArgumentException unrated) {
+                    errors.add(who + ": " + unrated.getMessage());
+                    continue;
+                }
+            }
             lines.add(new PricedLife(rule.getRelationship(), life.fullName().trim(), life.dateOfBirth(), age,
-                    row.get().getCoverAmount(), row.get().getMonthlyPremium()));
+                    row.get().getCoverAmount(), premium, band, rating));
         }
         counts.forEach((relationship, count) -> {
             int max = rules.get(relationship).getMaxCount();
@@ -272,7 +312,8 @@ public class RateTableService {
         }
         BigDecimal total = lines.stream().map(PricedLife::monthlyPremium)
                 .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
-        return Optional.of(new PolicyPrice(version.get().getLabel(), lines, total));
+        return Optional.of(new PolicyPrice(version.get().getLabel(), lines, total,
+                factors.map(RatingBasisService.Basis::versionLabel).orElse(null), basis));
     }
 
     /** Each tier's life assured rules, keyed by tier id: who its "add a life" screen may offer (R-7). */
@@ -295,17 +336,40 @@ public class RateTableService {
                 rule.getMinAge(), rule.getMaxAge(), rule.getMaxCount())).toList();
     }
 
-    /** A life to price: its relationship to the main insured (a Relationship Type name), name and birth date. */
-    public record LifeToPrice(String relationship, String fullName, LocalDate dateOfBirth) {
+    /**
+     * A life to price: its relationship to the main insured (a Relationship Type name), name, birth date and, for the
+     * main insured, the rating details (gender, tobacco use, occupation) a factor-rated product needs.
+     */
+    public record LifeToPrice(String relationship, String fullName, LocalDate dateOfBirth, RatingProfile profile) {
+
+        public LifeToPrice(String relationship, String fullName, LocalDate dateOfBirth) {
+            this(relationship, fullName, dateOfBirth, null);
+        }
     }
 
-    /** One rated life (spec 03 section 4.3 lines[]); maps 1:1 onto a Policy Life Cover row (R-16). */
+    /**
+     * One rated life (spec 03 section 4.3 lines[]); maps 1:1 onto a Policy Life Cover row (R-16). {@code bandPremium}
+     * is the age-band rate before rating factors; {@code rating} says which factors applied (null when none did).
+     */
     public record PricedLife(RelationshipType relationship, String fullName, LocalDate dateOfBirth, int age,
-                             BigDecimal coverAmount, BigDecimal monthlyPremium) {
+                             BigDecimal coverAmount, BigDecimal monthlyPremium, BigDecimal bandPremium, String rating) {
+
+        public PricedLife(RelationshipType relationship, String fullName, LocalDate dateOfBirth, int age,
+                BigDecimal coverAmount, BigDecimal monthlyPremium) {
+            this(relationship, fullName, dateOfBirth, age, coverAmount, monthlyPremium, monthlyPremium, null);
+        }
     }
 
-    /** A rate-table price: the version stamped on the record, a line per life and their monthly total. */
-    public record PolicyPrice(String rateTableVersion, List<PricedLife> lines, BigDecimal monthlyTotal) {
+    /**
+     * A rate-table price: the version stamped on the record, a line per life and their monthly total, the rating basis
+     * whose factors applied (null when none) and the age basis the bands were read on.
+     */
+    public record PolicyPrice(String rateTableVersion, List<PricedLife> lines, BigDecimal monthlyTotal,
+            String ratingBasis, String ageBasis) {
+
+        public PolicyPrice(String rateTableVersion, List<PricedLife> lines, BigDecimal monthlyTotal) {
+            this(rateTableVersion, lines, monthlyTotal, null, "LAST_BIRTHDAY");
+        }
     }
 
     private static String ageRange(LifeAssuredRule rule) {

@@ -292,9 +292,12 @@ public class QuoteService {
                     .setParameter("name", line.path("relationship").asText()).getResultStream().findFirst()
                     .orElseThrow(() -> new IllegalStateException("Relationship " + line.path("relationship").asText()
                             + " on " + quote.getRef() + " no longer exists"));
+            BigDecimal monthly = new BigDecimal(line.path("monthlyPremium").asText());
             lines.add(new RateTableService.PricedLife(relationship, line.path("fullName").asText(),
                     LocalDate.parse(line.path("dateOfBirth").asText()), line.path("age").asInt(),
-                    new BigDecimal(line.path("coverAmount").asText()), new BigDecimal(line.path("monthlyPremium").asText())));
+                    new BigDecimal(line.path("coverAmount").asText()), monthly,
+                    line.hasNonNull("bandPremium") ? new BigDecimal(line.path("bandPremium").asText()) : monthly,
+                    line.hasNonNull("rating") ? line.path("rating").asText() : null));
         }
         return lines;
     }
@@ -321,7 +324,7 @@ public class QuoteService {
         List<RateTableService.LifeToPrice> lives = new ArrayList<>();
         for (JsonNode life : inputs.path("lives")) {
             lives.add(new RateTableService.LifeToPrice(life.path("relationship").asText(), life.path("fullName").asText(),
-                    LocalDate.parse(life.path("dateOfBirth").asText())));
+                    LocalDate.parse(life.path("dateOfBirth").asText()), profileOf(life.get("rating"))));
         }
         Optional<RateTableService.PolicyPrice> price = rates.priceAtVersion(tier, lives, quote.getPricedOn(),
                 quote.getRateVersion());
@@ -340,6 +343,25 @@ public class QuoteService {
                 q.isExpired(com.nsure.common.BusinessTime.today()), q.getStatus(), q.getInputHash(), q.getServiceVersion(),
                 read(q.getTraceJson()), q.getDifferences(), q.getAcceptedBy(), q.getAcceptedAt(),
                 q.getAcceptanceNote(), q.getApplicationRef(), q.getPolicyRef(), q.getCreatedBy(), q.getCreatedAt());
+    }
+
+    /**
+     * D02: the rating details the main insured was priced on in this quote version (gender, tobaccoUser, occupation),
+     * or null when the quote was priced without them.
+     */
+    public JsonNode pricedRating(String ref, Integer version) {
+        Quote quote = version == null ? latest(ref) : version(ref, version);
+        JsonNode rating = read(quote.getInputsJson()).path("lives").path(0).get("rating");
+        return rating == null || rating.isNull() ? null : rating;
+    }
+
+    private static com.nsure.rating.RatingProfile profileOf(JsonNode rating) {
+        if (rating == null || rating.isNull() || rating.isMissingNode()) {
+            return null;
+        }
+        return new com.nsure.rating.RatingProfile(rating.hasNonNull("gender") ? rating.get("gender").asText() : null,
+                rating.hasNonNull("tobaccoUser") ? rating.get("tobaccoUser").asBoolean() : null,
+                rating.hasNonNull("occupation") ? rating.get("occupation").asText() : null);
     }
 
     // ── internals ────────────────────────────────────────────────────────────────────────────────
@@ -381,6 +403,17 @@ public class QuoteService {
             node.put("relationship", life.relationship());
             node.put("fullName", life.fullName());
             node.put("dateOfBirth", life.dateOfBirth() == null ? null : life.dateOfBirth().toString());
+            // D02: the rating details the life was priced on, so a replay prices the same facts.
+            if (life.profile() != null && !life.profile().isEmpty()) {
+                ObjectNode rating = node.putObject("rating");
+                rating.put("gender", life.profile().gender());
+                if (life.profile().tobaccoUser() == null) {
+                    rating.putNull("tobaccoUser");
+                } else {
+                    rating.put("tobaccoUser", life.profile().tobaccoUser());
+                }
+                rating.put("occupation", life.profile().occupation());
+            }
         }
 
         // NS-IL01-001: only a product with approved terms in force today can be quoted; the version is on the trace.
@@ -411,6 +444,12 @@ public class QuoteService {
         }
         trace.put("rateVersion", rateVersion);
         trace.put("pricedOn", today.toString());
+        offer.price().ifPresent(p -> {
+            trace.put("ageBasis", "AGE_" + p.ageBasis());
+            if (p.ratingBasis() != null) {
+                trace.put("ratingBasis", p.ratingBasis());
+            }
+        });
         ArrayNode lines = trace.putArray("lines");
         BigDecimal sum = BigDecimal.ZERO;
         for (RateTableService.PricedLife line : offer.lines()) {
@@ -421,7 +460,16 @@ public class QuoteService {
             node.put("age", line.age());
             node.put("coverAmount", line.coverAmount().toPlainString());
             node.put("monthlyPremium", line.monthlyPremium().toPlainString());
-            node.put("step", "Age " + line.age() + " on " + today + " → band rate " + com.nsure.common.InsurerCurrency.code() + " " + Money.text(line.monthlyPremium()));
+            String currency = com.nsure.common.InsurerCurrency.code();
+            if (line.rating() == null) {
+                node.put("step", "Age " + line.age() + " on " + today + " → band rate " + currency + " " + Money.text(line.monthlyPremium()));
+            } else {
+                node.put("bandPremium", line.bandPremium().toPlainString());
+                node.put("rating", line.rating());
+                node.put("step", "Age " + line.age() + " on " + today + " → band rate " + currency + " "
+                        + Money.text(line.bandPremium()) + "; " + line.rating() + " → " + currency + " "
+                        + Money.text(line.monthlyPremium()));
+            }
             sum = sum.add(line.monthlyPremium());
         }
         if (rated) {
@@ -479,11 +527,19 @@ public class QuoteService {
                 changes.add(who + " added");
             } else if (n.isMissingNode()) {
                 changes.add(who + " removed");
-            } else if (o.path("age").asInt() != n.path("age").asInt()
-                    || new BigDecimal(o.path("monthlyPremium").asText()).compareTo(new BigDecimal(n.path("monthlyPremium").asText())) != 0) {
-                changes.add(who + ": age " + o.path("age").asInt() + " → " + n.path("age").asInt() + ", " + com.nsure.common.InsurerCurrency.code() + " "
-                        + Money.text(new BigDecimal(o.path("monthlyPremium").asText())) + " → " + com.nsure.common.InsurerCurrency.code() + " "
-                        + Money.text(new BigDecimal(n.path("monthlyPremium").asText())));
+            } else {
+                String oldRating = o.path("rating").asText("");
+                String newRating = n.path("rating").asText("");
+                boolean rated = !oldRating.equals(newRating);
+                if (rated || o.path("age").asInt() != n.path("age").asInt()
+                        || new BigDecimal(o.path("monthlyPremium").asText()).compareTo(new BigDecimal(n.path("monthlyPremium").asText())) != 0) {
+                    changes.add(who + ": age " + o.path("age").asInt() + " → " + n.path("age").asInt()
+                            + (rated ? ", rating " + (oldRating.isEmpty() ? "none" : oldRating) + " → "
+                                    + (newRating.isEmpty() ? "none" : newRating) : "")
+                            + ", " + com.nsure.common.InsurerCurrency.code() + " "
+                            + Money.text(new BigDecimal(o.path("monthlyPremium").asText())) + " → " + com.nsure.common.InsurerCurrency.code() + " "
+                            + Money.text(new BigDecimal(n.path("monthlyPremium").asText())));
+                }
             }
         }
         String text = changes.isEmpty() ? "No change to the price or rates; a new validity period only." : String.join("; ", changes);

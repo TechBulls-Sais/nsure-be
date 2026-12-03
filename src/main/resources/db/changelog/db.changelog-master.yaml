@@ -563,3 +563,6 @@ databaseChangeLog:
   - include:
       file: changes/255-one-service.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/256-rating-factors.yaml
+      relativeToChangelogFile: true

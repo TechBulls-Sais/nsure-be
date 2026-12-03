@@ -221,6 +221,9 @@ public class UnderwritingService {
         if (rules.referTobacco && yes(answers.get("TOBACCO"))) {
             reasons.add("Tobacco or nicotine use was disclosed.");
         }
+        // D02: a factor-rated quote priced the main insured on stated rating details; an answer that contradicts them
+        // is referred so the price is corrected by a re-quote, never kept silently.
+        reasons.addAll(ratingMismatches(app, answers));
         if (rules.referTreatment && yes(answers.get("TREATMENT"))) {
             reasons.add("Current treatment or pending results for a serious illness were disclosed.");
             wanted.add(new String[] {"Attending doctor's report", "true"});
@@ -1596,6 +1599,56 @@ public class UnderwritingService {
                 .forEach(a -> answers.put(a.getCode(), a.getAnswer()));
         return answers;
     }
+
+    /** D02: rating details the quote was priced on that the application's answers or occupation contradict. */
+    private List<String> ratingMismatches(InsuranceApplication app, Map<String, String> answers) {
+        List<String> out = new ArrayList<>();
+        if (app.getQuoteRef() == null || app.getQuoteRef().isBlank()) {
+            return out;
+        }
+        JsonNode rating;
+        try {
+            rating = quotes.pricedRating(app.getQuoteRef(), app.getQuoteVersion());
+        } catch (NotFoundException missing) {
+            return out;
+        }
+        if (rating == null) {
+            return out;
+        }
+        String quote = app.getQuoteRef() + (app.getQuoteVersion() == null ? "" : " v" + app.getQuoteVersion());
+        String tobacco = answers.get("TOBACCO");
+        if (rating.hasNonNull("tobaccoUser") && tobacco != null && !tobacco.isBlank()) {
+            boolean priced = rating.get("tobaccoUser").asBoolean();
+            boolean disclosed = yes(tobacco);
+            if (priced != disclosed) {
+                out.add(disclosed
+                        ? "Tobacco or nicotine use was disclosed, but " + quote + " was priced for a non-smoker. Update"
+                                + " the rating details and re-quote at smoker rates."
+                        : "No tobacco or nicotine use was disclosed, but " + quote + " was priced for a smoker. Update"
+                                + " the rating details and re-quote at non-smoker rates.");
+            }
+        }
+        String occupation = app.getOccupation();
+        if (ratingBasis != null && rating.hasNonNull("occupation") && occupation != null && !occupation.isBlank()) {
+            String pricedName = rating.get("occupation").asText();
+            java.util.Optional<com.nsure.rating.RatingBasisService.Occupation> priced = ratingBasis.occupation(pricedName);
+            java.util.Optional<com.nsure.rating.RatingBasisService.Occupation> declared = ratingBasis.occupation(occupation);
+            String pricedText = pricedName + priced.map(o -> " (class " + o.occupationClass() + ")").orElse("");
+            if (declared.isEmpty()) {
+                out.add("Occupation \"" + occupation + "\" is not on the occupation list, so its class is unknown; "
+                        + quote + " was priced for " + pricedText + ". Confirm the occupation and re-quote.");
+            } else if (priced.isPresent() && declared.get().occupationClass() != priced.get().occupationClass()) {
+                out.add("Occupation \"" + declared.get().occupation() + "\" is class " + declared.get().occupationClass()
+                        + ", but " + quote + " was priced for " + pricedText + ". Update the rating details and"
+                        + " re-quote.");
+            }
+        }
+        return out;
+    }
+
+    /** D02: the occupation list a factor-rated quote is priced on. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.nsure.rating.RatingBasisService ratingBasis;
 
     private static boolean yes(String answer) {
         return answer != null && Set.of("YES", "Y", "TRUE").contains(answer.trim().toUpperCase(Locale.ROOT));

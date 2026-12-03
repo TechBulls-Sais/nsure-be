@@ -218,7 +218,10 @@ public final class PortfolioViews {
             java.time.LocalDate effectiveDate,
             String currency,
             Integer productVersion,
-            String ageBasis
+            String ageBasis,
+            // D02: the rating basis whose factors priced the main insured, and which factors applied (null if none).
+            String ratingBasis,
+            String rating
     ) {
     }
 

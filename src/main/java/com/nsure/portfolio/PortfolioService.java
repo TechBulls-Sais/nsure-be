@@ -87,6 +87,9 @@ public class PortfolioService {
     /** §09-APPLICATION: expiry of idle applications runs with the policy sweeps. */
     @org.springframework.beans.factory.annotation.Autowired
     private ApplicationWorkflow applicationWorkflow;
+    /** D02: the customer's rating details (gender, tobacco use, occupation) a factor-rated product is priced on. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.nsure.rating.RatingBasisService ratingBasis;
 
     public PortfolioService(
             EntityManager em,
@@ -797,9 +800,19 @@ public class PortfolioService {
         Optional<RateTableService.PolicyPrice> price = price(tier, customer, others);
         requireFlatTierAge(tier, customer, price);
         List<RateTableService.LifeToPrice> all = new ArrayList<>();
-        all.add(new RateTableService.LifeToPrice(selfRelationship(), customer.getName(), customer.getDateOfBirth()));
+        all.add(mainLife(customer));
         all.addAll(others);
         return new QuoteService.PricedOffer(tier, all, price);
+    }
+
+    /** The customer as the main insured: name, date of birth and the rating details on record (D02). */
+    private RateTableService.LifeToPrice mainLife(CustomerAccount customer) {
+        return new RateTableService.LifeToPrice(selfRelationship(), customer.getName(), customer.getDateOfBirth(),
+                ratingProfile(customer));
+    }
+
+    private com.nsure.rating.RatingProfile ratingProfile(CustomerAccount customer) {
+        return ratingBasis == null || customer == null ? null : ratingBasis.profile(customer.getRef());
     }
 
     private AppUser staffQuoter() {
@@ -1754,7 +1767,7 @@ public class PortfolioService {
     }
 
     private PortfolioViews.QuoteView quote(CustomerAccount customer, String product, String tierName, JsonNode body) {
-        return quote(customer.getName(), customer.getDateOfBirth(), product, tierName, body);
+        return quote(customer.getName(), customer.getDateOfBirth(), ratingProfile(customer), product, tierName, body);
     }
 
     /**
@@ -1778,8 +1791,12 @@ public class PortfolioService {
         } catch (java.time.format.DateTimeParseException ex) {
             throw new com.nsure.common.exception.InvalidFieldException("dateOfBirth", "dateOfBirth must be yyyy-MM-dd.");
         }
-        PortfolioViews.QuoteView result = quote("Test life", dateOfBirth, text(body, "product"), text(body, "tier"),
-                body);
+        // D02: the tester states the rating details itself (gender, tobaccoUser, occupation), as a customer record would.
+        com.nsure.rating.RatingProfile profile = new com.nsure.rating.RatingProfile(
+                optional(body, "gender") == null ? null : optional(body, "gender").trim().toUpperCase(Locale.ROOT),
+                body.hasNonNull("tobaccoUser") ? body.get("tobaccoUser").asBoolean() : null, optional(body, "occupation"));
+        PortfolioViews.QuoteView result = quote("Test life", dateOfBirth, profile, text(body, "product"),
+                text(body, "tier"), body);
         // Canonical inputs: sorted keys, so the same inputs always hash the same.
         java.util.TreeMap<String, Object> inputs = new java.util.TreeMap<>(mapper.convertValue(body,
                 new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() { }));
@@ -1800,8 +1817,8 @@ public class PortfolioService {
     }
 
     /** Prices a main insured (name, date of birth) and the lives in the body; nothing is saved. */
-    private PortfolioViews.QuoteView quote(String mainName, LocalDate mainDateOfBirth, String product, String tierName,
-            JsonNode body) {
+    private PortfolioViews.QuoteView quote(String mainName, LocalDate mainDateOfBirth,
+            com.nsure.rating.RatingProfile profile, String product, String tierName, JsonNode body) {
         // NS-SH03-001: priced on an explicit date, currency and versions; a mismatch is refused, never guessed.
         com.nsure.rating.RatingInputs.Inputs inputs = ratingInputs.read(body);
         if (product == null || product.isBlank()) {
@@ -1816,7 +1833,7 @@ public class PortfolioService {
         Integer productVersion = ratingInputs.productVersionFor(product, inputs.effectiveDate(), inputs.productVersion());
         List<RateTableService.LifeToPrice> others = lives(body);
         List<RateTableService.LifeToPrice> lives = new ArrayList<>();
-        lives.add(new RateTableService.LifeToPrice(selfRelationship(), mainName, mainDateOfBirth));
+        lives.add(new RateTableService.LifeToPrice(selfRelationship(), mainName, mainDateOfBirth, profile));
         lives.addAll(others);
         productRelease.requireEligible(tier, lives, inputs.effectiveDate());
         Optional<RateTableService.PolicyPrice> price = version.isEmpty() ? Optional.empty()
@@ -1832,7 +1849,10 @@ public class PortfolioService {
                 price.map(p -> p.lines().stream().map(PortfolioService::lifeView).toList()).orElse(List.of()),
                 price.map(RateTableService.PolicyPrice::monthlyTotal).orElse(BigDecimal.valueOf(tier.getPremium())),
                 inputs.effectiveDate(), inputs.currency(), productVersion,
-                price.isPresent() ? rates.ageBasisLabel(tier) : "NOT_RATED (flat premium)");
+                price.map(p -> "AGE_" + p.ageBasis()).orElse("NOT_RATED (flat premium)"),
+                price.map(RateTableService.PolicyPrice::ratingBasis).orElse(null),
+                price.flatMap(p -> p.lines().stream().filter(l -> l.rating() != null).findFirst())
+                        .map(RateTableService.PricedLife::rating).orElse(null));
     }
 
     /** KYC review: VERIFIED (the default) or FAILED with a reason the customer sees. */
@@ -2194,7 +2214,7 @@ public class PortfolioService {
         row.setRateTableVersion(price.map(RateTableService.PolicyPrice::rateTableVersion).orElse(null));
         CustomerAccount customer = customerOf(row);
         List<RateTableService.LifeToPrice> all = new ArrayList<>();
-        all.add(new RateTableService.LifeToPrice(selfRelationship(), customer.getName(), customer.getDateOfBirth()));
+        all.add(mainLife(customer));
         all.addAll(others);
         return new QuoteService.PricedOffer(tier, all, price);
     }
@@ -2219,7 +2239,7 @@ public class PortfolioService {
     private Optional<RateTableService.PolicyPrice> price(
             CoverTier tier, CustomerAccount customer, List<RateTableService.LifeToPrice> others) {
         List<RateTableService.LifeToPrice> lives = new ArrayList<>();
-        lives.add(new RateTableService.LifeToPrice(selfRelationship(), customer.getName(), customer.getDateOfBirth()));
+        lives.add(mainLife(customer));
         lives.addAll(others);
         // A plan released from a product configuration sells only within its configured entry ages (NS-SH02-001).
         productRelease.requireEligible(tier, lives, null);
